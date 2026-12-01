@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.26"]
 mert = ["torch>=2.6", "transformers>=4.48,<5"]
 
 [project.scripts]
+astrodx-when = "astrodx.when.command:main"
 astrodx-features = "astrodx.audio.command:main"
 astrodx-audit = "astrodx.dataset.audit:main"
 

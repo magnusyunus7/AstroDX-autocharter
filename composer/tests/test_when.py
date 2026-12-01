@@ -1,0 +1,80 @@
+import unittest
+from dataclasses import replace
+from fractions import Fraction
+
+import numpy as np
+
+from astrodx.when.data import CandidateGrid, TimingExample, _timeline, count_reference_bars, label_candidates
+from astrodx.when.density import BREAK_FACTOR, break_density, override_density
+from astrodx.when.model import bar_budget, evaluate, fit, matching_metrics, probabilities, select
+
+
+def make_grid(times, bars=None, features=None):
+    times = np.asarray(times, dtype=np.float64)
+    matrix = np.zeros((len(times), 1), dtype=np.float32) if features is None else np.asarray(features, dtype=np.float32)
+    return CandidateGrid(
+        times, times, np.zeros(len(times), dtype=int) if bars is None else np.asarray(bars),
+        np.arange(len(times), dtype=float),
+        matrix, matrix,
+    )
+
+
+class WhenTests(unittest.TestCase):
+    def test_subbeat_candidates_preserve_fractional_tempo_change(self):
+        tempo = [(Fraction(0), 120), (Fraction(3, 2), 60)]
+        ticks, seconds = _timeline(tempo, -0.25, 4)
+        for tick, expected in ((48, 0.25), (72, 0.5), (96, 1.0), (112, 4 / 3)):
+            self.assertAlmostEqual(seconds[np.flatnonzero(ticks == tick)[0]], expected)
+
+    def test_reference_cannot_label_one_candidate_twice(self):
+        grid = make_grid([0.1, 0.2, 0.3])
+        truth = np.array([0.102, 0.105, 0.203, 0.36])
+        np.testing.assert_array_equal(label_candidates(grid, truth), [1, 1, 0])
+        self.assertEqual(matching_metrics(grid.seconds, truth, tolerance=0.01)["matches"], 2)
+
+    def test_budgets_round_cumulatively_and_baseline_uses_same_counts(self):
+        grid = make_grid([0, 1, 2, 3, 4, 5], bars=[0, 0, 1, 1, 2, 2])
+        scores = np.array([0.2, 0.2, 0.2, 0.2, 0.2, 0.2])
+        bars, offsets, budgets = bar_budget(grid, scores)
+        np.testing.assert_array_equal(bars, [0, 1, 2])
+        np.testing.assert_array_equal(budgets, [0, 1, 0])
+        np.testing.assert_array_equal(select(grid, grid.onset, offsets, budgets), [3])
+
+    def test_reference_at_tempo_change_stays_in_its_bar(self):
+        tempo = [(Fraction(0), 120), (Fraction(4), 80)]
+        counts = count_reference_bars(np.array([0.0, 1.5, 2.0, 2.75]), tempo, 0, np.array([0, 1]))
+        np.testing.assert_array_equal(counts, [2, 2])
+
+    def test_grouped_benchmark_never_trains_on_another_chart_of_held_out_song(self):
+        grid = make_grid([0, 0.2, 0.4, 0.6], features=[[-1], [1], [-1], [1]])
+        truth = np.array([0.2, 0.6])
+        examples = [
+            TimingExample(str(index), group, 13.5, grid, truth, label_candidates(grid, truth), np.array([2]))
+            for index, group in enumerate(("a", "a", "b", "c"))
+        ]
+        model = fit(examples)
+        scores = probabilities(grid, model)
+        self.assertGreater(scores[1], scores[0])
+        report, predictions = evaluate(examples, 3)
+        self.assertEqual(len(report["songs"]), 4)
+        for item, used, _ in predictions:
+            self.assertNotIn(item.group, used["training_song_groups"])
+
+    def test_sustained_bass_and_energy_drop_thins_density(self):
+        frames = np.arange(1800) / 100
+        rms = np.ones(len(frames))
+        bass = np.ones(len(frames))
+        rms[450:550] = bass[450:550] = 0.15
+        rms[800:1250] = bass[800:1250] = 0.35
+        scale = break_density(frames, rms, bass)
+        self.assertEqual(scale[500], 1)
+        self.assertEqual(scale[1000], BREAK_FACTOR)
+        self.assertEqual(scale[1450], 1)
+
+    def test_zero_density_window_mutes_candidates_inside_a_shared_bar(self):
+        grid = make_grid([0.0, 0.5, 1.0, 1.5])
+        manual = override_density(grid.seconds, np.ones(4), [(0.5, 1.5, 0.0)])
+        grid = replace(grid, density_scale=manual)
+        _, offsets, budgets = bar_budget(grid, np.ones(4))
+        selected = select(grid, np.array([0.1, 0.9, 0.8, 0.2]), offsets, budgets)
+        np.testing.assert_array_equal(selected, [0, 3])

@@ -1,0 +1,138 @@
+"""Small temporal classifier, shared budget baseline, and held-out metrics."""
+
+import numpy as np
+
+ITERATIONS = 180
+PENALTY = 0.015
+MODEL_VERSION = 1
+
+
+def _sigmoid(value):
+    return 1 / (1 + np.exp(-np.clip(value, -35, 35)))
+
+
+def fit(examples, *, structure_only: bool = False) -> dict:
+    if not examples:
+        raise ValueError("no training songs")
+    inputs = np.concatenate([example.grid.structure if structure_only else example.grid.features for example in examples])
+    labels = np.concatenate([example.labels for example in examples])
+    if not labels.size or not labels.any() or labels.all():
+        raise ValueError("training requires positive and negative candidate labels")
+    mean = inputs.mean(axis=0)
+    scale = np.maximum(inputs.std(axis=0), 1e-4)
+    x = (inputs - mean) / scale
+    weight = np.zeros(x.shape[1], dtype=np.float32)
+    fraction = float(labels.mean())
+    bias = float(np.log(fraction / (1 - fraction)))
+    for _ in range(ITERATIONS):
+        error = _sigmoid(x @ weight + bias) - labels
+        weight -= 0.25 * (x.T @ error / len(labels) + PENALTY * weight)
+        bias -= 0.25 * float(error.mean())
+    return {
+        "version": MODEL_VERSION, "structure_only": structure_only,
+        "mean": mean.tolist(),
+        "scale": scale.tolist(),
+        "weights": weight.tolist(),
+        "bias": bias,
+        "training_song_groups": sorted({example.group for example in examples}),
+        "training_level_range": [min(x.level for x in examples), max(x.level for x in examples)],
+    }
+
+
+def probabilities(grid, model: dict) -> np.ndarray:
+    if model.get("version") != MODEL_VERSION:
+        raise ValueError("unsupported WHEN model version")
+    mean, scale, weights = (np.asarray(model[name], dtype=np.float32) for name in ("mean", "scale", "weights"))
+    features = grid.structure if model.get("structure_only") else grid.features
+    return _sigmoid(((features - mean) / scale) @ weights + model["bias"])
+
+
+def bar_budget(grid, scores: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Round cumulative expected event count so fractional density carries across bars."""
+    bars, offsets = np.unique(grid.bars, return_index=True)
+    if not len(offsets):
+        return bars, offsets, np.array([], dtype=np.int64)
+    weighted = scores if grid.density_scale is None else scores * grid.density_scale
+    totals = np.add.reduceat(weighted, offsets)
+    cumulative = np.floor(np.cumsum(totals, dtype=np.float64) + 0.5).astype(np.int64)
+    return bars, offsets, np.diff(cumulative, prepend=0)
+
+
+def select(grid, ranking: np.ndarray, offsets, budgets) -> np.ndarray:
+    ends = np.r_[offsets[1:], len(grid.seconds)]
+    if grid.density_scale is not None:
+        ranking = np.where(grid.density_scale > 0, ranking * grid.density_scale, -np.inf)
+    indices = []
+    for start, end, count in zip(offsets, ends, budgets):
+        local = np.argsort(-ranking[start:end], kind="stable")[:count]
+        indices.extend(start + local)
+    return np.array(sorted(indices), dtype=np.int64)
+
+
+def matching_metrics(predicted, truth, tolerance: float = 0.05) -> dict:
+    """Count one-to-one chronological matches within a stated time tolerance."""
+    i = j = matched = 0
+    while i < len(predicted) and j < len(truth):
+        delta = predicted[i] - truth[j]
+        if delta < -tolerance:
+            i += 1
+        elif delta > tolerance:
+            j += 1
+        else:
+            matched += 1
+            i += 1
+            j += 1
+    return {
+        "matches": matched, "predicted": len(predicted), "reference": len(truth),
+        "precision": matched / len(predicted) if len(predicted) else 0.0,
+        "recall": matched / len(truth) if len(truth) else 0.0,
+        "f1": 2 * matched / (len(predicted) + len(truth)) if len(predicted) + len(truth) else 0.0,
+    }
+
+
+def evaluate(examples, folds: int) -> tuple[dict, list]:
+    groups = sorted({item.group for item in examples})
+    if len(groups) < 3:
+        raise ValueError("benchmark requires at least three distinct paired songs")
+    folds = min(len(groups), folds)
+    rows = []
+    predictions = []
+    for fold in range(folds):
+        held_out = set(groups[fold::folds])
+        training = [item for item in examples if item.group not in held_out]
+        model = fit(training)
+        structure_model = fit(training, structure_only=True)
+        for item in examples:
+            if item.group not in held_out:
+                continue
+            scores = probabilities(item.grid, model)
+            _, offsets, budgets = bar_budget(item.grid, scores)
+            selected = select(item.grid, scores, offsets, budgets)
+            baseline = select(item.grid, item.grid.onset, offsets, budgets)
+            structure = select(item.grid, probabilities(item.grid, structure_model), offsets, budgets)
+            choices = {"learned": selected, "onset_same_budget": baseline, "grid_same_budget": structure}
+            nearby = [ex for ex in training if abs(ex.level - item.level) <= 0.5] or training
+            average_count = sum(ex.bar_counts.sum() for ex in nearby) / sum(len(ex.bar_counts) for ex in nearby)
+            rows.append({
+                "song": item.song, "split_group": item.group, "fold": fold + 1, "level": item.level,
+                "reference_moments": len(item.truth), "labeled_candidates": int(item.labels.sum()),
+                "density_mae_per_bar": float(np.mean(np.abs(budgets - item.bar_counts))),
+                "constant_density_mae_per_bar": float(np.mean(np.abs(round(average_count) - item.bar_counts))),
+                "at_50ms": {name: matching_metrics(item.grid.seconds[ids], item.truth)
+                            for name, ids in choices.items()},
+                "at_25ms": {name: matching_metrics(item.grid.seconds[ids], item.truth, 0.025)
+                            for name, ids in choices.items()},
+            })
+            predictions.append((item, model, choices))
+    report = {
+        "groups": len(groups), "folds": folds,
+        "macro_f1": {
+            window: {kind: float(np.mean([row[window][kind]["f1"] for row in rows]))
+                     for kind in ("learned", "onset_same_budget", "grid_same_budget")}
+            for window in ("at_50ms", "at_25ms")
+        },
+        "mean_density_mae_per_bar": float(np.mean([row["density_mae_per_bar"] for row in rows])),
+        "constant_density_mae_per_bar": float(np.mean([row["constant_density_mae_per_bar"] for row in rows])),
+        "songs": rows,
+    }
+    return report, predictions

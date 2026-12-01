@@ -1,0 +1,162 @@
+"""Benchmark a timing model on held-out songs or plan from a Phase 1 cache."""
+
+import argparse
+import hashlib
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+
+from astrodx.audio.command import FEATURE_VERSION, build_features
+from astrodx.dataset.audit import assign_splits
+
+from .data import GRID, TimingExample, candidate_grid, count_reference_bars, label_candidates, parse_level, read_reference
+from .density import override_density
+from .model import bar_budget, evaluate, fit, probabilities, select
+
+EXCLUDED = {"02.5. 舞萌中国", "25A. KALEIDXSCOPE Playlists", "legacy_maidata (DO NOT DOWNLOAD)"}
+
+
+def _write_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _plan(grid, model, level, *, source, ranking="learned", selected=None) -> dict:
+    scores = probabilities(grid, model)
+    bars, offsets, budgets = bar_budget(grid, scores)
+    if selected is None:
+        selected = select(grid, scores, offsets, budgets)
+    return {
+        "schema_version": 1, "source": source, "level": level,
+        "ranking": ranking, "ticks_per_beat": GRID,
+        "bar_budgets": [{"bar": int(bar), "moments": int(count)} for bar, count in zip(bars, budgets)],
+        "moments": [
+            {"beat_tick": round(float(grid.beats[index]) * GRID),
+             "beat": round(float(grid.beats[index]), 8), "seconds": round(float(grid.seconds[index]), 6),
+             "bar": int(grid.bars[index]), "event_probability": round(float(scores[index]), 6)}
+            for index in selected
+        ],
+    }
+
+
+def _metadata(cache):
+    metadata = json.loads(str(cache["metadata_json"].item()))
+    if metadata["identity"]["feature_version"] != FEATURE_VERSION:
+        raise ValueError("the feature cache uses an unsupported version")
+    return metadata
+
+
+def _examples(root: Path, cache_root: Path, slot: int, ffmpeg: str):
+    songs = []
+    skipped = []
+    unpaired = 0
+    for path in sorted(root.rglob("maidata.txt")):
+        folder = path.parent
+        relative = folder.relative_to(root)
+        if any(part in EXCLUDED or part.startswith("[") for part in relative.parts):
+            continue
+        audio = next((folder / name for name in ("track.mp3", "track.wav") if (folder / name).is_file()), None)
+        if audio is None:
+            unpaired += 1
+            continue
+        key = hashlib.sha256(relative.as_posix().encode()).hexdigest()[:16]
+        try:
+            title, level, first, tempo, truth = read_reference(path, slot)
+            cache_file = cache_root / f"{key}-slot{slot}.npz"
+            metadata, _ = build_features(audio, cache_file, tempo, first, ffmpeg=ffmpeg)
+            with np.load(cache_file, allow_pickle=False) as cache:
+                grid = candidate_grid(cache, metadata, level)
+            truth = truth[(truth >= 0) & (truth < metadata["duration_seconds"])]
+            labels = label_candidates(grid, truth)
+            if not labels.any():
+                raise ValueError("no reference moments on the candidate timeline")
+            bars = count_reference_bars(truth, tempo, first, np.unique(grid.bars))
+        except (OSError, ValueError, OverflowError, KeyError) as exc:
+            skipped.append({"song": relative.as_posix(), "error": str(exc)})
+            continue
+        songs.append({
+            "title": title or folder.name, "audio_sha256": metadata["identity"]["audio_sha256"],
+            "song_group": None, "key": key, "level": level, "grid": grid, "truth": truth,
+            "labels": labels, "bar_counts": bars,
+        })
+    assign_splits(songs)
+    examples = [
+        TimingExample(song["title"], song["split_group"], song["level"], song["grid"], song["truth"],
+                      song["labels"], song["bar_counts"])
+        for song in songs
+    ]
+    return examples, [song["key"] for song in songs], skipped, unpaired
+
+
+def _benchmark(args):
+    if not args.corpus.is_dir():
+        raise ValueError("corpus must be an existing directory")
+    examples, keys, skipped, unpaired = _examples(args.corpus, args.cache, args.slot, args.ffmpeg)
+    if len({item.group for item in examples}) < 3:
+        raise ValueError(f"need at least three distinct paired songs; found {len(examples)} usable pairs, "
+                         f"{unpaired} chart-only folders, and {len(skipped)} failed pairs")
+    report, predictions = evaluate(examples, args.folds)
+    report.update({"unpaired": unpaired, "skipped_pairs": skipped, "slot": args.slot})
+    if args.plans:
+        key_by_id = {id(item): key for item, key in zip(examples, keys)}
+        for item, model, choices in predictions:
+            key = key_by_id[id(item)]
+            for ranking, selected in choices.items():
+                _write_json(args.plans / f"{key}-{ranking}.json", _plan(
+                    item.grid, model, item.level, source=item.song, ranking=ranking, selected=selected,
+                ))
+    if args.model:
+        _write_json(args.model, fit(examples))
+    _write_json(args.out, report)
+    print(json.dumps({key: value for key, value in report.items() if key != "songs"}, indent=2))
+
+
+def _predict(args):
+    model = json.loads(args.model.read_text(encoding="utf-8"))
+    level = parse_level(args.level)
+    with np.load(args.features, allow_pickle=False) as cache:
+        metadata = _metadata(cache)
+        grid = candidate_grid(cache, metadata, level)
+    if args.density_window:
+        grid = replace(grid, density_scale=override_density(grid.seconds, grid.density_scale, args.density_window))
+    plan = _plan(grid, model, level, source=args.features.name)
+    _write_json(args.out, plan)
+    lo, hi = model["training_level_range"]
+    print(json.dumps({"moments": len(plan["moments"]), "level": level,
+                      "level_in_training_range": lo <= level <= hi, "out": str(args.out)}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(required=True)
+    benchmark = actions.add_parser("benchmark", help="grouped held-out evaluation on paired songs")
+    benchmark.add_argument("corpus", type=Path)
+    benchmark.add_argument("--cache", required=True, type=Path)
+    benchmark.add_argument("--out", required=True, type=Path, help="evaluation JSON")
+    benchmark.add_argument("--slot", type=int, default=5)
+    benchmark.add_argument("--folds", type=int, choices=range(2, 13), default=5)
+    benchmark.add_argument("--ffmpeg", default="ffmpeg")
+    benchmark.add_argument("--plans", type=Path, help="optional directory for held-out timing plans")
+    benchmark.add_argument("--model", type=Path, help="optional final model fitted on all input songs")
+    benchmark.set_defaults(run=_benchmark)
+
+    plan = actions.add_parser("plan", help="predict note-worthy moments from cached audio features")
+    plan.add_argument("model", type=Path)
+    plan.add_argument("features", type=Path)
+    plan.add_argument("--level", required=True, help="e.g. 13+")
+    plan.add_argument("--out", required=True, type=Path)
+    plan.add_argument("--density-window", type=float, nargs=3, action="append",
+                      metavar=("START_SECONDS", "END_SECONDS", "SCALE"),
+                      help="override density for part of the audio; 0 leaves the range empty")
+    plan.set_defaults(run=_predict)
+    args = parser.parse_args()
+    try:
+        args.run(args)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.exit(1, f"WHEN failed: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

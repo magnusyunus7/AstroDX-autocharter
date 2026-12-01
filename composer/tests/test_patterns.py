@@ -1,0 +1,89 @@
+import tempfile
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+from astrodx.chart.ir import ChartData, Hold, Path as SlidePath, Segment, Slide, Tap, Touch
+from astrodx.patterns.library import mine
+from astrodx.patterns.motifs import BAR_TICKS, Gesture, extract_motifs
+from astrodx.patterns.retrieve import fits_window, retrieve
+
+
+def chart(*notes):
+    return ChartData([(Fraction(0), 120)], list(notes)).canonical()
+
+
+def slide(button, target, shape):
+    return Slide(Fraction(1), button, (SlidePath((Segment(shape, target, length=Fraction(1)),)),))
+
+
+def timing_plan(title):
+    return {
+        "schema_version": 1, "source": title, "level": 13.5, "ticks_per_beat": 48,
+        "bar_budgets": [{"bar": 0, "moments": 2}, {"bar": 1, "moments": 0}],
+        "moments": [{"beat_tick": 0, "seconds": 0.0}, {"beat_tick": 48, "seconds": 0.5}],
+    }
+
+
+class MotifTests(unittest.TestCase):
+    def test_mirror_and_rotate_preserve_relative_slide_motif(self):
+        _, first = next(extract_motifs(chart(Tap(Fraction(0), 1), slide(2, 5, "cw"))))
+        _, rotated = next(extract_motifs(chart(Tap(Fraction(0), 3), slide(4, 7, "cw"))))
+        _, mirrored = next(extract_motifs(chart(Tap(Fraction(0), 1), slide(8, 5, "ccw"))))
+        self.assertEqual(first, rotated)
+        self.assertEqual(first, mirrored)
+        self.assertEqual(first.family, "slide")
+
+    def test_touch_and_oversized_hold_are_skipped(self):
+        self.assertEqual(list(extract_motifs(chart(Touch(Fraction(0), "C")))), [])
+        self.assertEqual(list(extract_motifs(chart(Hold(Fraction(3), 1, Fraction(2))))), [])
+
+    def test_two_bar_window_can_carry_a_hold_across_the_middle(self):
+        motifs = list(extract_motifs(chart(Hold(Fraction(3), 1, Fraction(2)), Tap(Fraction(6), 2))))
+        self.assertEqual([(bar, motif.span_bars) for bar, motif in motifs], [(0, 2), (1, 1)])
+        self.assertEqual(motifs[0][1].family, "hold")
+
+    def test_adaptation_keeps_durations_and_stationary_holds_valid(self):
+        hold = Gesture("hold", 0, duration=192).record()
+        tap = Gesture("tap", 0).record()
+        self.assertTrue(fits_window([[hold], [tap]], [0, 192], 1))
+        self.assertFalse(fits_window([[hold], [tap]], [0, 191], 1))
+        self.assertFalse(fits_window([[hold]], [BAR_TICKS - 191], 1))
+
+
+class LibraryTests(unittest.TestCase):
+    def test_mines_without_audio_excludes_target_and_preserves_rest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, body in (("Example", "1,3,,,"),
+                               ("Example [DX]", "1,4,,,"),
+                               ("Another Song", "1/3,4,,,"),
+                               ("[宴] Ignore Me", "1,4,,,")):
+                folder = root / name
+                folder.mkdir()
+                (folder / "maidata.txt").write_text(
+                    f"&title={name}\n&lv_5=13+\n&inote_5=\n(120){{4}}{body}\nE\n",
+                    encoding="utf-8",
+                )
+            library = root / "patterns.db"
+            stats = mine(root, library, 13.5)
+            self.assertEqual(stats["counts"]["maidata_files"], 3)
+            self.assertEqual(stats["counts"]["source_songs"], 2)
+            plan = timing_plan("Example")
+            data = retrieve(library, plan)
+            hit, rest = data["windows"]
+            self.assertEqual(hit["anchors"], plan["moments"])
+            self.assertEqual(hit["alternatives"][0]["example_source"]["title"], "Another Song")
+            self.assertEqual(hit["alternatives"][0]["family"], "pair")
+            self.assertEqual(rest["status"], "rest")
+            self.assertEqual(rest["anchors"], [])
+            self.assertEqual(retrieve(library, plan, ["Another Song"])["windows"][0]["status"], "timing_only")
+
+    def test_failed_build_leaves_existing_library_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            library = root / "patterns.db"
+            library.write_bytes(b"existing file")
+            with self.assertRaises(ValueError):
+                mine(root, library, 13.5)
+            self.assertEqual(library.read_bytes(), b"existing file")

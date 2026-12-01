@@ -1,0 +1,184 @@
+"""Fit relative motifs to a WHEN plan while retaining all timing anchors."""
+
+import json
+import math
+import sqlite3
+from collections import Counter, defaultdict
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+
+from astrodx.chart.ir import GRID
+from astrodx.dataset.audit import _title_key
+
+from .library import LIBRARY_VERSION
+from .motifs import BAR_TICKS
+
+LEVEL_RADIUS = 1.0
+MAX_MEAN_SHIFT = 0.20
+MAX_SINGLE_SHIFT = 0.60
+
+
+class Retrieval:
+    def __init__(self, connection, level: float, excluded):
+        self.connection = connection
+        self.level = level
+        self.excluded = tuple(sorted({_title_key(name) for name in excluded if name.strip()}))
+        self.index = {}
+        restriction = " AND song_key NOT IN (" + ",".join("?" for _ in self.excluded) + ")"
+        self.restriction = restriction if self.excluded else ""
+
+    def _candidates(self, span: int, count: int):
+        key = (span, count)
+        if key not in self.index:
+            sql = (
+                "SELECT m.id, m.family, m.rhythm, MIN(ABS(o.level - ?)), COUNT(DISTINCT o.song_key)"
+                " FROM motif m JOIN occurrence o ON o.motif_id = m.id"
+                " WHERE m.bars = ? AND m.moments = ? AND o.level BETWEEN ? AND ?"
+                + self.restriction + " GROUP BY m.id"
+            )
+            bindings = (self.level, span, count, self.level - LEVEL_RADIUS, self.level + LEVEL_RADIUS, *self.excluded)
+            rows = self.connection.execute(sql, bindings).fetchall()
+            rhythms = np.empty((0, count), dtype=np.int16)
+            if rows:
+                rhythms = np.stack([np.frombuffer(row[2], dtype="<u2") for row in rows]).astype(np.int16)
+            self.index[key] = ([tuple(row[i] for i in (0, 1, 3, 4)) for row in rows], rhythms)
+        return self.index[key]
+
+    def _example(self, identifier):
+        sql = (
+            "SELECT title, level FROM occurrence WHERE motif_id = ? AND level BETWEEN ? AND ?"
+            + self.restriction + " ORDER BY ABS(level - ?), frequency DESC, song_key LIMIT 1"
+        )
+        return self.connection.execute(
+            sql, (identifier, self.level - LEVEL_RADIUS, self.level + LEVEL_RADIUS, *self.excluded, self.level)
+        ).fetchone()
+
+    def find(self, span: int, target_ticks: tuple[int, ...], top: int) -> list[dict]:
+        if len(target_ticks) > 24 * span:
+            return []
+        candidates, rhythms = self._candidates(span, len(target_ticks))
+        if not candidates:
+            return []
+        difference = np.abs(rhythms - np.asarray(target_ticks))
+        means = difference.mean(axis=1) / GRID
+        peaks = difference.max(axis=1) / GRID
+        feasible = np.flatnonzero((means <= MAX_MEAN_SHIFT) & (peaks <= MAX_SINGLE_SHIFT))
+        order = sorted(feasible, key=lambda i: (means[i], candidates[i][2], peaks[i], -candidates[i][3], candidates[i][0]))
+        results = []
+        for index in order:
+            identifier, family, _, supporting_songs = candidates[index]
+            payload, = self.connection.execute("SELECT gestures FROM motif WHERE id = ?", (identifier,)).fetchone()
+            gestures = json.loads(payload)
+            if not fits_window(gestures, target_ticks, span):
+                continue
+            title, level = self._example(identifier)
+            results.append({
+                "motif_id": identifier, "family": family,
+                "mean_shift_beats": round(float(means[index]), 5),
+                "max_shift_beats": round(float(peaks[index]), 5),
+                "supporting_songs": supporting_songs, "example_source": {"title": title, "level": level},
+                "source_pattern_ticks": rhythms[index].tolist(), "gestures_by_anchor": gestures,
+            })
+            if len(results) == top:
+                break
+        return results
+
+
+def fits_window(gestures, ticks, span: int) -> bool:
+    """Check that moving the starts keeps durations inside the target and preserves stationary holds."""
+    if len(gestures) != len(ticks):
+        return False
+    holds = {}
+    for tick, group in zip(ticks, gestures):
+        for gesture in group:
+            button = gesture["ring_offset"]
+            duration = gesture.get("duration_ticks", 0)
+            wait = gesture.get("wait_ticks", 0)
+            if tick < holds.get(button, 0) or tick + duration + wait > span * BAR_TICKS:
+                return False
+            if gesture["kind"] == "hold":
+                holds[button] = tick + duration
+    return True
+
+
+def _group_plan(plan):
+    if plan.get("schema_version") != 1:
+        raise ValueError("expected a version 1 WHEN timing plan")
+    scale = plan["ticks_per_beat"]
+    if not isinstance(scale, int) or isinstance(scale, bool) or scale <= 0:
+        raise ValueError("invalid WHEN beat resolution")
+    bars = defaultdict(list)
+    for entry in plan["bar_budgets"]:
+        bar = entry["bar"]
+        if not isinstance(bar, int) or isinstance(bar, bool) or bar < 0:
+            raise ValueError("WHEN bar indices must be nonnegative integers")
+        bars[bar]
+    last_tick, last_time = -1, -1.0
+    for moment in plan["moments"]:
+        tick, seconds = moment["beat_tick"], moment["seconds"]
+        if (not isinstance(tick, int) or isinstance(tick, bool) or tick <= last_tick
+                or not math.isfinite(seconds) or seconds <= last_time or seconds < 0):
+            raise ValueError("WHEN moments must increase in both chart ticks and audio seconds")
+        bar = tick // (4 * scale)
+        bars[bar].append({"beat_tick": tick, "seconds": seconds})
+        last_tick, last_time = tick, seconds
+    return scale, bars
+
+
+def retrieve(database: Path, plan: dict, excluded=(), top: int = 3) -> dict:
+    level = float(plan["level"])
+    if not math.isfinite(level) or level <= 0:
+        raise ValueError("expected a positive finite WHEN difficulty")
+    if not database.is_file():
+        raise ValueError("motif library file does not exist")
+    input_scale, bars = _group_plan(plan)
+    if not bars:
+        raise ValueError("WHEN plan has no bars")
+    windows, counts, selected_families = [], Counter(), Counter()
+    starts = sorted(bars)
+    connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        if connection.execute("PRAGMA user_version").fetchone()[0] != LIBRARY_VERSION:
+            raise ValueError("unsupported motif library version")
+        lookup = Retrieval(connection, level, [str(plan.get("source", "")), *excluded])
+        i = 0
+        while i < len(starts):
+            bar = starts[i]
+            anchors = bars[bar]
+            picks = []
+            span = 1
+            if anchors:
+                if i + 1 < len(starts) and starts[i + 1] == bar + 1 and bars[bar + 1]:
+                    next_anchors = anchors + bars[bar + 1]
+                    offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
+                                    for x in next_anchors)
+                    picks = lookup.find(2, offsets, top)
+                    if picks:
+                        anchors = next_anchors
+                        span = 2
+                if not picks:
+                    offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
+                                    for x in anchors)
+                    picks = lookup.find(1, offsets, top)
+            status = "matched" if picks else ("timing_only" if anchors else "rest")
+            counts[f"{status}_windows"] += 1
+            if picks:
+                counts["matched_anchors"] += len(anchors)
+                counts[f"matched_{span}_bar_windows"] += 1
+                selected_families[picks[0]["family"]] += 1
+            windows.append({
+                "start_bar": bar, "span_bars": span, "status": status,
+                "anchors": anchors, "alternatives": picks,
+            })
+            i += span
+    finally:
+        connection.close()
+    counts["total_anchors"] = len(plan["moments"])
+    return {
+        "schema_version": 1, "source": plan.get("source"), "level": level,
+        "when_ticks_per_beat": input_scale, "motif_ticks_per_beat": GRID,
+        "excluded_song_keys": list(lookup.excluded),
+        "counts": dict(counts), "selected_families": dict(selected_families), "windows": windows,
+    }

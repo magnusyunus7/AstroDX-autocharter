@@ -79,3 +79,47 @@ snapshot's custom Transformers code locally. It uses inference mode and caches
 appropriate CUDA-enabled PyTorch build is present. The public checkpoint is
 listed as CC BY-NC 4.0. The DSP-only extractor needs neither PyTorch nor a
 checkpoint.
+
+
+## Phase 2 WHEN timing planner
+
+The planner selects chart moments before the pattern and spatial stages. It
+builds straight and triplet candidates across the verified tempo map, learns
+event probabilities from neighboring audio frames and beat positions, and sums
+them into a moment budget per four chart beats. Chart chords contribute a single
+moment. Starts beyond the audio and timing candidates outside the file are
+excluded. Section boundaries stay available as context for later stages.
+
+From this directory, benchmark a corpus that contains paired maidata.txt and
+track.mp3 or track.wav files in song folders. The command skips the excluded
+source directories and bracket-prefixed song folders. Chart-only folders cannot
+supply the features for training or evaluation.
+
+~~~powershell
+astrodx-when benchmark "path\to\paired-songs" --cache data/when-features --out reports/when.json --plans reports/when-plans --model reports/when-model.json
+~~~
+
+Every chart variant grouped by title or identical audio stays in the same fold.
+The held-out onset baseline gets the same predicted budget per bar and ranks
+candidates by nearby onset strength. The report includes timing F1 and density
+error at 25 and 50 ms match windows, a held-out grid-only ranking, and a
+constant-density baseline. The optional model uses all usable input songs after evaluation. For a
+new song, first build its Phase 1 cache and then request a timing plan:
+
+~~~powershell
+astrodx-when plan reports/when-model.json data/Song.features.npz --level 13+ --out reports/Song.when.json
+~~~
+
+The output specifies times, chart beats, estimated confidences, and bar budgets.
+The current planner uses DSP and a shared fixed subdivision vocabulary. Phase 1
+MERT caches and section timestamps are available for later experiments.
+
+Sustained drops in bass and overall energy reduce the timing budget so ongoing
+melody does not consume every available moment in a break. The rule compares
+each region with the same song's louder material. Use an explicit density window
+to override the generated density for a passage. Times are measured from the
+start of the full audio and a scale of zero leaves the window empty.
+
+~~~powershell
+astrodx-when plan reports/when-model.json data/Song.features.npz --level 13+ --density-window 75 88 0.35 --out reports/Song.when.json
+~~~
