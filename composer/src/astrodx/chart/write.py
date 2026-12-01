@@ -168,6 +168,10 @@ def write_chart(chart: ChartData) -> str:
     events = set(notes_at) | set(tempo_at)
     last = max(events, default=Fraction(0))
     n_bars = int(last // BAR) + 1
+    offsets_by_bar = defaultdict(list)
+    for beat in events:
+        bar_index = int(beat // BAR)
+        offsets_by_bar[bar_index].append(beat - bar_index * BAR)
 
     bpm_now = chart.tempo[0][1]
     lines, prev_div = [], None
@@ -189,12 +193,12 @@ def write_chart(chart: ChartData) -> str:
 
     for bar in range(n_bars):
         s = Fraction(bar * BAR)
-        offs = [b - s for b in events if s <= b < s + BAR]
+        offs = offsets_by_bar[bar]
         d = _divisor(offs, BAR)
         if d <= READABLE:
             lines.append(span(s, BAR, d))
             continue
-        per_beat = [_divisor([b - (s + k) for b in events if s + k <= b < s + k + 1], 1) for k in range(BAR)]
+        per_beat = [_divisor([offset - k for offset in offs if k <= offset < k + 1], 1) for k in range(BAR)]
         if max(per_beat) > MAX_DIV:
             return _write_events(chart, notes_at, tempo_at, sorted(events))
         lines.append("".join(span(s + k, 1, per_beat[k]) for k in range(BAR)))

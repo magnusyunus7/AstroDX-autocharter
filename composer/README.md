@@ -45,3 +45,37 @@ markers. Pass `--trace-level` to review a different level.
 The round-trip gate covers note and tempo semantics. The original source remains
 in the corpus. Visual scroll-speed directives are reported as omitted in
 normalized exports. Corpus media and generated reports belong outside Git.
+
+
+## Phase 1 audio features
+
+Extract a cache from an MP3 or WAV with the timing from an official chart:
+
+~~~powershell
+astrodx-features "Song\track.mp3" --maidata "Song\maidata.txt" --slot 5 --out "data\Song.features.npz"
+~~~
+
+For verified single-BPM timing, pass e.g. --bpm 185 --offset 0.12 instead of
+--maidata. The chart form uses zero when there is no &first and also accepts --offset as
+an explicit override.
+Add --ffmpeg PATH if FFmpeg is outside PATH.
+
+The cache contains frame timestamps, 80 log-mel bands, onset strength, RMS,
+beat positions, downbeat indicators, the original tempo markers, and proposed
+section boundaries. Times are measured in seconds from the start of the decoded
+audio. Downbeats are every four chart beats from beat zero. Section boundaries
+are suggestions based on sustained spectral changes, without verse or chorus
+labels. The CLI prints the exact timing and section boundaries for review.
+A matching audio checksum, feature version, timing map, and encoder identity
+reuse the cache.
+
+### Optional frozen MERT embeddings
+
+Install the extra with python -m pip install -e ".[mert]". Download and review a
+trusted local snapshot of [MERT-v1-95M](https://huggingface.co/m-a-p/MERT-v1-95M),
+then append --mert-model PATH to the same command. The adapter loads the
+snapshot's custom Transformers code locally. It uses inference mode and caches
+768-dimensional last-layer vectors with timestamps. Add --device cuda if an
+appropriate CUDA-enabled PyTorch build is present. The public checkpoint is
+listed as CC BY-NC 4.0. The DSP-only extractor needs neither PyTorch nor a
+checkpoint.

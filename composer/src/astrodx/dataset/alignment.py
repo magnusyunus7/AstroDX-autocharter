@@ -11,10 +11,10 @@ WINDOW = 1024
 FRAME_SECONDS = HOP / SAMPLE_RATE
 
 
-def decode_audio(path, ffmpeg: str) -> np.ndarray:
+def decode_audio(path, ffmpeg: str, *, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     cmd = [
         ffmpeg, "-nostdin", "-v", "error", "-i", str(path), "-vn",
-        "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "pipe:1",
+        "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "pipe:1",
     ]
     result = subprocess.run(cmd, capture_output=True)
     if result.returncode:

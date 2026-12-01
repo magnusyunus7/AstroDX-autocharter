@@ -9,7 +9,11 @@ description = "Audio-to-maimai chart composition experiments"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
 
+[project.optional-dependencies]
+mert = ["torch>=2.6", "transformers>=4.48,<5"]
+
 [project.scripts]
+astrodx-features = "astrodx.audio.command:main"
 astrodx-audit = "astrodx.dataset.audit:main"
 
 [tool.setuptools.packages.find]
