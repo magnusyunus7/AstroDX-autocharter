@@ -31,6 +31,21 @@ python -m astrodx.patterns mine data/maisquared --library composer/data/maisquar
 ~~~
 
 Set ASTRODX_WHEN_MODEL or ASTRODX_MOTIF_LIBRARY to override those paths.
+
+To enable the optional **Festival slides** setting, build its library from the
+same chart corpus. Run this from the composer folder.
+
+```powershell
+python -m astrodx.patterns mine ../data/maisquared --library data/maisquared-festival.sqlite3
+```
+
+Then check **Festival slides** before generating in the browser or pass
+`--festival` to the composer CLI. Set `ASTRODX_FESTIVAL_LIBRARY` if the
+browser should use a different library path.
+
+Check **Continuous slides and umiyuri** or pass `--slide-patterns` to add
+same-pad slide handoffs and delayed slide patterns. This option uses the
+normal motif library and fits the patterns to active passages of the song.
 The web app shows a warning when the requested level is outside the timing
 model's training range. It stores a generation trace and timestamped playtest
 notes in each local project folder.

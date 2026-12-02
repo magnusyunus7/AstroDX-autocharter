@@ -49,6 +49,20 @@ class WhatTests(unittest.TestCase):
         self.assertGreater(result["metrics"]["retrieval_first"]["crowded_anchors"],
                            result["metrics"]["selected"]["crowded_anchors"])
 
+    def test_festival_slides_stay_out_of_quiet_phrases_and_are_spaced(self):
+        basic = candidate(1, [[tap(0)]])
+        slide = {"kind": "slide", "ring_offset": 0, "duration_ticks": 192,
+                 "wait_ticks": 192, "segments": [{}, {}]}
+        chain = {**candidate(2, [[slide]]), "family": "festival-slide"}
+        sections = [window(bar, [(bar * 192, bar * 2)], [basic, chain]) for bar in range(8)]
+        result = select_patterns(retrieval(*sections), [Directive(0, 1, "break"), Directive(8, 9, "pre-drop")])
+        picked = [part["start_bar"] for part in result["windows"] if part["selected"]["family"] == "festival-slide"]
+        self.assertTrue(picked)
+        self.assertFalse(set(picked) & {0, 4})
+        self.assertTrue(all(b - a >= 3 for a, b in zip(picked, picked[1:])))
+        self.assertTrue(all(backup["family"] != "festival-slide" for part in result["windows"]
+                            if part["start_bar"] not in picked for backup in part["fallbacks"]))
+
     def test_sequence_search_reduces_overlong_exact_repetitions(self):
         primary = candidate(1, [[tap(0)], [tap(1)]])
         secondary = candidate(2, [[tap(0)], [tap(2)]], 0.01)

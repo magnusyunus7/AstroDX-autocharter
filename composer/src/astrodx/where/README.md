@@ -27,6 +27,12 @@ archive in AstroDX, or use the ZIP extension to extract its level folder manuall
 - Keep a slide's landing pad clear for at least half a beat at BPM 160 and
   below. This arranger uses a full beat above 160. Allow the sliding hand
   recovery time before a two-hand chord, even away from the landing pad.
+- Keep taps and stars clear of the pads the slide hand is passing through.
+  Continuous slides reserve their full sweep across each handoff. Extra taps
+  move to clear pads while keeping their timing anchors.
+- Straight and curved slides must span at least two positions. Auto curves (^)
+  may span two or three. Use a directional curve for longer arcs and reserve
+  [8:1] for slides of at most three positions.
 - Ordinary quick slides use [8:1]. Below BPM 120 use [16:1]. At faster tempos
   the arranger tries [16:1] only for a run of consecutive slides three
   sixteenth notes apart, after normal placements fail.

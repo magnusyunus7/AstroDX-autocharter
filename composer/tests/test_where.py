@@ -7,10 +7,12 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from astrodx.chart.ir import Hold, Slide
+from astrodx.chart.ir import Hold, Slide, Tap
 from astrodx.chart.maidata import read_maidata
 from astrodx.where.__main__ import export_text, pack
-from astrodx.where.layout import Action, arrange
+from astrodx.where.layout import (Action, EMPTY_HANDS, _actions, _moment_actions, _place_extra_taps,
+                                 _schedule, arrange)
+from astrodx.where.techniques import Technique
 from astrodx.where.rules import (SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
                                  musical_end, slide_duration, slide_landing_gap)
 
@@ -63,6 +65,99 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(diagnostics["placed_anchors"], 2)
         self.assertNotIn("hold", diagnostics["note_types"])
         self.assertEqual(diagnostics["adjustments"], [{"bar": 0, "reason": "sustains_to_taps"}])
+
+    def test_festival_slide_round_trip_keeps_both_duration_forms(self):
+        for first_length, last_length in ((None, 192), (96, 96)):
+            with self.subTest(first_length=first_length):
+                chain = {"kind": "slide", "ring_offset": 0, "duration_ticks": 192, "wait_ticks": 192,
+                         "segments": [{"shape": "cw", "end_ring_offset": 3, "duration_ticks": first_length},
+                                      {"shape": "-", "end_ring_offset": 6, "duration_ticks": last_length}]}
+                timed, report = arrange(document(window(0, [(0, 0)], [[chain]])),
+                                        [(Fraction(0), 120)], 0, 2)
+                output = read_maidata(export_text("Festival example", 5, 13.5, timed))
+                note, = output.parse(output.difficulties[0]).chart.notes
+                path, = note.paths
+                self.assertEqual(path.travel_beats, 1)
+                self.assertEqual(path.segments[0].length, Fraction(1, 2) if first_length else None)
+                self.assertEqual(report["festival_slides"], 1)
+                _, action = _moment_actions(note, timed)
+                button, start, end = action.waypoint
+                self.assertEqual(action.end, 1.0)
+                self.assertTrue(has_pad_conflict([action, Action(start - 0.04, start + 0.04, button, button, "tap")]))
+                self.assertTrue(has_pad_conflict([action, Action(0.1, end + 0.04, button, button, "hold")]))
+                self.assertFalse(has_pad_conflict([action, Action(start, end, (button + 1) % 8,
+                                                                 (button + 1) % 8, "tap")]))
+
+    def test_continuous_uses_distinct_stars_and_reserves_both_turns(self):
+        moments = [(0, 0), (48, 0.4), (96, 0.8)]
+        section = window(0, moments)
+        plan = document(section)
+        timed, report = arrange(plan, [(Fraction(0), 150)], 0, 2.0, slide_patterns=True)
+        sample = read_maidata(export_text("Continuous handoff test", 5, 13.5, timed))
+        parsed = sample.parse(sample.difficulties[0])
+        notes = parsed.chart.notes
+        self.assertEqual(len(notes), 3)
+        for a, b in zip(notes, notes[1:]):
+            self.assertEqual(len(a.paths[0].segments), 1)
+            self.assertEqual(a.paths[0].segments[-1].end, b.start)
+            self.assertEqual(a.beat + a.paths[0].wait + a.paths[0].travel_beats, b.beat + b.paths[0].wait)
+        technique = Technique("continuous", tuple(n.beat for n in notes))
+        actions = _actions(notes, parsed, (technique,))
+        chain, = (a for a in actions if a.kind == "slide")
+        pad, entry, exit = chain.handoffs[0]
+        self.assertTrue(has_pad_conflict([*actions, Action(entry, exit, pad, pad, "tap")]))
+        star = next(a for a in actions if a.kind == "star" and abs(a.start - 0.8) < 1e-6)
+        third = next(p for p in range(8) if p not in (pad, star.button))
+        tap = Action(star.start, star.end, third, third, "tap")
+        self.assertFalse(_schedule(sorted([*actions, tap], key=lambda a: a.start), EMPTY_HANDS))
+        self.assertEqual(report["slide_patterns"][0]["stars"], 3)
+
+    def test_continuous_arcs_keep_extra_taps_off_the_swept_pads(self):
+        text = "&inote_5=(175){8}3<5[4:1],6,5<8[4:1],4,6,7,4,6,\nE\n"
+        doc = read_maidata(text)
+        timed = doc.parse(doc.difficulties[0])
+        notes = timed.chart.notes
+        technique = Technique("continuous", (Fraction(0), Fraction(1)))
+        fixed = [note for note in notes if isinstance(note, Slide)]
+        actions = _actions(fixed, timed, (technique,))
+        chain, = (action for action in actions if action.kind == "slide")
+        self.assertEqual({pad + 1 for pad, _, _ in chain.sweep}, {3, 4, 5, 6, 7, 8})
+        on_path = next(note for note in notes if isinstance(note, Tap) and note.beat == Fraction(3, 2))
+        away = Tap(on_path.beat, 1)
+        late = Tap(Fraction(3), 4)
+        self.assertTrue(has_pad_conflict([*actions, *_moment_actions(on_path, timed)]))
+        self.assertFalse(has_pad_conflict([*actions, *_moment_actions(away, timed)]))
+        self.assertFalse(has_pad_conflict([*actions, *_moment_actions(late, timed)]))
+        relocated = _place_extra_taps(notes, technique, timed)
+        self.assertEqual([note.beat for note in relocated], [note.beat for note in notes])
+        self.assertNotEqual(relocated[3].button, on_path.button)
+        self.assertFalse(has_pad_conflict(_actions(relocated, timed, (technique,))))
+
+    def test_auto_curves_sweep_intermediate_pads_across_the_ring_wrap(self):
+        doc = read_maidata("&inote_5=(120){8}7^2[4:1],,,,,,,,\nE\n")
+        timed = doc.parse(doc.difficulties[0])
+        _, slide = _moment_actions(timed.chart.notes[0], timed)
+        self.assertEqual([pad + 1 for pad, _, _ in slide.sweep], [7, 8, 1, 2])
+        _, start, end = slide.sweep[1]
+        collision = Action(start, end, 7, 7, "star")
+        late = Action(end + 0.020, end + 0.110, 7, 7, "tap")
+        self.assertTrue(has_pad_conflict([slide, collision]))
+        self.assertFalse(has_pad_conflict([slide, late]))
+
+    def test_umiyuri_requires_the_star_hand_to_tap_and_return(self):
+        ticks = (0, 16, 32, 108, 124, 140)
+        moments = [(tick, tick / 120) for tick in ticks]
+        plan = document(window(0, moments))
+        timed, report = arrange(plan, [(Fraction(0), 150)], 0, 2.0, slide_patterns=True)
+        self.assertEqual(report["slide_patterns"], [{"name": "umiyuri", "seconds": 0.0, "stars": 2}])
+        technique = Technique("umiyuri", tuple(Fraction(tick, 48) for tick in ticks))
+        actions = _actions(timed.chart.notes, timed, (technique,))
+        _, _, schedule = _schedule(actions, EMPTY_HANDS)[0]
+        left, right = ({hand for action, hand in schedule if action.affinity == (Fraction(0), i)}
+                       for i in (0, 1))
+        self.assertEqual((len(left), len(right)), (1, 1))
+        self.assertTrue(left.isdisjoint(right))
+        self.assertEqual(sum(action.kind == "slide" for action in actions), 2)
 
     def test_rejects_timing_from_a_different_audio_offset(self):
         plan = document(window(0, [(0, 0.125)], [[tap(0)]]))
@@ -118,17 +213,46 @@ class ArrangementTests(unittest.TestCase):
                              bpm > 160)
 
     def test_a_pair_cannot_follow_a_slide_without_hand_recovery(self):
-        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 4, "shape": "-",
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
                  "duration_ticks": 96, "wait_ticks": 192}
         plan = document(window(0, [(0, 0), (72, 0.75)], [[slide], [tap(1), tap(6)]]))
         timed, report = arrange(plan, [(Fraction(0), 120)], 0, 3)
         self.assertFalse(any(isinstance(note, Slide) for note in timed.chart.notes))
         self.assertEqual(report["placed_anchors"], 2)
 
+    def test_generated_slide_spans_match_the_shape_and_duration(self):
+        base = {"kind": "slide", "ring_offset": 0, "wait_ticks": 192}
+        cases = [
+            ("-", 1, 96, False), ("^", 1, 192, False),
+            ("-", 2, 96, True), ("^", 2, 96, True), ("^", 3, 96, True),
+            ("^", 4, 96, False), ("^", 4, 192, False),
+            ("-", 4, 96, False), ("-", 4, 192, True),
+            ("cw", 4, 96, False), ("ccw", 4, 192, True),
+            ("cw", 6, 96, False), ("ccw", 6, 96, True),
+        ]
+        for shape, offset, ticks, allowed in cases:
+            with self.subTest(shape=shape, offset=offset, ticks=ticks):
+                note = {**base, "end_ring_offset": offset, "shape": shape, "duration_ticks": ticks}
+                plan = document(window(0, [(0, 0)], [[note]]))
+                timed, report = arrange(plan, [(Fraction(0), 175)], 0, 3)
+                self.assertEqual(isinstance(timed.chart.notes[0], Slide), allowed)
+                self.assertEqual(report["placed_anchors"], 1)
+
+    def test_festival_rules_check_each_segment_and_shared_travel_time(self):
+        base = {"kind": "slide", "ring_offset": 0, "wait_ticks": 192}
+        for first, end, last, allowed in ((None, 4, 192, True), (None, 4, 96, False),
+                                         (96, 3, 96, False), (96, 4, 96, True), (96, 6, 192, False)):
+            with self.subTest(first=first, end=end, last=last):
+                note = {**base, "duration_ticks": (first or 0) + last,
+                        "segments": [{"shape": "-", "end_ring_offset": 2, "duration_ticks": first},
+                                     {"shape": "^", "end_ring_offset": end, "duration_ticks": last}]}
+                timed, _ = arrange(document(window(0, [(0, 0)], [[note]])), [(Fraction(0), 175)], 0, 3)
+                self.assertEqual(isinstance(timed.chart.notes[0], Slide), allowed)
+
     def test_quick_slides_use_8th_normally_and_16th_below_120(self):
         for bpm, duration in ((119, Fraction(1, 4)), (120, Fraction(1, 2)), (185, Fraction(1, 2))):
             self.assertEqual(slide_duration(Fraction(1, 4), bpm), duration)
-            note = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 4, "shape": "-",
+            note = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
                     "duration_ticks": 48, "wait_ticks": 192}
             timed, _ = arrange(document(window(0, [(0, 0)], [[note]])), [(Fraction(0), bpm)], 0, 4)
             self.assertEqual(timed.chart.notes[0].paths[0].segments[0].length, duration)

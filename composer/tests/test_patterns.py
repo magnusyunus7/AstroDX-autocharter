@@ -79,6 +79,25 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(rest["anchors"], [])
             self.assertEqual(retrieve(library, plan, ["Another Song"])["windows"][0]["status"], "timing_only")
 
+    def test_festival_motifs_require_opt_in_and_keep_a_starter_alternative(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "Reference"
+            folder.mkdir()
+            (folder / "maidata.txt").write_text(
+                "&title=Reference\n&lv_5=13+\n&inote_5=\n(120){4}1,3,,,1-4-7[4:1],3,,,\nE\n",
+                encoding="utf-8",
+            )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Test song")
+            ordinary = retrieve(library, plan)["windows"][0]["alternatives"]
+            enabled = retrieve(library, plan, festival=True)["windows"][0]["alternatives"]
+            self.assertEqual([option["family"] for option in ordinary], ["tap"])
+            self.assertEqual([option["family"] for option in enabled], ["tap", "festival-slide"])
+            legs = enabled[1]["gestures_by_anchor"][0][0]["segments"]
+            self.assertEqual([leg["duration_ticks"] for leg in legs], [None, 192])
+
     def test_failed_build_leaves_existing_library_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

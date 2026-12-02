@@ -32,6 +32,7 @@ def main():
     query.add_argument("--out", type=Path, required=True)
     query.add_argument("--exclude-song", action="append", default=[])
     query.add_argument("--top", type=int, choices=range(1, 11), default=3)
+    query.add_argument("--festival", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "mine":
@@ -45,7 +46,7 @@ def main():
             if args.out.resolve() in {args.plan.resolve(), args.library.resolve()}:
                 raise ValueError("choose a separate output path")
             plan = json.loads(args.plan.read_text(encoding="utf-8"))
-            result = retrieve(args.library, plan, args.exclude_song, args.top)
+            result = retrieve(args.library, plan, args.exclude_song, args.top, festival=args.festival)
             _write(args.out, result)
             print(json.dumps(result["counts"], ensure_ascii=False))
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:

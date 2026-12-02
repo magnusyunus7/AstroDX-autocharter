@@ -25,3 +25,4 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 COMPOSER_DATA = ROOT / "composer" / "data"
 COMPOSER_MODEL = Path(os.environ.get("ASTRODX_WHEN_MODEL", COMPOSER_DATA / "when-model.json"))
 MOTIF_LIBRARY = Path(os.environ.get("ASTRODX_MOTIF_LIBRARY", COMPOSER_DATA / "maisquared-patterns.sqlite3"))
+FESTIVAL_LIBRARY = Path(os.environ.get("ASTRODX_FESTIVAL_LIBRARY", COMPOSER_DATA / "maisquared-festival.sqlite3"))

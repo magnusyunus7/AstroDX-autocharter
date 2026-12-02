@@ -19,6 +19,7 @@ class Gesture:
     shape: str = ""
     wait: int = 0
     flags: str = ""
+    segments: tuple[tuple[str, int, int], ...] = ()
 
     @property
     def tail(self) -> int:
@@ -28,7 +29,10 @@ class Gesture:
         start = (direction * (self.button - origin)) % 8
         end = -1 if self.end < 0 else (direction * (self.end - origin)) % 8
         shape = self.shape if direction == 1 else MIRROR.get(self.shape, self.shape)
-        return Gesture(self.kind, start, self.duration, end, shape, self.wait, self.flags)
+        segments = tuple((kind if direction == 1 else MIRROR.get(kind, kind),
+                          (direction * (button - origin)) % 8, duration)
+                         for kind, button, duration in self.segments)
+        return Gesture(self.kind, start, self.duration, end, shape, self.wait, self.flags, segments)
 
     def record(self) -> dict:
         item = {"kind": self.kind, "ring_offset": self.button}
@@ -38,6 +42,9 @@ class Gesture:
             item["duration_ticks"] = self.duration
         if self.kind == "slide":
             item.update({"end_ring_offset": self.end, "shape": self.shape, "wait_ticks": self.wait})
+        if self.segments:
+            item["segments"] = [{"shape": shape, "end_ring_offset": end, "duration_ticks": duration or None}
+                                for shape, end, duration in self.segments]
         return item
 
 
@@ -49,6 +56,8 @@ class Motif:
 
     @property
     def family(self) -> str:
+        if any(gesture.segments for group in self.gestures for gesture in group):
+            return "festival-slide"
         types = {gesture.kind for group in self.gestures for gesture in group}
         if "slide" in types:
             return "slide"
@@ -74,12 +83,22 @@ def _gesture(note) -> Gesture | None:
         return Gesture("hold", note.button, max(1, round(note.length * GRID)), flags=flags) if note.length > 0 else None
     if isinstance(note, Slide) and note.head == "star" and len(note.paths) == 1:
         path = note.paths[0]
-        if len(path.segments) != 1 or path.wait < 0:
+        if len(path.segments) not in (1, 2) or path.wait < 0:
             return None
-        segment = path.segments[0]
-        if segment.length and segment.length > 0 and segment.shape in SIMPLE_SLIDES and segment.end != note.start:
-            return Gesture("slide", note.start, max(1, round(segment.length * GRID)), segment.end,
-                           segment.shape, round(path.wait * GRID), flags + "B" * path.brk)
+        previous = note.start
+        segments = []
+        for segment in path.segments:
+            if (segment.shape not in SIMPLE_SLIDES or segment.end == previous
+                    or (segment.length is not None and segment.length <= 0)):
+                return None
+            duration = max(1, round(segment.length * GRID)) if segment.length is not None else 0
+            segments.append((segment.shape, segment.end, duration))
+            previous = segment.end
+        shape, end, duration = segments[-1]
+        if duration:
+            return Gesture("slide", note.start, sum(leg[2] for leg in segments), end, shape,
+                           round(path.wait * GRID), flags + "B" * path.brk,
+                           tuple(segments) if len(segments) == 2 else ())
     return None
 
 
@@ -106,7 +125,7 @@ def _extract(notes, first_bar: int, span: int) -> Motif | None:
             return None
         ticks.append(tick)
         groups.append(gestures)
-    if len(groups) > 24 * span:
+    if len(groups) > 24 * span or sum(bool(g.segments) for group in groups for g in group) > 1:
         return None
     normal = min(
         tuple(tuple(sorted(g.relative(origin.button, direction) for g in gestures)) for gestures in groups)

@@ -27,7 +27,9 @@ def main():
     parser.add_argument("--source-title", help="exclude an existing song from motif retrieval")
     parser.add_argument("--slot", type=int, choices=range(1, 7), default=5)
     parser.add_argument("--model", type=Path, default=Path("data/when-model.json"))
-    parser.add_argument("--library", type=Path, default=Path("data/maisquared-patterns.sqlite3"))
+    parser.add_argument("--library", type=Path)
+    parser.add_argument("--slide-patterns", action="store_true", help="add continuous slides and umiyuri")
+    parser.add_argument("--festival", action="store_true", help="allow occasional two-segment festival slides")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache", type=Path, help="optional reusable .npz feature cache")
@@ -38,6 +40,9 @@ def main():
     parser.add_argument("--density-ramp", nargs=4, type=float, action="append", default=[])
     args = parser.parse_args()
     try:
+        if args.library is None:
+            name = "maisquared-festival.sqlite3" if args.festival else "maisquared-patterns.sqlite3"
+            args.library = Path("data") / name
         protected = {path.resolve() for path in (args.audio, args.model, args.library, args.maidata) if path}
         destinations = [path.resolve() for path in (args.out, args.cache, args.trace) if path]
         if protected.intersection(destinations) or len(destinations) != len(set(destinations)):
@@ -52,7 +57,8 @@ def main():
                             first=first, model=args.model, library=args.library,
                             cache=args.cache or Path(folder) / "features.npz", ffmpeg=args.ffmpeg,
                             seed=args.seed, candidates=args.candidates, source_title=args.source_title,
-                            density_windows=args.density_window, density_ramps=args.density_ramp)
+                            density_windows=args.density_window, density_ramps=args.density_ramp,
+                            festival=args.festival, slide_patterns=args.slide_patterns)
         pack(args.out, title, args.audio, draft.text)
         if args.trace:
             args.trace.parent.mkdir(parents=True, exist_ok=True)

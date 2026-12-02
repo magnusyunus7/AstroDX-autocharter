@@ -24,7 +24,7 @@ def forced_short_anchors(anchors, groups, motif_scale):
     eligible = set()
     run = []
     for (beat, _), group in zip(anchors, groups, strict=True):
-        quick = any(gesture["kind"] == "slide" and
+        quick = any(gesture["kind"] == "slide" and not gesture.get("segments") and
                     Fraction(gesture["duration_ticks"], motif_scale) <= QUICK_SLIDE for gesture in group)
         if not quick or (run and beat - run[-1] != Fraction(3, 4)):
             if len(run) >= 3:
@@ -43,10 +43,12 @@ def slide_landing_gap(bpm):
 
 
 def has_pad_conflict(actions):
-    """Check real contact times, including hold releases and slide destinations."""
+    """Check presses, releases, and overlapping contacts along a slide path."""
     presses = defaultdict(list)
     blocks = []
     start_contacts = set()
+    waypoints = []
+    taps = []
     for index, action in enumerate(actions):
         contact = (round(action.start, 7), action.button)
         if contact in start_contacts:
@@ -59,10 +61,25 @@ def has_pad_conflict(actions):
             presses[action.destination].append((action.end, index))
             blocks.append((action.destination, action.end - EPSILON,
                            action.end + action.pad_gap - EPSILON, index))
+        if action.kind in {"tap", "star"}:
+            taps.append((action.button, action.start, action.end, index))
+        if action.waypoint:
+            waypoints.append((*action.waypoint, index))
+        waypoints.extend((*contact, index) for contact in (*action.handoffs, *action.sweep))
+    occupied = defaultdict(list)
+    if waypoints:
+        for button, start, end, owner in blocks + taps:
+            occupied[button].append((start, end, owner))
+    for button, start, end, owner in waypoints:
+        for other_start, other_end, other_owner in occupied[button]:
+            if (owner != other_owner and start <= other_end + EPSILON and other_start <= end + EPSILON):
+                return True
+        occupied[button].append((start, end, owner))
+    blocks.extend(waypoints)
     for entries in presses.values():
         entries.sort()
     for button, start, end, owner in blocks:
-        events = presses[button]
+        events = presses.get(button, ())
         cursor = bisect_left(events, (start, -1))
         while cursor < len(events) and events[cursor][0] <= end:
             if events[cursor][1] != owner:

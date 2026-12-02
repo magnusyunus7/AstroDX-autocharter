@@ -27,6 +27,8 @@ LEVELS = ("10", "10+", "11", "11+", "12", "12+", "13", "13+", "14", "14+", "15")
 class GenerateIn(BaseModel):
     level: str = "13+"
     slot: int = 5
+    festival: bool = False
+    slide_patterns: bool = False
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
 
 
@@ -74,7 +76,10 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
         raise HTTPException(400, f"slot must be one of {list(SLOTS)}")
     if not p.timing or not p.timing.confirmed:
         raise HTTPException(400, "confirm the timing first")
-    if not config.COMPOSER_MODEL.is_file() or not config.MOTIF_LIBRARY.is_file():
+    library = config.FESTIVAL_LIBRARY if body.festival else config.MOTIF_LIBRARY
+    if body.festival and not library.is_file():
+        raise HTTPException(503, "build the festival slide motif library before enabling this option")
+    if not config.COMPOSER_MODEL.is_file() or not library.is_file():
         raise HTTPException(503, "Phase 2 timing model and Phase 3 motif library are required")
     try:
         from astrodx.compose.pipeline import compose
@@ -86,8 +91,9 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     try:
         draft = compose(folder / "track.mp3", title=p.title, level=parse_level(body.level), slot=body.slot,
                         tempo=[(Fraction(0), p.timing.bpm)], first=p.timing.first,
-                        model=config.COMPOSER_MODEL, library=config.MOTIF_LIBRARY,
-                        cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0)
+                        model=config.COMPOSER_MODEL, library=library,
+                        cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0,
+                        festival=body.festival, slide_patterns=body.slide_patterns)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
         raise HTTPException(422, str(error)) from error
     latest = get_project_or_404(pid)
@@ -96,7 +102,8 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     stats = {"notes": draft.report["note_count"],
              "nps": draft.report["note_count"] / draft.report["audio_duration_seconds"]}
     result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level,
-              "slot": body.slot, "seed": draft.report["seed"], "stats": stats,
+              "slot": body.slot, "festival": body.festival, "slide_patterns": body.slide_patterns,
+              "seed": draft.report["seed"], "stats": stats,
               "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace}
     _save(pid, result)
     return _public(result)

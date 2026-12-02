@@ -46,7 +46,7 @@ def _preview(timed):
                 tail = note.length
             elif isinstance(note, Slide):
                 path = note.paths[0]
-                tail = path.wait + path.segments[0].length
+                tail = path.wait + path.travel_beats
             tails.append(start + float(tail) * seconds_per_beat)
         result.append({"t": round(start, 6), "end": round(max(tails), 6),
                        "kinds": kinds, "buttons": buttons, "break": is_break})
@@ -64,7 +64,8 @@ def _rank(diagnostics, metrics):
 
 def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: float,
             model: Path, library: Path, cache: Path, ffmpeg: str, seed: int = 0,
-            candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(), phrases=()) -> Draft:
+            candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(),
+            phrases=(), festival: bool = False, slide_patterns: bool = False) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
@@ -89,14 +90,14 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         adjusted = override_density(grid.seconds, grid.density_scale, density_windows, density_ramps)
         grid = replace(grid, density_scale=adjusted)
     when = _plan(grid, model_data, level, source=source_title or title)
-    alternatives = retrieve(library, when, top=16)
+    alternatives = retrieve(library, when, top=16, festival=festival)
     results = []
     best = None
     for number in range(candidates):
         variant_seed = None if seed == 0 and number == 0 else seed * 8 + number
         selected = select_patterns(alternatives, phrases, seed=variant_seed)
         try:
-            timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end)
+            timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end, slide_patterns=slide_patterns)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
             text = export_text(title, slot, level, timed)
@@ -104,6 +105,12 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             results.append({"candidate": number, "seed": variant_seed, "error": str(error)})
             continue
         rank = _rank(diagnostics, selected["metrics"]["selected"])
+        if festival:
+            rank = (*rank[:2], -diagnostics["festival_slides"], *rank[2:])
+        if slide_patterns:
+            patterns = diagnostics["slide_patterns"]
+            mix = len({item["name"] for item in patterns})
+            rank = (rank[0], -mix, -sum(item["stars"] for item in patterns), *rank[1:])
         results.append({"candidate": number, "seed": variant_seed, "rank": list(rank),
                         "note_count": diagnostics["note_count"], "placed_anchors": diagnostics["placed_anchors"]})
         if best is None or rank < best[0]:

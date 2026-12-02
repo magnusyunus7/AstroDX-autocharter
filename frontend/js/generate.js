@@ -37,6 +37,8 @@ export class GeneratePanel {
     this.result = null;
     this.seed = null;
     this._info("");
+    $("g-festival").checked = false;
+    $("g-slide-patterns").checked = false;
     $("g-review-note").value = "";
     $("g-review-status").textContent = "";
     try {
@@ -46,6 +48,8 @@ export class GeneratePanel {
         this.seed = last.seed;
         $("g-level").value = last.level;
         $("g-slot").value = String(last.slot);
+        $("g-festival").checked = !!last.festival;
+        $("g-slide-patterns").checked = !!last.slide_patterns;
         this._summary();
       }
     } catch (e) { console.warn(e); }
@@ -70,11 +74,13 @@ export class GeneratePanel {
     const p = this.timing.project ?? this.project;
     this.project = p;
     const level = $("g-level").value, slot = +$("g-slot").value;
+    const festival = $("g-festival").checked;
+    const slide_patterns = $("g-slide-patterns").checked;
     const seed = reroll ? (this.seed ?? 0) + 1 : null;
     $("g-generate").disabled = $("g-reroll").disabled = true;
     this._info("Generating…");
     try {
-      const next = await api.generate(p.id, { level, slot, seed });
+      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns });
       if (this.project?.id !== p.id) return;
       this.result = next;
       this.seed = next.seed;
@@ -123,9 +129,10 @@ export class GeneratePanel {
     if (report) {
       const notes = `${s.notes} notes · ${s.nps.toFixed(1)} notes/s`;
       const types = `${report.note_types.hold || 0} holds · ${report.note_types.slide || 0} slides`;
+      const chains = this.result.festival ? " · " + (report.festival_slides || 0) + " festival slides" : "";
       const candidates = report.candidates.filter((candidate) => !candidate.error).length;
       const warning = report.level_in_training_range ? "" : " · level outside the timing model’s training range";
-      this._info(`Lv ${this.result.level} · ${notes} · ${types} · ${candidates} checked drafts${warning}`, "ok-text");
+      this._info(`Lv ${this.result.level} · ${notes} · ${types}${chains} · ${candidates} checked drafts${warning}`, "ok-text");
       return;
     }
     const slotName = { 4: "Expert", 5: "Master", 6: "Re:Master" }[this.result.slot];

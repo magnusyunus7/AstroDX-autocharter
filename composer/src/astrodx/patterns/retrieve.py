@@ -21,9 +21,10 @@ MAX_SINGLE_SHIFT = 0.60
 
 
 class Retrieval:
-    def __init__(self, connection, level: float, excluded):
+    def __init__(self, connection, level: float, excluded, festival):
         self.connection = connection
         self.level = level
+        self.festival = festival
         self.excluded = tuple(sorted({_title_key(name) for name in excluded if name.strip()}))
         self.index = {}
         restriction = " AND song_key NOT IN (" + ",".join("?" for _ in self.excluded) + ")"
@@ -36,6 +37,7 @@ class Retrieval:
                 "SELECT m.id, m.family, m.rhythm, MIN(ABS(o.level - ?)), COUNT(DISTINCT o.song_key)"
                 " FROM motif m JOIN occurrence o ON o.motif_id = m.id"
                 " WHERE m.bars = ? AND m.moments = ? AND o.level BETWEEN ? AND ?"
+                + ("" if self.festival else " AND m.family NOT IN ('festival-slide', 'continuous-slide')")
                 + self.restriction + " GROUP BY m.id"
             )
             bindings = (self.level, span, count, self.level - LEVEL_RADIUS, self.level + LEVEL_RADIUS, *self.excluded)
@@ -67,23 +69,29 @@ class Retrieval:
         feasible = np.flatnonzero((means <= MAX_MEAN_SHIFT) & (peaks <= MAX_SINGLE_SHIFT))
         order = sorted(feasible, key=lambda i: (means[i], candidates[i][2], peaks[i], -candidates[i][3], candidates[i][0]))
         results = []
+        festival = []
+        quota = min(3, top - 1) if self.festival else 0
         for index in order:
             identifier, family, _, supporting_songs = candidates[index]
+            is_festival = family == "festival-slide"
+            target, limit = (festival, quota) if is_festival else (results, top)
+            if len(target) >= limit:
+                continue
             payload, = self.connection.execute("SELECT gestures FROM motif WHERE id = ?", (identifier,)).fetchone()
             gestures = json.loads(payload)
             if not fits_window(gestures, target_ticks, span):
                 continue
             title, level = self._example(identifier)
-            results.append({
+            target.append({
                 "motif_id": identifier, "family": family,
                 "mean_shift_beats": round(float(means[index]), 5),
                 "max_shift_beats": round(float(peaks[index]), 5),
                 "supporting_songs": supporting_songs, "example_source": {"title": title, "level": level},
                 "source_pattern_ticks": rhythms[index].tolist(), "gestures_by_anchor": gestures,
             })
-            if len(results) == top:
+            if len(results) == top and len(festival) == quota:
                 break
-        return results
+        return results[:top - len(festival)] + festival if results else []
 
 
 def fits_window(gestures, ticks, span: int) -> bool:
@@ -127,7 +135,7 @@ def _group_plan(plan):
     return scale, bars
 
 
-def retrieve(database: Path, plan: dict, excluded=(), top: int = 3) -> dict:
+def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=False) -> dict:
     level = float(plan["level"])
     if not math.isfinite(level) or level <= 0:
         raise ValueError("expected a positive finite WHEN difficulty")
@@ -140,9 +148,12 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3) -> dict:
     starts = sorted(bars)
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        if connection.execute("PRAGMA user_version").fetchone()[0] != LIBRARY_VERSION:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (1, 2, LIBRARY_VERSION):
             raise ValueError("unsupported motif library version")
-        lookup = Retrieval(connection, level, [str(plan.get("source", "")), *excluded])
+        if festival and version != LIBRARY_VERSION:
+            raise ValueError("festival slides require rebuilding the motif library")
+        lookup = Retrieval(connection, level, [str(plan.get("source", "")), *excluded], festival)
         i = 0
         while i < len(starts):
             bar = starts[i]

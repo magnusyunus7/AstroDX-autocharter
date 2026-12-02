@@ -30,6 +30,10 @@ class Choice:
     rate: float
     metrics: dict
 
+    @property
+    def festival(self):
+        return self.motif["family"] == "festival-slide"
+
 
 @dataclass(frozen=True)
 class State:
@@ -37,6 +41,7 @@ class State:
     indices: tuple[int, ...]
     previous: Choice | None
     run: int
+    next_festival_bar: int = 0
 
 
 def _contexts(window, directives, typical_density):
@@ -69,6 +74,10 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale):
             if gesture["kind"] == "tap":
                 continue
             techniques += 1
+            if gesture.get("segments"):
+                if phrase != "active":
+                    return None
+                counts["festival_slides"] += 1
             wait = gesture.get("wait_ticks", 0) / motif_scale
             length = gesture["duration_ticks"] / motif_scale
             occupied.append((beat + wait, beat + wait + length))
@@ -86,7 +95,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale):
     detail = 0.16 * max(0, 0.12 * active - active_tech) + 0.11 * max(0, active_tech - 0.42 * active)
     cost = fit + detail + 0.60 * counts["crowded_anchors"] + 0.22 * counts["rapid_same_button_hits"]
     cost += 0.35 * counts["overlapping_slide_heads"] + 0.85 * counts["break_technique_accents"]
-    cost += 0.50 * counts["predrop_technique_accents"]
+    cost += 0.50 * counts["predrop_technique_accents"] - 1.05 * counts["festival_slides"]
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts))
 
 
@@ -128,8 +137,8 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None) 
     level = retrieval["level"]
     contexts = [_contexts(window, directives, typical) for window in windows]
     candidates = [
-        [_choice(motif, window["anchors"], context, level, when_scale, motif_scale)
-         for motif in window["alternatives"]]
+        [choice for motif in window["alternatives"]
+         if (choice := _choice(motif, window["anchors"], context, level, when_scale, motif_scale)) is not None]
         for window, context in zip(windows, contexts, strict=True)
     ]
     if seed is not None:
@@ -140,8 +149,8 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None) 
     previous_context, previous_end = (), None
     for window, options, context in zip(windows, candidates, contexts, strict=True):
         if not options:
-            best = beam[0]
-            beam = [State(best.cost, best.indices + (-1,), None, 0)]
+            beam = [State(state.cost, state.indices + (-1,), None, 0, state.next_festival_bar)
+                    for state in beam]
             previous_context, previous_end = (), None
             continue
         adjacent = previous_end == window["start_bar"]
@@ -150,13 +159,17 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None) 
         for state in beam:
             previous = state.previous if adjacent else None
             for index, option in enumerate(options):
+                if option.festival and window["start_bar"] < state.next_festival_bar:
+                    continue
+                next_bar = (window["start_bar"] + window["span_bars"] + 2
+                            if option.festival else state.next_festival_bar)
                 repeated = previous is not None and previous.motif["motif_id"] == option.motif["motif_id"]
                 run = state.run + 1 if repeated else 1
                 cost = state.cost + option.cost + _transition(previous, option, run, same_phrase)
-                key = (index, run)
+                key = (index, run, next_bar)
                 old = next_states.get(key)
                 if old is None or cost < old.cost:
-                    next_states[key] = State(cost, state.indices + (index,), option, run)
+                    next_states[key] = State(cost, state.indices + (index,), option, run, next_bar)
         beam = sorted(next_states.values(), key=lambda state: (state.cost, state.indices))[:BEAM_WIDTH]
         previous_context, previous_end = context, window["start_bar"] + window["span_bars"]
 
@@ -172,7 +185,7 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None) 
              "anchors": window["anchors"], "phrase_by_anchor": list(context),
              "selected": choice.motif if choice else None,
              "fallbacks": [option.motif for option in sorted(options, key=lambda item: item.cost)
-                           if option is not choice]}
+                           if option is not choice and (not option.festival or choice.festival)]}
             for window, choice, context, options in zip(windows, choices, contexts, candidates, strict=True)
         ],
     }

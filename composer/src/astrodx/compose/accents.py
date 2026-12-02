@@ -39,7 +39,7 @@ class BreakAccents:
                 removed += 1
             if isinstance(note, Slide) and note.paths[0].brk:
                 path = note.paths[0]
-                length = path.wait + path.segments[0].length
+                length = path.wait + path.travel_beats
                 landing = start + float(length) * 60 / timed.chart.bpm_at(note.beat)
                 if not self.supports(landing):
                     note = replace(note, paths=(replace(path, brk=False),))

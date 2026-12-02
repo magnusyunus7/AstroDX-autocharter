@@ -15,7 +15,7 @@ from astrodx.when.data import parse_level
 
 from .motifs import extract_motifs
 
-LIBRARY_VERSION = 1
+LIBRARY_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE motif (

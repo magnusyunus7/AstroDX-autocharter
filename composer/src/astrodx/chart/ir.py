@@ -124,6 +124,10 @@ class Path:
     wait: Fraction = ONE
     brk: bool = False           # break slide (the body, not the star)
 
+    @property
+    def travel_beats(self) -> Fraction:
+        return sum((segment.length for segment in self.segments if segment.length is not None), Fraction(0))
+
 
 @dataclass(frozen=True)
 class Slide:
