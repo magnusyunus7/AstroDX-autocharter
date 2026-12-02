@@ -57,16 +57,22 @@
       <div class="gen-row">
         <label>Level <select id="g-level">
           <option>10</option><option>10+</option><option>11</option><option>11+</option>
-          <option>12</option><option>12+</option><option>13</option><option>13+</option>
-          <option selected>14</option><option>14+</option><option>15</option>
+          <option>12</option><option>12+</option><option>13</option><option selected>13+</option>
+          <option>14</option><option>14+</option><option>15</option>
         </select></label>
         <label>Difficulty <select id="g-slot">
           <option value="4">Expert</option><option value="5" selected>Master</option><option value="6">Re:Master</option>
         </select></label>
         <button id="g-generate" class="primary" disabled>Generate</button>
         <button id="g-reroll" disabled title="Same settings, different note choices">Reroll</button>
-        <a id="g-export" class="button disabled" download title="AstroDX-ready zip: maidata.txt + track.mp3 + jacket">Export zip</a>
-        <span id="g-info" class="small hint"></span>
+        <a id="g-export" class="button disabled" download title="Chart, audio, and jacket for AstroDX">Export ADX</a>
+        <span id="g-info" class="small hint" aria-live="polite"></span>
+      </div>
+      <div class="gen-row" id="g-review-tools" hidden>
+        <a id="g-report" class="button" target="_blank" rel="noopener">Generation report</a>
+        <label>Playtest note <input id="g-review-note" type="text" maxlength="1000" autocomplete="off"></label>
+        <button id="g-review-save" type="button">Save at current time</button>
+        <span id="g-review-status" class="small hint" aria-live="polite"></span>
       </div>
     </section>
 

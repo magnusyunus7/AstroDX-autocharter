@@ -21,3 +21,7 @@ PEAKS_SPP = 64
 
 AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+# Generated data kept outside Git. Set these to use a different trained corpus.
+COMPOSER_DATA = ROOT / "composer" / "data"
+COMPOSER_MODEL = Path(os.environ.get("ASTRODX_WHEN_MODEL", COMPOSER_DATA / "when-model.json"))
+MOTIF_LIBRARY = Path(os.environ.get("ASTRODX_MOTIF_LIBRARY", COMPOSER_DATA / "maisquared-patterns.sqlite3"))

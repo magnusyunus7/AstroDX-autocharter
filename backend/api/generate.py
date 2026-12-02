@@ -1,15 +1,19 @@
-"""Generate a chart from the confirmed timing, and export it.
+"""Generate a draft from confirmed timing, preview it, and export the current result."""
 
-Phase C0: the old rule-based generator is gone; generation comes back with
-the chart model (Phase C5). Until then /generate answers 503."""
 from __future__ import annotations
 
 import json
-from typing import Optional
+import os
+import sqlite3
+import tempfile
+import uuid
+from fractions import Fraction
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from backend import config, storage
 from backend.api.projects import get_project_or_404
@@ -21,13 +25,44 @@ LEVELS = ("10", "10+", "11", "11+", "12", "12+", "13", "13+", "14", "14+", "15")
 
 
 class GenerateIn(BaseModel):
-    level: str = "14"
+    level: str = "13+"
     slot: int = 5
-    seed: Optional[int] = None       # None: a fixed seed per project+level (same chart every time)
+    seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
 
 
-def _gen_path(pid: str):
+class FeedbackIn(BaseModel):
+    draft_id: str
+    seconds: float = Field(ge=0)
+    note: str = Field(min_length=1, max_length=1000)
+
+
+def _gen_path(pid: str) -> Path:
     return storage.project_dir(pid) / "generated.json"
+
+
+def _saved(pid):
+    f = _gen_path(pid)
+    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+
+
+def _public(saved):
+    return {name: value for name, value in saved.items() if name not in {"maidata", "trace"}}
+
+
+def _save(pid, record):
+    destination = _gen_path(pid)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as handle:
+        path = Path(handle.name)
+        try:
+            json.dump(record, handle, ensure_ascii=False)
+        except BaseException:
+            handle.close()
+            path.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(path, destination)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 @router.post("/projects/{pid}/generate")
@@ -39,25 +74,96 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
         raise HTTPException(400, f"slot must be one of {list(SLOTS)}")
     if not p.timing or not p.timing.confirmed:
         raise HTTPException(400, "confirm the timing first")
-    raise HTTPException(503, "no chart model yet: generation comes back in Phase C5")
+    if not config.COMPOSER_MODEL.is_file() or not config.MOTIF_LIBRARY.is_file():
+        raise HTTPException(503, "Phase 2 timing model and Phase 3 motif library are required")
+    try:
+        from astrodx.compose.pipeline import compose
+        from astrodx.when.data import parse_level
+    except ImportError as error:
+        raise HTTPException(503, "install the composer package before generating") from error
+
+    folder = storage.project_dir(pid)
+    try:
+        draft = compose(folder / "track.mp3", title=p.title, level=parse_level(body.level), slot=body.slot,
+                        tempo=[(Fraction(0), p.timing.bpm)], first=p.timing.first,
+                        model=config.COMPOSER_MODEL, library=config.MOTIF_LIBRARY,
+                        cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        raise HTTPException(422, str(error)) from error
+    latest = get_project_or_404(pid)
+    if (latest.title, latest.timing) != (p.title, p.timing):
+        raise HTTPException(409, "title or timing changed during generation; generate again")
+    stats = {"notes": draft.report["note_count"],
+             "nps": draft.report["note_count"] / draft.report["audio_duration_seconds"]}
+    result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level,
+              "slot": body.slot, "seed": draft.report["seed"], "stats": stats,
+              "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace}
+    _save(pid, result)
+    return _public(result)
 
 
 @router.get("/projects/{pid}/generated")
-def last_generated(pid: str) -> Optional[dict]:
-    """The last generated chart, or null if there isn't one yet."""
+def last_generated(pid: str):
     get_project_or_404(pid)
-    f = _gen_path(pid)
-    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+    result = _saved(pid)
+    return _public(result) if result is not None else None
+
+
+@router.get("/projects/{pid}/generation-report")
+def generation_report(pid: str):
+    get_project_or_404(pid)
+    result = _saved(pid)
+    if not result or "trace" not in result:
+        raise HTTPException(404, "generate a draft first")
+    return result["trace"]
+
+
+@router.post("/projects/{pid}/generation-feedback")
+def generation_feedback(pid: str, body: FeedbackIn):
+    project = get_project_or_404(pid)
+    result = _saved(pid)
+    if not result or result.get("draft_id") != body.draft_id:
+        raise HTTPException(409, "the draft changed; reload it before saving feedback")
+    note = body.note.strip()
+    if not note or body.seconds > project.duration:
+        raise HTTPException(400, "enter a note and a timestamp inside the song")
+    data = {"draft_id": body.draft_id, "seconds": round(body.seconds, 3), "note": note,
+            "seed": result["seed"], "slot": result["slot"], "level": result["level"]}
+    with (storage.project_dir(pid) / "generation-feedback.jsonl").open("a", encoding="utf-8") as out:
+        out.write(json.dumps(data, ensure_ascii=False) + "\n")
+    return data
+
+
+def _export(pid, extension):
+    p = get_project_or_404(pid)
+    folder = storage.project_dir(pid)
+    result = _saved(pid)
+    if result and "maidata" in result:
+        from astrodx.where.__main__ import pack
+
+        title = result["title"]
+        with tempfile.NamedTemporaryFile(suffix=extension, delete=False) as handle:
+            path = Path(handle.name)
+        try:
+            pack(path, title, folder / "track.mp3", result["maidata"],
+                 folder / p.jacket if p.jacket else None)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return FileResponse(path, media_type="application/zip", filename=safe_name(title) + extension,
+                            background=BackgroundTask(path.unlink, missing_ok=True))
+    if not (folder / "maidata.txt").is_file():
+        raise HTTPException(404, "generate a chart first")
+    paths = export_level(config.EXPORTS_DIR, p.title, (folder / "maidata.txt").read_text(encoding="utf-8"),
+                         folder / "track.mp3", folder / p.jacket if p.jacket else None)
+    return FileResponse(paths["zip"], media_type="application/zip", filename=safe_name(p.title) + extension)
 
 
 @router.get("/projects/{pid}/export.zip")
 def export_zip(pid: str):
-    """AstroDX-ready zip: <Title>/maidata.txt + track.mp3 + bg.(jpg|png)."""
-    p = get_project_or_404(pid)
-    d = storage.project_dir(pid)
-    if not (d / "maidata.txt").is_file():
-        raise HTTPException(404, "generate a chart first")
-    paths = export_level(config.EXPORTS_DIR, p.title, (d / "maidata.txt").read_text(encoding="utf-8"),
-                         d / "track.mp3", d / p.jacket if p.jacket else None)
-    return FileResponse(paths["zip"], media_type="application/zip",
-                        filename=f"{safe_name(p.title)}.zip")
+    return _export(pid, ".zip")
+
+
+@router.get("/projects/{pid}/export.adx")
+def export_adx(pid: str):
+    return _export(pid, ".adx")

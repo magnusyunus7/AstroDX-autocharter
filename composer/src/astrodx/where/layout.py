@@ -10,7 +10,7 @@ from astrodx.chart.ir import ChartData, Hold, Path, Segment, Slide, Tap
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
 
-from .rules import (EPSILON, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
+from .rules import (EPSILON, HOLD_HAND_RECOVERY, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
                     slide_duration, slide_landing_gap)
 
 CONTACT = 0.092
@@ -99,7 +99,7 @@ def _moment_actions(note, timing):
     seconds_per_beat = 60 / bpm
     if isinstance(note, Hold):
         end = start + float(note.length) * seconds_per_beat
-        return [Action(start, max(start + CONTACT, end), note.button - 1, note.button - 1, "hold")]
+        return [Action(start, max(start + CONTACT, end), note.button - 1, note.button - 1, "hold", HOLD_HAND_RECOVERY)]
     path = note.paths[0]
     segment = path.segments[0]
     travel = start + float(path.wait) * seconds_per_beat

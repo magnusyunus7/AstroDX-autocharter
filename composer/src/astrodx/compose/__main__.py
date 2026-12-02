@@ -1,0 +1,66 @@
+"""Generate an AstroDX draft directly from an MP3."""
+
+import argparse
+import json
+import sqlite3
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+
+from astrodx.audio.timing import chart_timing
+from astrodx.when.data import parse_level
+from astrodx.where.__main__ import pack
+
+from .pipeline import compose
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("audio", type=Path)
+    parser.add_argument("--level", required=True, help="e.g. 13+")
+    timing = parser.add_mutually_exclusive_group(required=True)
+    timing.add_argument("--bpm", type=float)
+    timing.add_argument("--maidata", type=Path, help="get an existing tempo map and offset from this chart")
+    parser.add_argument("--timing-slot", type=int, default=5)
+    parser.add_argument("--first", type=float, help="seconds from audio start to beat zero")
+    parser.add_argument("--title")
+    parser.add_argument("--source-title", help="exclude an existing song from motif retrieval")
+    parser.add_argument("--slot", type=int, choices=range(1, 7), default=5)
+    parser.add_argument("--model", type=Path, default=Path("data/when-model.json"))
+    parser.add_argument("--library", type=Path, default=Path("data/maisquared-patterns.sqlite3"))
+    parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, help="optional reusable .npz feature cache")
+    parser.add_argument("--trace", type=Path, help="optional JSON generation trace")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--candidates", type=int, choices=range(1, 6), default=3)
+    parser.add_argument("--density-window", nargs=3, type=float, action="append", default=[])
+    parser.add_argument("--density-ramp", nargs=4, type=float, action="append", default=[])
+    args = parser.parse_args()
+    try:
+        protected = {path.resolve() for path in (args.audio, args.model, args.library, args.maidata) if path}
+        destinations = [path.resolve() for path in (args.out, args.cache, args.trace) if path]
+        if protected.intersection(destinations) or len(destinations) != len(set(destinations)):
+            raise ValueError("choose distinct output files separate from all inputs")
+        first, tempo = chart_timing(args.maidata, args.timing_slot) if args.maidata else (
+            0.0, [(Fraction(0), args.bpm)]
+        )
+        first = args.first if args.first is not None else (first or 0.0)
+        title = args.title or args.audio.stem
+        with tempfile.TemporaryDirectory() as folder:
+            draft = compose(args.audio, title=title, level=parse_level(args.level), slot=args.slot, tempo=tempo,
+                            first=first, model=args.model, library=args.library,
+                            cache=args.cache or Path(folder) / "features.npz", ffmpeg=args.ffmpeg,
+                            seed=args.seed, candidates=args.candidates, source_title=args.source_title,
+                            density_windows=args.density_window, density_ramps=args.density_ramp)
+        pack(args.out, title, args.audio, draft.text)
+        if args.trace:
+            args.trace.parent.mkdir(parents=True, exist_ok=True)
+            args.trace.write_text(json.dumps(draft.trace, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps({"archive": str(args.out), **draft.report}, ensure_ascii=False))
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        parser.exit(1, f"Composition failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

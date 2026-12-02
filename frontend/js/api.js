@@ -27,7 +27,10 @@ export const api = {
     (await req("POST", `/api/projects/${id}/detect-timing${force ? "?force=true" : ""}`)).json(),
   generate: async (id, body) => (await req("POST", `/api/projects/${id}/generate`, body)).json(),
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
-  exportUrl: (id) => `/api/projects/${id}/export.zip`,
+  exportUrl: (id) => `/api/projects/${id}/export.adx`,
+  generationReportUrl: (id) => `/api/projects/${id}/generation-report`,
+  saveGenerationFeedback: async (id, body) =>
+    (await req("POST", `/api/projects/${id}/generation-feedback`, body)).json(),
   putTiming: async (id, timing) => (await req("PUT", `/api/projects/${id}/timing`, timing)).json(),
 
   trackUrl: (id) => `/api/projects/${id}/track.mp3`,

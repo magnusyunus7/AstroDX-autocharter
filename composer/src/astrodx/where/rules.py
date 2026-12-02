@@ -9,6 +9,7 @@ import numpy as np
 EPSILON = 1e-7
 QUICK_SLIDE = Fraction(1, 2)       # [8:1]
 SHORT_SLIDE = Fraction(1, 4)       # [16:1]
+HOLD_HAND_RECOVERY = 0.075
 SLIDE_HAND_RECOVERY = 0.11         # seconds after completing a slide
 
 

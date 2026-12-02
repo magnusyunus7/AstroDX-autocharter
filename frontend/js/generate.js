@@ -2,7 +2,7 @@
 // generated notes drawn as a lane in the music bar, and hit sounds on
 // playback (scheduled on the audio clock, like the metronome).
 
-import { api } from "./api.js";
+import { api, fmtTime } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
 const LOOKAHEAD = 0.12;
@@ -27,6 +27,7 @@ export class GeneratePanel {
 
     $("g-generate").onclick = () => this.generate();
     $("g-reroll").onclick = () => this.generate({ reroll: true });
+    $("g-review-save").onclick = () => this.saveFeedback();
     $("show-notes").onchange = (e) => { this.showNotes = e.target.checked; this.tl.draw(); };
     $("hit-sounds").onchange = (e) => { this.hitSounds = e.target.checked; if (!this.hitSounds) this._cancel(); };
   }
@@ -36,6 +37,8 @@ export class GeneratePanel {
     this.result = null;
     this.seed = null;
     this._info("");
+    $("g-review-note").value = "";
+    $("g-review-status").textContent = "";
     try {
       const last = await api.lastGenerated(project.id);        // null: nothing generated yet
       if (last && this.project?.id === project.id) {
@@ -57,6 +60,9 @@ export class GeneratePanel {
     $("g-reroll").disabled = !ok || !this.result;
     $("g-export").classList.toggle("disabled", !this.result);
     if (this.result) $("g-export").href = api.exportUrl(this.project.id);
+    const review = !!this.result?.draft_id;
+    $("g-review-tools").hidden = !review;
+    if (review) $("g-report").href = api.generationReportUrl(this.project.id);
     if (!ok && !this.result) this._info("Confirm the timing to generate a chart.");
   }
 
@@ -68,20 +74,60 @@ export class GeneratePanel {
     $("g-generate").disabled = $("g-reroll").disabled = true;
     this._info("Generating…");
     try {
-      this.result = await api.generate(p.id, { level, slot, seed });
-      this.seed = this.result.seed;
+      const next = await api.generate(p.id, { level, slot, seed });
+      if (this.project?.id !== p.id) return;
+      this.result = next;
+      this.seed = next.seed;
+      $("g-review-status").textContent = "";
       this._summary();
     } catch (e) {
-      this._info("Generation failed: " + e.message, "bad-text");
+      if (this.project?.id === p.id) this._info("Generation failed: " + e.message, "bad-text");
     } finally {
-      this.sync();
-      this._cancel();
-      this.tl.draw();
+      if (this.project?.id === p.id) {
+        this.sync();
+        this._cancel();
+        this.tl.draw();
+      }
+    }
+  }
+
+  async saveFeedback() {
+    const input = $("g-review-note");
+    const status = $("g-review-status");
+    const button = $("g-review-save");
+    const note = input.value.trim();
+    if (!this.result?.draft_id || !note) {
+      status.textContent = "Enter a playtest note first.";
+      return;
+    }
+    const project = this.project;
+    const draft_id = this.result.draft_id;
+    const seconds = Math.max(0, Math.min(project.duration, this.player.time || 0));
+    button.disabled = true;
+    try {
+      const saved = await api.saveGenerationFeedback(project.id, { draft_id, seconds, note });
+      if (this.project?.id === project.id) {
+        if (input.value.trim() === note) input.value = "";
+        status.textContent = "Saved at " + fmtTime(saved.seconds);
+      }
+    } catch (e) {
+      if (this.project?.id === project.id) status.textContent = e.message;
+    } finally {
+      button.disabled = false;
     }
   }
 
   _summary() {
     const s = this.result.stats, t = this.result.targets;
+    const report = this.result.report;
+    if (report) {
+      const notes = `${s.notes} notes · ${s.nps.toFixed(1)} notes/s`;
+      const types = `${report.note_types.hold || 0} holds · ${report.note_types.slide || 0} slides`;
+      const candidates = report.candidates.filter((candidate) => !candidate.error).length;
+      const warning = report.level_in_training_range ? "" : " · level outside the timing model’s training range";
+      this._info(`Lv ${this.result.level} · ${notes} · ${types} · ${candidates} checked drafts${warning}`, "ok-text");
+      return;
+    }
     const slotName = { 4: "Expert", 5: "Master", 6: "Re:Master" }[this.result.slot];
     const pct = (v) => (v ?? 0).toFixed(0) + "%";
     this._info(`${slotName} ${this.result.level} · ${s.notes} notes · ${s.nps.toFixed(1)} notes/s ` +

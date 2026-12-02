@@ -169,3 +169,14 @@ class ArrangementTests(unittest.TestCase):
         durations = [note.paths[0].segments[0].length for note in timed.chart.notes if isinstance(note, Slide)]
         self.assertEqual(durations, [Fraction(1, 4)] * 3)
         self.assertEqual(report["adjustments"][0]["reason"], "forced_16th_slide")
+
+    def test_exact_hold_release_leaves_only_one_free_hand_for_new_notes(self):
+        hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 192}
+        anchors = [(0, 0), (24, 0.25), (48, 0.5)]
+        original = window(0, anchors, [[hold], [tap(3)], [tap(1), tap(4)]])
+        backup = {"gestures_by_anchor": [[hold], [tap(3)], [tap(4)]]}
+        original["fallbacks"] = [backup]
+        timed, review = arrange(document(original), [(Fraction(0), 120)], 0, 3)
+        self.assertIsInstance(timed.chart.notes[0], Hold)
+        self.assertEqual(sum(note.beat == 1 for note in timed.chart.notes), 1)
+        self.assertEqual(review["adjustments"][0]["reason"], "alternate_motif")

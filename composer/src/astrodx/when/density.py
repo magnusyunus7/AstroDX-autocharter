@@ -16,6 +16,28 @@ def _moving_mean(values, radius: int) -> np.ndarray:
     return (sums[end] - sums[start]) / (end - start)
 
 
+def _quiet_runs(mask, step, minimum):
+    edges = np.flatnonzero(np.diff(np.r_[False, mask, False]))
+    return ((start, end) for start, end in edges.reshape(-1, 2) if (end - start) * step >= minimum)
+
+
+def _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density):
+    # A short high-energy opener can precede a more melodic intro without
+    # sustained silence. Use a wider window for that early contrast.
+    opening = _moving_mean(rms, round(1.15 / step))
+    opening_bass = _moving_mean(bass, round(1.15 / step))
+    positions = frames - frames[0]
+    lively = (positions < 8) & (opening >= 0.90 * active_energy) & (opening_bass >= 0.85 * active_low)
+    first = next(_quiet_runs(lively, step, 1.0), None)
+    if first is None:
+        return
+    after_lively = np.arange(len(frames)) >= first[1]
+    softer = after_lively & (positions < 24) & (opening < 0.94 * active_energy)
+    softer &= opening_bass < 0.77 * active_low
+    for start, end in _quiet_runs(softer, step, 4.0):
+        density[start:end] = np.minimum(density[start:end], 0.55)
+
+
 def break_density(frames, rms, bass) -> np.ndarray:
     """Return a rest-friendly density scale when bass and overall energy recede together."""
     density = np.ones(len(frames))
@@ -32,10 +54,9 @@ def break_density(frames, rms, bass) -> np.ndarray:
     if active_low <= 1e-6:
         return density
     quiet = (energy < 0.90 * active_energy) & (low < 0.70 * active_low)
-    edges = np.flatnonzero(np.diff(np.r_[False, quiet, False]))
-    for start, end in edges.reshape(-1, 2):
-        if (end - start) * step >= MIN_BREAK_SECONDS:
-            density[start:end] = BREAK_FACTOR
+    for start, end in _quiet_runs(quiet, step, MIN_BREAK_SECONDS):
+        density[start:end] = BREAK_FACTOR
+    _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density)
     return density
 
 

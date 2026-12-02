@@ -1,0 +1,35 @@
+import unittest
+from fractions import Fraction
+
+import numpy as np
+
+from astrodx.chart.ir import ChartData, Tap
+from astrodx.chart.maidata import TimedChart
+from astrodx.compose.accents import BreakAccents
+from astrodx.when.density import break_density
+
+
+class OpeningAndAccentTests(unittest.TestCase):
+    def test_lively_opener_survives_quieter_intro(self):
+        times = np.arange(4000) / 100
+        rms = np.ones(len(times))
+        bass = np.ones(len(times))
+        rms[600:1900] = 0.82
+        bass[600:1900] = 0.73
+        scales = break_density(times, rms, bass)
+        self.assertEqual(scales[400], 1)
+        self.assertLess(scales[1000], 0.65)
+        self.assertEqual(scales[2200], 1)
+
+    def test_break_markings_need_audio_attacks_and_preserve_ex(self):
+        frames = np.arange(300) / 100
+        onset = np.full(300, 0.05)
+        onset[50] = 1.0
+        mel = np.zeros((300, 80))
+        timed = TimedChart(ChartData([(Fraction(0), 120)],
+                    [Tap(Fraction(1), 1, brk=True), Tap(Fraction(2), 2, brk=True, ex=True)]), 0, {})
+        result, removed = BreakAccents(frames, onset, mel).filter(timed)
+        self.assertEqual(removed, 1)
+        self.assertTrue(result.chart.notes[0].brk)
+        self.assertFalse(result.chart.notes[1].brk)
+        self.assertTrue(result.chart.notes[1].ex)

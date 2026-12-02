@@ -113,9 +113,9 @@ def test_detect_timing_route(client, tmp_path):
     assert client.get(f"/api/projects/{pid}").json()["timing"] is None
 
 
-def test_generate_without_model(client, tmp_path):
-    """Phase C0: no generator until the chart model (C5). The routes still
-    check their input, and export needs a generated chart."""
+def test_generate_without_model(client, tmp_path, monkeypatch):
+    """Missing local model artifacts leave generation unavailable."""
+    monkeypatch.setattr(config, "COMPOSER_MODEL", tmp_path / "missing-model.json")
     from tools.make_test_song import make, write_mp3
     mp3 = tmp_path / "g.mp3"
     write_mp3(make(150, 1.0, 16, seed=7), mp3)
@@ -139,3 +139,46 @@ def test_old_project_with_section_levels_still_loads(client, mp3):
     f.write_text(json.dumps(d), encoding="utf-8")
     r = client.get(f"/api/projects/{pid}")
     assert r.status_code == 200 and "section_levels" not in r.json()
+
+
+def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from astrodx.compose import pipeline
+    from backend import storage
+
+    model = tmp_path / "model.json"
+    library = tmp_path / "patterns.sqlite3"
+    model.touch()
+    library.touch()
+    monkeypatch.setattr(config, "COMPOSER_MODEL", model)
+    monkeypatch.setattr(config, "MOTIF_LIBRARY", library)
+    report = {"note_count": 1, "audio_duration_seconds": 3.0, "seed": 0}
+    draft = pipeline.Draft(
+        "&title=Preview test\n&first=0\n&lv_5=13+\n&inote_5=(120){4}1,\nE",
+        [{"t": 0.0, "end": 0.0, "buttons": [1], "kinds": ["tap"], "break": False}],
+        report, {"report": report, "when": {"moments": []}},
+    )
+    monkeypatch.setattr(pipeline, "compose", lambda *args, **kwargs: draft)
+
+    pid = upload(client, mp3, title="Preview test").json()["id"]
+    assert client.put(f"/api/projects/{pid}/timing", json={"bpm": 120, "first": 0}).status_code == 200
+    generated = client.post(f"/api/projects/{pid}/generate", json={"level": "13+"})
+    assert generated.status_code == 200, generated.text
+    current = generated.json()
+    assert current["notes"] == draft.preview
+    assert "trace" not in current and "maidata" not in current
+    assert client.get(f"/api/projects/{pid}/generated").json() == current
+    assert client.get(f"/api/projects/{pid}/generation-report").json() == draft.trace
+    feedback = f"/api/projects/{pid}/generation-feedback"
+    assert client.post(feedback, json={"draft_id": "old", "seconds": 1, "note": "Test"}).status_code == 409
+    assert client.post(feedback, json={"draft_id": current["draft_id"], "seconds": 1,
+                                      "note": "Drop lands"}).status_code == 200
+    assert "Drop lands" in (storage.project_dir(pid) / "generation-feedback.jsonl").read_text(encoding="utf-8")
+    downloaded = client.get(f"/api/projects/{pid}/export.adx")
+    assert downloaded.status_code == 200
+    assert "Preview%20test.adx" in downloaded.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(downloaded.content)) as bundle:
+        assert bundle.read("Preview test/maidata.txt").decode("utf-8") == draft.text
+        assert bundle.read("Preview test/track.mp3") == mp3.read_bytes()

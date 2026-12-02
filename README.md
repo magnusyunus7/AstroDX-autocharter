@@ -1,0 +1,51 @@
+# AstroDX autocharter
+
+The local app generates a draft from an audio upload, confirmed timing, and a
+requested level. The starter vocabulary covers taps, pairs, streams, holds,
+and simple slides.
+
+## Run locally
+
+Install the app and composer into the same Python environment from the repo root.
+
+~~~text
+python -m pip install -r requirements.txt
+python run.py
+~~~
+
+The app listens on 127.0.0.1. Put FFmpeg and ffprobe on PATH, or set the FFMPEG
+environment variable to the FFmpeg executable used for audio processing.
+Drop in an MP3, confirm its BPM and offset, then choose a level and click
+Generate. The waveform can display the draft's timing and play hit sounds.
+Reroll evaluates another set of candidates. Use Export ADX to play the draft
+in AstroDX. You can save a playtest note at the current playback timestamp.
+
+## Local models and pattern data
+
+The built artifacts belong outside Git. From the repo root, regenerate them
+from your own paired song samples and maidata corpus:
+
+~~~text
+python -m astrodx.when.command benchmark path/to/paired-songs --cache composer/data/when-features --out composer/data/when-benchmark.json --model composer/data/when-model.json
+python -m astrodx.patterns mine data/maisquared --library composer/data/maisquared-patterns.sqlite3
+~~~
+
+Set ASTRODX_WHEN_MODEL or ASTRODX_MOTIF_LIBRARY to override those paths.
+The web app shows a warning when the requested level is outside the timing
+model's training range. It stores a generation trace and timestamped playtest
+notes in each local project folder.
+
+## Tempo changes and custom density
+
+The browser currently confirms one BPM and offset. The command-line pipeline
+also accepts a full existing Simai tempo map. Run this from the composer
+directory after preparing the local model and library.
+
+~~~text
+python -m astrodx.compose track.mp3 --level 13+ --maidata maidata.txt --out reports/Draft.adx --trace reports/Draft.json
+~~~
+
+Use --bpm and --first for a manually verified constant tempo. Add
+--density-window START END SCALE to keep a passage sparse, or
+--density-ramp START END START_SCALE END_SCALE for a gradual build.
+All times are in seconds from the song start.
