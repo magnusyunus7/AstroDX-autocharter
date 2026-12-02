@@ -1,5 +1,7 @@
 """Reduce chart density in sustained drops in musical energy."""
 
+from itertools import chain
+
 import numpy as np
 
 BREAK_FACTOR = 0.45
@@ -37,10 +39,15 @@ def break_density(frames, rms, bass) -> np.ndarray:
     return density
 
 
-def override_density(seconds, automatic, windows) -> np.ndarray:
+def override_density(seconds, automatic, windows=(), ramps=()) -> np.ndarray:
+    """Apply fixed windows and then linear ramps in full-song seconds."""
     density = automatic.copy()
-    for start, end, scale in windows:
-        if not np.isfinite([start, end, scale]).all() or not (0 <= start < end and 0 <= scale <= 1):
-            raise ValueError("density windows require 0 <= start < end and a scale from 0 to 1")
-        density[(seconds >= start) & (seconds < end)] = scale
+    flat = ((start, end, scale, scale) for start, end, scale in windows)
+    for start, end, begin, finish in chain(flat, ramps):
+        if (not np.isfinite([start, end, begin, finish]).all()
+                or not (0 <= start < end and 0 <= begin <= 1 and 0 <= finish <= 1)):
+            raise ValueError("density overrides require 0 <= start < end and scales from 0 to 1")
+        within = (seconds >= start) & (seconds < end)
+        progress = (seconds[within] - start) / (end - start)
+        density[within] = begin + (finish - begin) * progress
     return density

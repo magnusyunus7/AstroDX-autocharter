@@ -1,0 +1,83 @@
+"""Charting rules shared by the arranger and its final checks."""
+
+from bisect import bisect_left
+from collections import defaultdict
+from fractions import Fraction
+
+import numpy as np
+
+EPSILON = 1e-7
+QUICK_SLIDE = Fraction(1, 2)       # [8:1]
+SHORT_SLIDE = Fraction(1, 4)       # [16:1]
+SLIDE_HAND_RECOVERY = 0.11         # seconds after completing a slide
+
+
+def slide_duration(duration, bpm, force_short=False):
+    if duration > QUICK_SLIDE:
+        return duration
+    return SHORT_SLIDE if bpm < 120 or force_short else QUICK_SLIDE
+
+
+def forced_short_anchors(anchors, groups, motif_scale):
+    """Find runs of three-sixteenth slide starts that can use the rare quick form."""
+    eligible = set()
+    run = []
+    for (beat, _), group in zip(anchors, groups, strict=True):
+        quick = any(gesture["kind"] == "slide" and
+                    Fraction(gesture["duration_ticks"], motif_scale) <= QUICK_SLIDE for gesture in group)
+        if not quick or (run and beat - run[-1] != Fraction(3, 4)):
+            if len(run) >= 3:
+                eligible.update(run)
+            run = []
+        if quick:
+            run.append(beat)
+    if len(run) >= 3:
+        eligible.update(run)
+    return eligible
+
+
+def slide_landing_gap(bpm):
+    """Same-pad return spacing after a landing, in seconds."""
+    return (0.5 if bpm <= 160 else 1.0) * 60 / bpm
+
+
+def has_pad_conflict(actions):
+    """Check real contact times, including hold releases and slide destinations."""
+    presses = defaultdict(list)
+    blocks = []
+    start_contacts = set()
+    for index, action in enumerate(actions):
+        contact = (round(action.start, 7), action.button)
+        if contact in start_contacts:
+            return True
+        start_contacts.add(contact)
+        presses[action.button].append((action.start, index))
+        if action.kind == "hold":
+            blocks.append((action.button, action.start + EPSILON, action.end + EPSILON, index))
+        if action.kind == "slide":
+            presses[action.destination].append((action.end, index))
+            blocks.append((action.destination, action.end - EPSILON,
+                           action.end + action.pad_gap - EPSILON, index))
+    for entries in presses.values():
+        entries.sort()
+    for button, start, end, owner in blocks:
+        events = presses[button]
+        cursor = bisect_left(events, (start, -1))
+        while cursor < len(events) and events[cursor][0] <= end:
+            if events[cursor][1] != owner:
+                return True
+            cursor += 1
+    return False
+
+
+def musical_end(frames, rms, duration):
+    """Trim a sustained near-silent tail after the last audible frames."""
+    if len(frames) < 2 or len(frames) != len(rms):
+        return duration
+    threshold = max(1e-4, 0.055 * float(np.quantile(rms, 0.8)))
+    audible = np.flatnonzero(rms > threshold)
+    if not len(audible):
+        return duration
+    hop = float(frames[1] - frames[0])
+    cutoff = min(duration, float(frames[audible[-1]]) + hop)
+    return cutoff if duration - cutoff >= 0.45 else duration

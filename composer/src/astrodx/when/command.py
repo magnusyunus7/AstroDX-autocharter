@@ -119,8 +119,9 @@ def _predict(args):
     with np.load(args.features, allow_pickle=False) as cache:
         metadata = _metadata(cache)
         grid = candidate_grid(cache, metadata, level)
-    if args.density_window:
-        grid = replace(grid, density_scale=override_density(grid.seconds, grid.density_scale, args.density_window))
+    if args.density_window or args.density_ramp:
+        density = override_density(grid.seconds, grid.density_scale, args.density_window or (), args.density_ramp or ())
+        grid = replace(grid, density_scale=density)
     plan = _plan(grid, model, level, source=args.features.name)
     _write_json(args.out, plan)
     lo, hi = model["training_level_range"]
@@ -150,6 +151,9 @@ def main():
     plan.add_argument("--density-window", type=float, nargs=3, action="append",
                       metavar=("START_SECONDS", "END_SECONDS", "SCALE"),
                       help="override density for part of the audio; 0 leaves the range empty")
+    plan.add_argument("--density-ramp", type=float, nargs=4, action="append",
+                      metavar=("START_SECONDS", "END_SECONDS", "START_SCALE", "END_SCALE"),
+                      help="linearly vary timing density across a passage")
     plan.set_defaults(run=_predict)
     args = parser.parse_args()
     try:

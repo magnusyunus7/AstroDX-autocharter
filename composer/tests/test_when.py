@@ -78,3 +78,10 @@ class WhenTests(unittest.TestCase):
         _, offsets, budgets = bar_budget(grid, np.ones(4))
         selected = select(grid, np.array([0.1, 0.9, 0.8, 0.2]), offsets, budgets)
         np.testing.assert_array_equal(selected, [0, 3])
+
+    def test_density_ramp_preserves_the_break_and_reaches_the_requested_scale(self):
+        seconds = np.array([74, 75, 88, 90, 92, 94, 96, 98], dtype=float)
+        ramp = override_density(seconds, np.ones(len(seconds)), [(75, 88, 0.08)], [(88, 96, 0.2, 1)])
+        np.testing.assert_allclose(ramp, [1, 0.08, 0.2, 0.4, 0.6, 0.8, 1, 1])
+        with self.assertRaises(ValueError):
+            override_density(seconds, np.ones(len(seconds)), ramps=[(96, 88, 0.2, 1)])

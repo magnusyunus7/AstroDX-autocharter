@@ -1,0 +1,360 @@
+"""Assign relative motifs to the ring and construct a two-hand schedule."""
+
+from collections import Counter
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import groupby
+from math import isfinite
+
+from astrodx.chart.ir import ChartData, Hold, Path, Segment, Slide, Tap
+from astrodx.chart.maidata import TimedChart
+from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
+
+from .rules import (EPSILON, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
+                    slide_duration, slide_landing_gap)
+
+CONTACT = 0.092
+TRAVEL_PER_BUTTON = 0.012
+LAYOUT_BEAM = 4
+HAND_BEAM = 4
+
+
+@dataclass(frozen=True)
+class Action:
+    start: float
+    end: float
+    button: int
+    destination: int
+    kind: str
+    recovery: float = 0.0
+    pad_gap: float = 0.0
+
+
+@dataclass(frozen=True)
+class Hand:
+    until: float = -1.0
+    button: int = -1
+
+
+EMPTY_HANDS = (Hand(), Hand())
+
+
+@dataclass(frozen=True)
+class Layout:
+    cost: float = 0
+    hands: tuple[Hand, Hand] = EMPTY_HANDS
+    notes: tuple = ()
+    schedule: tuple = ()
+    adjustments: tuple = ()
+    dropped: int = 0
+
+
+def _distance(a, b):
+    return min((a - b) % 8, (b - a) % 8)
+
+
+def _hand_cost(hands, action, side):
+    hand = hands[side]
+    other = hands[1 - side]
+    if other.button == action.button and other.until > action.start + EPSILON:
+        return None
+    movement = _distance(hand.button, action.button) if hand.button != -1 else 0
+    travel = max(0, movement - 1) * TRAVEL_PER_BUTTON
+    if action.start + EPSILON < hand.until + travel:
+        return None
+    away = (action.button >= 4) == (side == 1)
+    return 0.075 * movement + 0.18 * away
+
+
+def _replace_hand(hands, side, action):
+    replacement = Hand(action.end + action.recovery, action.destination)
+    return (replacement, hands[1]) if side == 0 else (hands[0], replacement)
+
+
+def _schedule(actions, initial_hands):
+    states = [(0.0, initial_hands, ())]
+    for action in actions:
+        candidates = {}
+        for total, hands, used in states:
+            for side in range(2):
+                cost = _hand_cost(hands, action, side)
+                if cost is None:
+                    continue
+                updated = _replace_hand(hands, side, action)
+                record = (total + cost, updated, used + ((action, side),))
+                old = candidates.get(updated)
+                if old is None or record[0] < old[0]:
+                    candidates[updated] = record
+        states = sorted(candidates.values(), key=lambda item: item[0])[:HAND_BEAM]
+        if not states:
+            break
+    return states
+
+
+def _moment_actions(note, timing):
+    start = timing.audio_seconds(note.beat)
+    if isinstance(note, Tap):
+        return [Action(start, start + CONTACT, note.button - 1, note.button - 1, "tap")]
+    bpm = timing.chart.bpm_at(note.beat)
+    seconds_per_beat = 60 / bpm
+    if isinstance(note, Hold):
+        end = start + float(note.length) * seconds_per_beat
+        return [Action(start, max(start + CONTACT, end), note.button - 1, note.button - 1, "hold")]
+    path = note.paths[0]
+    segment = path.segments[0]
+    travel = start + float(path.wait) * seconds_per_beat
+    finish = travel + float(segment.length) * seconds_per_beat
+    source, destination = note.start - 1, segment.end - 1
+    if travel - start < CONTACT:
+        return [Action(start, max(start + CONTACT, finish), source, destination, "slide", SLIDE_HAND_RECOVERY,
+                       slide_landing_gap(bpm))]
+    return [Action(start, start + CONTACT, source, source, "star"),
+            Action(travel, finish, source, destination, "slide", SLIDE_HAND_RECOVERY, slide_landing_gap(bpm))]
+
+
+def _actions(notes, timing):
+    return sorted((action for note in notes for action in _moment_actions(note, timing)),
+                  key=lambda action: (action.start, action.end, action.button, action.destination))
+
+
+def _carry(layout, since):
+    return [action for action, _ in layout.schedule
+            if action.kind in {"hold", "slide"} and action.end + action.pad_gap + EPSILON >= since]
+
+
+def _last_single(notes):
+    if not notes or not isinstance(notes[-1], Tap):
+        return None
+    if len(notes) > 1 and notes[-2].beat == notes[-1].beat:
+        return None
+    return notes[-1]
+
+
+def _quiet_repeat(previous, notes, quiet):
+    penalty = 0
+    for _, notes_at_anchor in groupby(notes, key=lambda note: note.beat):
+        current = _last_single(tuple(notes_at_anchor))
+        if (current is not None and previous is not None and current.beat in quiet
+                and current.button == previous.button):
+            penalty += 0.55
+        previous = current
+    return penalty
+
+
+def _ring(position, shift, mirror):
+    if not isinstance(position, int) or not 0 <= position < 8:
+        raise ValueError("relative ring positions must be integers from 0 to 7")
+    return (mirror * position + shift) % 8 + 1
+
+
+def _make_notes(anchors, groups, motif_scale, rotation, mirror, timing, simplify, short):
+    if len(groups) != len(anchors):
+        raise ValueError("a motif must match the number of WHEN anchors")
+    notes = []
+    for (beat, _), group in zip(anchors, groups, strict=True):
+        if not 1 <= len(group) <= 2:
+            raise ValueError("the starter vocabulary supports one or two gestures per anchor")
+        for gesture in group:
+            button = _ring(gesture["ring_offset"], rotation, mirror)
+            flags = gesture.get("flags", "")
+            brk, ex = "b" in flags, "x" in flags
+            kind = gesture["kind"]
+            if kind not in {"tap", "hold", "slide"}:
+                raise ValueError("unsupported gesture")
+            if kind == "tap" or simplify:
+                note = Tap(beat, button, brk, ex)
+            else:
+                duration = Fraction(gesture["duration_ticks"], motif_scale)
+                if duration <= 0:
+                    raise ValueError("sustained gestures require a positive duration")
+                if kind == "hold":
+                    note = Hold(beat, button, duration, brk, ex)
+                else:
+                    end = _ring(gesture["end_ring_offset"], rotation, mirror)
+                    shape = gesture["shape"] if mirror == 1 else MIRROR.get(gesture["shape"], gesture["shape"])
+                    wait = Fraction(gesture["wait_ticks"], motif_scale)
+                    if wait < 0 or shape not in SIMPLE_SLIDES or end == button:
+                        raise ValueError("unsupported simple slide")
+                    duration = slide_duration(duration, timing.chart.bpm_at(beat), beat in short)
+                    note = Slide(beat, button, (Path((Segment(shape, end, length=duration),), wait, "B" in flags),),
+                                 brk=brk, ex=ex)
+            notes.append(note)
+    return tuple(notes)
+
+
+def _slide_spans(note):
+    if not isinstance(note, Slide):
+        return True
+    segment = note.paths[0].segments[0]
+    clockwise = (segment.end - note.start) % 8
+    distance = {"-": min(clockwise, 8 - clockwise), "^": min(clockwise, 8 - clockwise),
+                "cw": clockwise, "ccw": 8 - clockwise}
+    return distance.get(segment.shape, 2) >= 2
+
+
+def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                       adjustment=None, short=frozenset()):
+    variants = []
+    seen = set()
+    for mirror in (1, -1):
+        for rotation in range(8):
+            notes = _make_notes(anchors, groups, motif_scale, rotation, mirror, timing,
+                                adjustment == "sustains_to_taps", short)
+            if not all(_slide_spans(note) for note in notes):
+                continue
+            if notes in seen:
+                continue
+            seen.add(notes)
+            actions = _actions(notes, timing)
+            # Sustained tails and delayed slide bodies must fit the window in seconds,
+            # since the meaning of a beat can change at a tempo marker.
+            if any(action.kind in {"hold", "slide"} and action.end > boundary + EPSILON for action in actions):
+                continue
+            if not has_pad_conflict(actions):
+                variants.append((notes, actions))
+    best = {}
+    for state in states:
+        carried = _carry(state, anchors[0][1])
+        previous = _last_single(state.notes)
+        for notes, actions in variants:
+            if carried and has_pad_conflict([*carried, *actions]):
+                continue
+            variety = _quiet_repeat(previous, notes, quiet)
+            for cost, hands, schedule in _schedule(actions, state.hands):
+                prior = best.get(hands)
+                total = state.cost + cost + variety
+                if prior is None or (state.dropped, total) < (prior.dropped, prior.cost):
+                    changes = ((bar, adjustment),) if adjustment else ()
+                    best[hands] = Layout(total, hands, state.notes + notes, state.schedule + schedule,
+                                         state.adjustments + changes, state.dropped)
+    return sorted(best.values(), key=lambda item: (item.dropped, item.cost))[:LAYOUT_BEAM]
+
+
+def _single_taps(start, anchors, bar, fallback, quiet):
+    state = start
+    dropped = start.dropped
+    adjustments = ((bar, "single_tap_fallback"),) if fallback else ()
+    for beat, time in anchors:
+        best = None
+        carried = _carry(state, time)
+        previous = _last_single(state.notes)
+        for side in range(2):
+            natural = 6 if side == 0 else 1
+            current = state.hands[side].button
+            nearby = current if current != -1 else natural
+            for lane in dict.fromkeys((natural, nearby, (nearby - 1) % 8, (nearby + 1) % 8)):
+                action = Action(time, time + CONTACT, lane, lane, "tap")
+                cost = _hand_cost(state.hands, action, side)
+                if cost is None or (carried and has_pad_conflict([*carried, action])):
+                    continue
+                penalty = _quiet_repeat(previous, (Tap(beat, lane + 1),), quiet)
+                item = (cost + penalty + 0.03 * (lane == current), side, lane, action)
+                if best is None or item[:3] < best[:3]:
+                    best = item
+        if best is None:
+            dropped += 1
+            adjustments += ((bar, f"dropped_anchor:{beat}"),)
+            continue
+        cost, side, lane, action = best
+        state = Layout(state.cost + cost, _replace_hand(state.hands, side, action),
+                       state.notes + (Tap(beat, lane + 1),), state.schedule + ((action, side),),
+                       state.adjustments)
+    return Layout(state.cost, state.hands, state.notes, state.schedule, state.adjustments + adjustments, dropped)
+
+
+def _verify(layout, timing, duration):
+    actions = _actions(layout.notes, timing)
+    if not actions:
+        raise ValueError("arrangement contains no notes")
+    if not all(_slide_spans(note) for note in layout.notes):
+        raise ValueError("arrangement contains a slide that is too short")
+    if has_pad_conflict(actions):
+        raise ValueError("arrangement contains a hold or slide release collision or duplicate contact")
+    if Counter(actions) != Counter(action for action, _ in layout.schedule):
+        raise ValueError("hand schedule differs from chart actions")
+    hands = EMPTY_HANDS
+    for action, side in sorted(layout.schedule, key=lambda item: item[0].start):
+        if action.start < -EPSILON or action.start >= duration or (
+            action.kind in {"hold", "slide"} and action.end > duration + EPSILON
+        ):
+            raise ValueError("gesture extends outside the audio")
+        if _hand_cost(hands, action, side) is None:
+            raise ValueError("hand schedule has overlapping or unreachable actions")
+        hands = _replace_hand(hands, side, action)
+
+
+def arrange(plan, tempo, first, duration, *, song_end=None):
+    if plan.get("schema_version") != 1:
+        raise ValueError("expected a version 1 WHAT plan")
+    scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
+    if not all(isinstance(value, int) and value > 0 for value in (scale, motif_scale)):
+        raise ValueError("expected positive integer tick resolutions")
+    if not (isfinite(first) and isfinite(duration) and duration > 0 and tempo and tempo[0][0] == 0
+            and all(isfinite(bpm) and bpm > 0 for _, bpm in tempo)
+            and all(a[0] < b[0] for a, b in zip(tempo, tempo[1:]))):
+        raise ValueError("expected a valid tempo map and positive audio duration")
+    cutoff = duration if song_end is None else song_end
+    if not isfinite(cutoff) or not 0 < cutoff <= duration:
+        raise ValueError("song end must lie inside the audio")
+    timing = TimedChart(ChartData(tempo, []), first, {})
+    trimmed = 0
+    states = [Layout()]
+    requested = 0
+    minimum_bar = 0
+    for window in plan["windows"]:
+        bar, span = window["start_bar"], window["span_bars"]
+        if not isinstance(bar, int) or bar < minimum_bar or span not in (1, 2):
+            raise ValueError("WHAT windows must be ordered, disjoint, and one or two bars")
+        minimum_bar = bar + span
+        anchors = []
+        for item in window["anchors"]:
+            beat = Fraction(item["beat_tick"], scale)
+            now = timing.audio_seconds(beat)
+            if not bar * 4 <= beat < (bar + span) * 4 or (anchors and beat <= anchors[-1][0]):
+                raise ValueError("anchors must be ordered inside their window")
+            if abs(now - item["seconds"]) > 0.001 or not -EPSILON <= now < duration:
+                raise ValueError("WHAT anchors do not match the supplied audio and tempo map")
+            anchors.append((beat, now))
+        requested += len(anchors)
+        phrases = window.get("phrase_by_anchor", ["active"] * len(anchors))
+        quiet = {beat for (beat, _), phrase in zip(anchors, phrases, strict=True) if phrase in {"break", "pre-drop"}}
+        count = sum(now < cutoff for _, now in anchors)
+        trimmed += len(anchors) - count
+        anchors = anchors[:count]
+        if not anchors:
+            continue
+        option = window["selected"]
+        if option is None:
+            states = [_single_taps(state, anchors, bar, False, quiet) for state in states]
+            continue
+        groups = option["gestures_by_anchor"][:count]
+        boundary = min(cutoff, timing.audio_seconds(Fraction((bar + span) * 4)))
+        choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet)
+        if not choices:
+            for backup in window.get("fallbacks", ()):
+                choices = _layout_candidates(states, anchors, backup["gestures_by_anchor"][:count], timing,
+                                             motif_scale, boundary, bar, quiet, "alternate_motif")
+                if choices:
+                    break
+        if not choices:
+            short = {beat for beat in forced_short_anchors(anchors, groups, motif_scale)
+                     if timing.chart.bpm_at(beat) >= 120}
+            if short:
+                choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                                             "forced_16th_slide", short)
+        if not choices and any(note["kind"] != "tap" for group in groups for note in group):
+            choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                                         "sustains_to_taps")
+        states = choices or [_single_taps(state, anchors, bar, True, quiet) for state in states]
+    best = min(states, key=lambda item: (item.dropped, item.cost))
+    _verify(best, timing, cutoff)
+    chart = ChartData(tempo, list(best.notes)).canonical()
+    placed = len({note.beat for note in chart.notes})
+    return TimedChart(chart, first, {}), {
+        "requested_anchors": requested, "placed_anchors": placed, "note_count": len(chart.notes),
+        "trimmed_tail_anchors": trimmed, "audible_cutoff_seconds": round(cutoff, 6),
+        "note_types": dict(Counter(type(note).__name__.lower() for note in chart.notes)),
+        "hand_actions": {"left": sum(side == 0 for _, side in best.schedule),
+                         "right": sum(side == 1 for _, side in best.schedule)},
+        "adjustments": [{"bar": bar, "reason": reason} for bar, reason in best.adjustments],
+    }

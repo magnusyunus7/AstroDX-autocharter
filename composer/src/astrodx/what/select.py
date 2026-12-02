@@ -2,7 +2,8 @@
 
 import math
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from random import Random
 from statistics import median
 
 PHRASES = ("break", "pre-drop", "active")
@@ -114,7 +115,7 @@ def _metrics(sequence):
     return dict(metrics)
 
 
-def select_patterns(retrieval: dict, directives=()) -> dict:
+def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None) -> dict:
     """Select a pattern per matched window and preserve each WHEN anchor."""
     if retrieval.get("schema_version") != 1:
         raise ValueError("expected a version 1 retrieval")
@@ -131,6 +132,10 @@ def select_patterns(retrieval: dict, directives=()) -> dict:
          for motif in window["alternatives"]]
         for window, context in zip(windows, contexts, strict=True)
     ]
+    if seed is not None:
+        random = Random(seed)
+        candidates = [[replace(option, cost=option.cost + random.uniform(-0.30, 0.30))
+                       for option in choices] for choices in candidates]
     beam = [State(0, (), None, 0)]
     previous_context, previous_end = (), None
     for window, options, context in zip(windows, candidates, contexts, strict=True):
@@ -165,7 +170,9 @@ def select_patterns(retrieval: dict, directives=()) -> dict:
         "windows": [
             {"start_bar": window["start_bar"], "span_bars": window["span_bars"], "status": window["status"],
              "anchors": window["anchors"], "phrase_by_anchor": list(context),
-             "selected": choice.motif if choice else None}
-            for window, choice, context in zip(windows, choices, contexts, strict=True)
+             "selected": choice.motif if choice else None,
+             "fallbacks": [option.motif for option in sorted(options, key=lambda item: item.cost)
+                           if option is not choice]}
+            for window, choice, context, options in zip(windows, choices, contexts, candidates, strict=True)
         ],
     }
