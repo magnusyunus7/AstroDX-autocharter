@@ -198,6 +198,19 @@ class ArrangementTests(unittest.TestCase):
                 self.assertIsInstance(timed.chart.notes[0], expected)
                 self.assertEqual(report["placed_anchors"], 1)
 
+    def test_conflicting_active_slide_can_keep_its_start_and_duration_on_a_nearby_pad(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
+                 "duration_ticks": 192, "wait_ticks": 192}
+        section = window(0, [(0, 0.0), (96, 1.0)], [[slide], [tap(3)]])
+        section["fallbacks"] = [{"gestures_by_anchor": [[tap(0)], [tap(3)]]}]
+        timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 3)
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "rerouted_slide"}])
+        self.assertEqual(report["placed_anchors"], 2)
+        kept, following = timed.chart.notes
+        path = kept.paths[0]
+        self.assertEqual((path.wait, path.travel_beats), (Fraction(1), Fraction(1)))
+        self.assertNotEqual(path.segments[-1].end, following.button)
+
     def test_a_hold_release_cannot_share_its_button_with_a_tap_or_hold(self):
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 768}
         for next_gesture in (tap(0), {**hold, "duration_ticks": 192}):

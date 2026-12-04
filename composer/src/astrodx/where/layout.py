@@ -3,7 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from itertools import groupby
+from itertools import chain, groupby, islice
 from math import isfinite
 
 from astrodx.chart.ir import ChartData, Hold, Path, Segment, Slide, Tap
@@ -493,6 +493,30 @@ def _active_simple_slides(anchors, groups, quiet):
                for gesture in group)
 
 
+def _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet):
+    """Try a nearby landing for one otherwise valid active slide."""
+    originals = iter(_make_notes(anchors, groups, motif_scale, 0, 1, timing, False, frozenset()))
+    for index, ((beat, _), group) in enumerate(zip(anchors, groups, strict=True)):
+        for position, gesture in enumerate(group):
+            note = next(originals)
+            if beat in quiet or not isinstance(note, Slide) or not _slide_spans(note):
+                continue
+            path = note.paths[0]
+            if len(path.segments) != 1:
+                continue
+            segment = path.segments[0]
+            for shift in (-1, 1, -2, 2):
+                end = (segment.end - 1 + shift) % 8 + 1
+                adjusted = replace(path, segments=(replace(segment, end=end),))
+                if not _slide_spans(replace(note, paths=(adjusted,))):
+                    continue
+                row = list(group)
+                row[position] = {**gesture, "end_ring_offset": end - 1}
+                alternative = list(groups)
+                alternative[index] = row
+                yield alternative
+
+
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False, repeat_accents=frozenset()):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
@@ -569,11 +593,18 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                                          "varied_repeated_taps", repeat_accents=repeat_accents, vary_repeats=True)
         if not choices:
             backups = [option["gestures_by_anchor"][:count] for option in window.get("fallbacks", ())]
+            alternatives = ((backup, "alternate_motif") for backup in backups)
             if _active_simple_slides(anchors, groups, quiet):
-                backups.sort(key=lambda alternate: not _active_simple_slides(anchors, alternate, quiet))
-            for alternate in backups:
+                slide_backups, other_backups = [], []
+                for backup, reason in alternatives:
+                    bucket = slide_backups if _active_simple_slides(anchors, backup, quiet) else other_backups
+                    bucket.append((backup, reason))
+                repairs = _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet)
+                alternatives = chain(slide_backups, ((repair, "rerouted_slide") for repair in islice(repairs, 6)),
+                                     other_backups)
+            for alternate, reason in alternatives:
                 choices = _layout_candidates(states, anchors, alternate, timing, motif_scale, boundary,
-                                             bar, quiet, "alternate_motif", repeat_accents=repeat_accents)
+                                             bar, quiet, reason, repeat_accents=repeat_accents)
                 if choices:
                     break
         if not choices:
