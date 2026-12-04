@@ -48,6 +48,19 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(len(parsed.chart.notes), 4)
         self.assertEqual(parsed.chart.notes[0].beat, parsed.chart.notes[1].beat)
 
+    def test_mid_bar_tempo_change_starts_a_line_with_the_current_divisor(self):
+        for divisor in ("8", "1000"):
+            with self.subTest(divisor=divisor):
+                source = f"&inote_5=(172){{{divisor}}}1,,(57.333)3,2,\nE\n"
+                document = read_maidata(source)
+                chart = document.parse(document.difficulties[0])
+                exported = export_text("Tempo marker", 5, 13.5, chart)
+                self.assertIn(f"\n(57.333){{{divisor}}}", exported)
+                parsed = read_maidata(exported)
+                check = parsed.parse(parsed.difficulties[0])
+                self.assertEqual(check.chart.tempo, chart.chart.tempo)
+                self.assertEqual(check.chart.notes, chart.chart.notes)
+
     def test_simple_slide_and_hold_survive_arrangement(self):
         slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 4, "shape": "-",
                  "duration_ticks": 192, "wait_ticks": 192}

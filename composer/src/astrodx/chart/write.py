@@ -6,7 +6,7 @@ Writes what parse.py reads, in one fixed style:
   * a chart with odd exact times (old converted charts) is written event by
     event, each gap with its own {divisor}(s), so every time stays exact
     (WriteError if that would need absurd divisors: write its model_view());
-  * (bpm) at the slot where the tempo changes;
+  * a new line with (bpm){divisor} at the slot where the tempo changes;
   * lengths as [N:M]; a slide whose star waits other than 1 beat as
     [seconds##N:M] in its first bracket;
   * "<" / ">" picked from cw / ccw and the segment's start button.
@@ -138,15 +138,22 @@ def _write_events(chart, notes_at, tempo_at, events) -> str:
     bpm_now = chart.tempo[0][1]
     here = [Fraction(0)] + [b for b in events if b > 0]
     for a, b in zip(here, here[1:] + [None]):
-        if a in tempo_at:
+        new_tempo = a in tempo_at
+        if new_tempo:
+            if line:
+                lines.append("".join(line))
+                line = []
             bpm_now = tempo_at[a]
             line.append(f"({fmt_bpm(bpm_now)})")
         text = _slot_text(notes_at.get(a, ()), bpm_now)
         if b is None:                                            # last event: one comma ends it
+            if new_tempo:
+                line.append(f"{{{prev_div or 4}}}")
             line.append(text + ",")
             break
         for d, c in _gap_pieces((b - a) / BAR):
-            if d != prev_div:
+            if new_tempo or d != prev_div:
+                new_tempo = False
                 line.append(f"{{{d}}}")
                 prev_div = d
             line.append(text + "," * c)
@@ -182,10 +189,13 @@ def write_chart(chart: ChartData) -> str:
         parts = []
         for k in range(int(length / step)):
             b = start + k * step
-            if b in tempo_at:
+            new_tempo = b in tempo_at
+            if new_tempo:
                 bpm_now = tempo_at[b]
+                if b % BAR:
+                    parts.append("\n")
                 parts.append(f"({fmt_bpm(bpm_now)})")
-            if k == 0 and div != prev_div:
+            if new_tempo or (k == 0 and div != prev_div):
                 parts.append(f"{{{div}}}")
             parts.append(_slot_text(notes_at.get(b, ()), bpm_now) + ",")
         prev_div = div
