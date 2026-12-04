@@ -72,6 +72,21 @@ class WhatTests(unittest.TestCase):
         self.assertEqual(quiet["windows"][0]["selected"]["motif_id"], 1)
         self.assertEqual(calls, [])
 
+    def test_chord_preference_requires_time_to_free_both_hands(self):
+        pair = candidate(1, [[tap(0), tap(4)]])
+        single = candidate(2, [[tap(0)]])
+        payload = retrieval(window(0, [(0, 0)], [single, pair]))
+        payload["level"] = 10
+        for option in (single, pair):
+            option["example_source"]["level"] = 10
+        result = select_patterns(payload)
+        self.assertEqual(result["windows"][0]["selected"]["motif_id"], 1)
+
+        crowded_pair = candidate(3, [[tap(0)], [tap(1), tap(4)], [tap(3)]])
+        crowded = retrieval(window(0, [(0, 0), (4, 0.05), (8, 0.1)], [crowded_pair]))
+        selected = select_patterns(crowded)
+        self.assertEqual(selected["metrics"]["selected"].get("active_chords", 0), 0)
+
     def test_automatic_phrases_yield_to_manual_directives(self):
         section = window(0, [(0, 0), (48, 0.5)], [])
         section["anchors"][0]["phrase"] = "break"

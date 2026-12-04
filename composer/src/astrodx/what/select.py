@@ -6,6 +6,8 @@ from dataclasses import dataclass, replace
 from random import Random
 from statistics import median
 
+from astrodx.where.rules import CONTACT
+
 PHRASES = ("break", "pre-drop", "active")
 BEAM_WIDTH = 8
 SLIDE_AUDIO_WEIGHT = 0.55
@@ -66,9 +68,17 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     groups = motif["gestures_by_anchor"]
     if len(groups) != len(anchors):
         raise ValueError("expected one gesture group per timing anchor")
-    for anchor, group, phrase in zip(anchors, groups, phrases, strict=True):
+    audio_scale = min(1.0, max(0.40, 0.40 + 0.23 * (target_level - 10))) if target_level < 13 else 1.0
+    for index, (anchor, group, phrase) in enumerate(zip(anchors, groups, phrases, strict=True)):
         beat = anchor["beat_tick"] / when_scale
         seconds = anchor["seconds"]
+        if phrase == "active":
+            before = seconds - anchors[index - 1]["seconds"] if index else CONTACT
+            after = anchors[index + 1]["seconds"] - seconds if index + 1 < len(anchors) else CONTACT
+            if min(before, after) >= CONTACT:
+                counts["active_chord_slots"] += 1
+                counts["active_chords"] += len(group) == 2
+            counts["active_slides"] += sum(gesture["kind"] == "slide" for gesture in group)
         buttons = {(note.get("sensor_group"), note["ring_offset"]) for note in group}
         if seconds - previous_time < 0.16:
             counts["rapid_same_button_hits"] += len(buttons & previous_buttons)
@@ -91,7 +101,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
             occupied.append((beat + wait, beat + wait + length))
             if gesture["kind"] == "slide":
                 if phrase == "active" and slide_support is not None and not gesture.get("segments"):
-                    counts["slide_audio_support"] += slide_support(beat, seconds, wait, length)
+                    counts["slide_audio_support"] += audio_scale * slide_support(beat, seconds, wait, length)
                 button = gesture["ring_offset"]
                 counts["overlapping_slide_heads"] += int(pending_heads.get(button, -1) > beat)
                 pending_heads[button] = beat + wait
@@ -107,7 +117,24 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost += 0.35 * counts["overlapping_slide_heads"] + 0.85 * counts["break_technique_accents"]
     cost += 0.50 * counts["predrop_technique_accents"] - 1.05 * counts["festival_slides"]
     cost -= SLIDE_AUDIO_WEIGHT * min(1.6, counts["slide_audio_support"])
+    cost = _mix_cost(cost, target_level, active, counts)
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts))
+
+
+def _mix_cost(cost, level, active, counts):
+    # Authored charts at easier levels give chords more space. Reward rhythmically
+    # reachable chords and preserve room for slides where the reference mix supports them.
+    chord_rate = min(0.42, max(0.16, 0.42 - 0.052 * (level - 10)))
+    chord_target = min(counts["active_chord_slots"], chord_rate * active)
+    chord_weight = max(0.15, 0.44 - 0.10 * (level - 10))
+    slide_target = active * (0.18 if 12 <= level < 14 else 0.13)
+    slides = counts["active_slides"]
+    slide_weight = 0.43 if level >= 12 else 0.26
+    cost -= chord_weight * min(counts["active_chords"], chord_target)
+    cost -= slide_weight * min(slides, slide_target)
+    if level < 12:
+        cost += 0.09 * max(0, slides - slide_target)
+    return cost
 
 
 def _transition(previous, current, run, same_phrase):
