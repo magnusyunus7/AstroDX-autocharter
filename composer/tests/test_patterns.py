@@ -34,8 +34,19 @@ class MotifTests(unittest.TestCase):
         self.assertEqual(first, mirrored)
         self.assertEqual(first.family, "slide")
 
-    def test_touch_and_oversized_hold_are_skipped(self):
-        self.assertEqual(list(extract_motifs(chart(Touch(Fraction(0), "C")))), [])
+    def test_center_and_between_button_touches_survive_rotation_and_reflection(self):
+        def motif(edge, inner):
+            _, item = next(extract_motifs(chart(Touch(Fraction(0), "C", fw=True),
+                                               Touch(Fraction(1), edge), Touch(Fraction(2), inner))))
+            return item
+        original = motif("E1", "B2")
+        self.assertEqual(original, motif("E3", "B4"))
+        self.assertEqual(original, motif("E2", "B8"))
+        self.assertEqual(original.record()[0], [
+            {"kind": "touch", "ring_offset": 0, "sensor_group": "C", "flags": "f"}
+        ])
+
+    def test_oversized_hold_is_skipped(self):
         self.assertEqual(list(extract_motifs(chart(Hold(Fraction(3), 1, Fraction(2))))), [])
 
     def test_two_bar_window_can_carry_a_hold_across_the_middle(self):

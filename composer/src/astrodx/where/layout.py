@@ -4,9 +4,9 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import chain, groupby, islice
-from math import isfinite
+from math import dist, isfinite
 
-from astrodx.chart.ir import ChartData, Hold, Path, Segment, Slide, Tap
+from astrodx.chart.ir import ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
 
@@ -15,6 +15,7 @@ from .rules import (EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAND_RECOVER
 
 from .repeats import repeat_allowed, tap_history, tap_groups
 from .techniques import technique_options
+from .touch import point, slide_touch_ranges
 
 CONTACT = 0.092
 TRAVEL_PER_BUTTON = 0.012
@@ -35,12 +36,15 @@ class Action:
     handoffs: tuple[tuple[int, float, float], ...] = ()
     affinity: tuple[Fraction, int] | None = None
     sweep: tuple[tuple[int, float, float], ...] = ()
+    sensor: str | None = None
+    touch_sweep: tuple[tuple[str, float, float], ...] = ()
 
 
 @dataclass(frozen=True)
 class Hand:
     until: float = -1.0
     button: int = -1
+    sensor: str | None = None
 
 
 EMPTY_HANDS = (Hand(), Hand())
@@ -64,18 +68,24 @@ def _distance(a, b):
 def _hand_cost(hands, action, side):
     hand = hands[side]
     other = hands[1 - side]
-    if other.button == action.button and other.until > action.start + EPSILON:
+    if ((other.button, other.sensor) == (action.button, action.sensor)
+            and other.until > action.start + EPSILON):
         return None
-    movement = _distance(hand.button, action.button) if hand.button != -1 else 0
+    movement = 0
+    if hand.button != -1:
+        if hand.sensor or action.sensor:
+            movement = 2 * dist(point(hand.button, hand.sensor), point(action.button, action.sensor))
+        else:
+            movement = _distance(hand.button, action.button)
     travel = max(0, movement - 1) * TRAVEL_PER_BUTTON
     if action.start + EPSILON < hand.until + travel:
         return None
-    away = (action.button >= 4) == (side == 1)
+    away = action.sensor != "C" and (action.button >= 4) == (side == 1)
     return 0.075 * movement + 0.18 * away
 
 
 def _replace_hand(hands, side, action):
-    replacement = Hand(action.end + action.recovery, action.destination)
+    replacement = Hand(action.end + action.recovery, action.destination, action.sensor)
     return (replacement, hands[1]) if side == 0 else (hands[0], replacement)
 
 
@@ -138,10 +148,27 @@ def _path_sweep(path, source, start, end, seconds_per_beat):
     return tuple(sweep)
 
 
+def _path_touch_sweep(path, source, start, end, seconds_per_beat):
+    for segment in path.segments:
+        target = segment.end - 1
+        if path.segments[0].length is None:
+            for sensor, _, _ in slide_touch_ranges(segment.shape, source, target):
+                yield sensor, start, end
+        else:
+            duration = float(segment.length) * seconds_per_beat
+            for sensor, entry, exit in slide_touch_ranges(segment.shape, source, target):
+                yield sensor, start + entry * duration, start + exit * duration
+            start += duration
+        source = target
+
+
 def _moment_actions(note, timing):
     start = timing.audio_seconds(note.beat)
     if isinstance(note, Tap):
         return [Action(start, start + CONTACT, note.button - 1, note.button - 1, "tap")]
+    if isinstance(note, Touch):
+        button = int(note.sensor[1]) - 1 if note.sensor != "C" else 0
+        return [Action(start, start + CONTACT, button, button, "touch", sensor=note.sensor)]
     bpm = timing.chart.bpm_at(note.beat)
     seconds_per_beat = 60 / bpm
     if isinstance(note, Hold):
@@ -152,6 +179,7 @@ def _moment_actions(note, timing):
     finish = travel + float(path.travel_beats) * seconds_per_beat
     source, destination = note.start - 1, path.segments[-1].end - 1
     sweep = _path_sweep(path, source, travel, finish, seconds_per_beat)
+    touch_sweep = tuple(_path_touch_sweep(path, source, travel, finish, seconds_per_beat))
     waypoint = None
     if len(path.segments) == 2:
         first = path.segments[0]
@@ -163,10 +191,10 @@ def _moment_actions(note, timing):
         waypoint = (first.end - 1, entry, exit)
     if travel - start < CONTACT:
         return [Action(start, max(start + CONTACT, finish), source, destination, "slide", SLIDE_HAND_RECOVERY,
-                       slide_landing_gap(bpm), waypoint, sweep=sweep)]
+                       slide_landing_gap(bpm), waypoint, sweep=sweep, touch_sweep=touch_sweep)]
     return [Action(start, start + CONTACT, source, source, "star"),
             Action(travel, finish, source, destination, "slide", SLIDE_HAND_RECOVERY, slide_landing_gap(bpm),
-                   waypoint, sweep=sweep)]
+                   waypoint, sweep=sweep, touch_sweep=touch_sweep)]
 
 
 def _actions(notes, timing, techniques=()):
@@ -197,13 +225,14 @@ def _actions(notes, timing, techniques=()):
         turns = tuple((part.destination, part.end - CONTACT / 2, part.end + CONTACT / 2) for part in parts[:-1])
         actions.append(replace(first, end=last.end, destination=last.destination,
                                pad_gap=last.pad_gap, handoffs=turns,
-                               sweep=tuple(contact for part in parts for contact in part.sweep)))
+                               sweep=tuple(contact for part in parts for contact in part.sweep),
+                               touch_sweep=tuple(contact for part in parts for contact in part.touch_sweep)))
     return sorted(actions, key=lambda action: (action.start, action.end, action.button, action.destination))
 
 
 def _carry(layout, since):
     return [action for action, _ in layout.schedule
-            if action.kind in {"hold", "slide"} and action.end + action.pad_gap + EPSILON >= since]
+            if action.kind in {"hold", "slide", "touch"} and action.end + action.pad_gap + EPSILON >= since]
 
 
 def _last_single(notes):
@@ -243,10 +272,19 @@ def _make_notes(anchors, groups, motif_scale, rotation, mirror, timing, simplify
             flags = gesture.get("flags", "")
             brk, ex = "b" in flags, "x" in flags
             kind = gesture["kind"]
-            if kind not in {"tap", "hold", "slide"}:
+            if kind not in {"tap", "hold", "slide", "touch"}:
                 raise ValueError("unsupported gesture")
             if kind == "tap" or simplify:
                 note = Tap(beat, button, brk, ex)
+            elif kind == "touch":
+                sensor = gesture["sensor_group"]
+                if sensor in SENSOR_GROUPS:
+                    if mirror == -1 and sensor in {"D", "E"}:
+                        button = button % 8 + 1
+                    sensor += str(button)
+                elif sensor != "C":
+                    raise ValueError("unsupported touch sensor")
+                note = Touch(beat, sensor, "f" in flags, ex)
             else:
                 duration = Fraction(gesture["duration_ticks"], motif_scale)
                 if duration <= 0:

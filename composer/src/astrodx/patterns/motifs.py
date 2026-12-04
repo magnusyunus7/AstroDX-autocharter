@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from itertools import groupby
 
-from astrodx.chart.ir import GRID, Hold, Slide, Tap
+from astrodx.chart.ir import GRID, Hold, Slide, Tap, Touch
 
 BAR_TICKS = 4 * GRID
 SIMPLE_SLIDES = {"-", "^", "v", "cw", "ccw"}
@@ -20,6 +20,7 @@ class Gesture:
     wait: int = 0
     flags: str = ""
     segments: tuple[tuple[str, int, int], ...] = ()
+    sensor_group: str = ""
 
     @property
     def tail(self) -> int:
@@ -27,15 +28,21 @@ class Gesture:
 
     def relative(self, origin: int, direction: int) -> "Gesture":
         start = (direction * (self.button - origin)) % 8
+        if self.sensor_group == "C":
+            start = 0
+        elif direction == -1 and self.sensor_group in {"D", "E"}:
+            start = (start + 1) % 8
         end = -1 if self.end < 0 else (direction * (self.end - origin)) % 8
         shape = self.shape if direction == 1 else MIRROR.get(self.shape, self.shape)
         segments = tuple((kind if direction == 1 else MIRROR.get(kind, kind),
                           (direction * (button - origin)) % 8, duration)
                          for kind, button, duration in self.segments)
-        return Gesture(self.kind, start, self.duration, end, shape, self.wait, self.flags, segments)
+        return Gesture(self.kind, start, self.duration, end, shape, self.wait, self.flags, segments, self.sensor_group)
 
     def record(self) -> dict:
         item = {"kind": self.kind, "ring_offset": self.button}
+        if self.sensor_group:
+            item["sensor_group"] = self.sensor_group
         if self.flags:
             item["flags"] = self.flags
         if self.duration:
@@ -74,7 +81,13 @@ class Motif:
 
 
 def _gesture(note) -> Gesture | None:
-    if note.sub or not isinstance(note, (Tap, Hold, Slide)):
+    if note.sub:
+        return None
+    if isinstance(note, Touch):
+        group = note.sensor[0]
+        button = int(note.sensor[1]) if group != "C" else 0
+        return Gesture("touch", button, flags="f" * note.fw + "x" * note.ex, sensor_group=group)
+    if not isinstance(note, (Tap, Hold, Slide)):
         return None
     flags = "b" * note.brk + "x" * note.ex
     if isinstance(note, Tap):
@@ -121,15 +134,20 @@ def _extract(notes, first_bar: int, span: int) -> Motif | None:
         gestures = tuple(_gesture(note) for note in group)
         if len(gestures) > 2 or any(g is None for g in gestures):
             return None
-        if len({g.button for g in gestures}) != len(gestures) or any(tick + g.tail > span * BAR_TICKS for g in gestures):
+        if len({(g.sensor_group, g.button) for g in gestures}) != len(gestures) or any(tick + g.tail > span * BAR_TICKS for g in gestures):
             return None
         ticks.append(tick)
         groups.append(gestures)
     if len(groups) > 24 * span or sum(bool(g.segments) for group in groups for g in group) > 1:
         return None
+    first_directional_group = next((tuple(g for g in group if g.sensor_group != "C")
+                                    for group in groups if any(g.sensor_group != "C" for g in group)),
+                                   groups[0])
+    origins = {button for g in first_directional_group
+               for button in ((g.button - 1, g.button) if g.sensor_group in {"D", "E"} else (g.button,))}
     normal = min(
-        tuple(tuple(sorted(g.relative(origin.button, direction) for g in gestures)) for gestures in groups)
-        for origin in groups[0] for direction in (-1, 1)
+        tuple(tuple(sorted(g.relative(origin, direction) for g in gestures)) for gestures in groups)
+        for origin in origins for direction in (-1, 1)
     )
     return Motif(span, tuple(ticks), normal)
 

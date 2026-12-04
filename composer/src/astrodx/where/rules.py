@@ -49,7 +49,15 @@ def has_pad_conflict(actions):
     start_contacts = set()
     waypoints = []
     taps = []
+    touches = defaultdict(list)
     for index, action in enumerate(actions):
+        if action.sensor is not None:
+            contacts = touches[action.sensor]
+            if any(action.start <= stop + EPSILON and start <= action.end + EPSILON
+                   for start, stop in contacts):
+                return True
+            contacts.append((action.start, action.end))
+            continue
         contact = (round(action.start, 7), action.button)
         if contact in start_contacts:
             return True
@@ -66,6 +74,12 @@ def has_pad_conflict(actions):
         if action.waypoint:
             waypoints.append((*action.waypoint, index))
         waypoints.extend((*contact, index) for contact in (*action.handoffs, *action.sweep))
+    if touches:
+        for action in actions:
+            for sensor, start, end in action.touch_sweep:
+                if any(start <= stop + EPSILON and hit <= end + EPSILON
+                       for hit, stop in touches[sensor]):
+                    return True
     occupied = defaultdict(list)
     if waypoints:
         for button, start, end, owner in blocks + taps:

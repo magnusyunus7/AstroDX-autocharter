@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from astrodx.audio.command import build_features
-from astrodx.chart.ir import Hold, Slide
+from astrodx.chart.ir import Hold, Slide, Touch
 from astrodx.patterns.retrieve import retrieve
 from astrodx.what.select import select_patterns
 from astrodx.when.command import _plan
@@ -41,8 +41,11 @@ def _preview(timed):
         is_break = False
         for note in notes:
             kinds.append(type(note).__name__.lower())
-            buttons.append(note.start if isinstance(note, Slide) else note.button)
-            is_break |= note.brk
+            if isinstance(note, Touch):
+                buttons.append(note.sensor)
+            else:
+                buttons.append(note.start if isinstance(note, Slide) else note.button)
+                is_break |= note.brk
             tail = 0
             if isinstance(note, Hold):
                 tail = note.length

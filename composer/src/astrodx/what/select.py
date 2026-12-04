@@ -64,7 +64,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     for anchor, group, phrase in zip(anchors, groups, phrases, strict=True):
         beat = anchor["beat_tick"] / when_scale
         seconds = anchor["seconds"]
-        buttons = {note["ring_offset"] for note in group}
+        buttons = {(note.get("sensor_group"), note["ring_offset"]) for note in group}
         if seconds - previous_time < 0.16:
             counts["rapid_same_button_hits"] += len(buttons & previous_buttons)
         previous_time, previous_buttons = seconds, buttons
@@ -72,7 +72,9 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
         counts["crowded_anchors"] += int(len(group) + sum(start <= beat for start, _ in occupied) > 2)
         techniques = len(group) - 1
         for gesture in group:
-            if gesture["kind"] == "tap":
+            if gesture["kind"] in {"tap", "touch"}:
+                if gesture["kind"] == "touch":
+                    counts["touches"] += 1
                 continue
             techniques += 1
             if gesture.get("segments"):

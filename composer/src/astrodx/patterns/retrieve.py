@@ -125,13 +125,13 @@ def fits_window(gestures, ticks, span: int) -> bool:
     holds = {}
     for tick, group in zip(ticks, gestures):
         for gesture in group:
-            button = gesture["ring_offset"]
+            contact = (gesture.get("sensor_group"), gesture["ring_offset"])
             duration = gesture.get("duration_ticks", 0)
             wait = gesture.get("wait_ticks", 0)
-            if tick < holds.get(button, 0) or tick + duration + wait > span * BAR_TICKS:
+            if tick < holds.get(contact, 0) or tick + duration + wait > span * BAR_TICKS:
                 return False
             if gesture["kind"] == "hold":
-                holds[button] = tick + duration
+                holds[contact] = tick + duration
     return True
 
 
@@ -173,9 +173,9 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, LIBRARY_VERSION):
+        if version not in (1, 2, 3, LIBRARY_VERSION):
             raise ValueError("unsupported motif library version")
-        if festival and version != LIBRARY_VERSION:
+        if festival and version < 3:
             raise ValueError("festival slides require rebuilding the motif library")
         lookup = Retrieval(connection, level, [str(plan.get("source", "")), *excluded], festival)
         i = 0

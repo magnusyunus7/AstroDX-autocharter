@@ -73,7 +73,7 @@ class BreakAccents:
         removed = 0
         for note in timed.chart.notes:
             start = timed.audio_seconds(note.beat)
-            if note.brk and not self.supports(start):
+            if getattr(note, "brk", False) and not self.supports(start):
                 note = replace(note, brk=False)
                 removed += 1
             if isinstance(note, Slide) and note.paths[0].brk:

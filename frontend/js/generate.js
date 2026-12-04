@@ -144,10 +144,11 @@ export class GeneratePanel {
     if (report) {
       const notes = `${s.notes} notes · ${s.nps.toFixed(1)} notes/s`;
       const types = `${report.note_types.hold || 0} holds · ${report.note_types.slide || 0} slides`;
+      const touches = report.note_types.touch ? ` · ${report.note_types.touch} touches` : "";
       const chains = this.result.festival ? " · " + (report.festival_slides || 0) + " festival slides" : "";
       const candidates = report.candidates.filter((candidate) => !candidate.error).length;
       const warning = report.level_in_training_range ? "" : " · level outside the timing model’s training range";
-      this._info(`Lv ${this.result.level} · ${notes} · ${types}${chains} · ${candidates} checked drafts${warning}`, "ok-text");
+      this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${warning}`, "ok-text");
       return;
     }
     const slotName = { 4: "Expert", 5: "Master", 6: "Re:Master" }[this.result.slot];

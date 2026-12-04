@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from astrodx.chart.ir import Hold, Slide, Tap
+from astrodx.chart.ir import Hold, Slide, Tap, Touch
 from astrodx.chart.maidata import read_maidata
 from astrodx.where.__main__ import export_text, pack
 from astrodx.where.layout import (Action, EMPTY_HANDS, _actions, _moment_actions, _place_extra_taps,
@@ -57,6 +57,26 @@ class ArrangementTests(unittest.TestCase):
         self.assertIsInstance(timed.chart.notes[0], Slide)
         self.assertIsInstance(timed.chart.notes[1], Hold)
         self.assertFalse(report["adjustments"])
+
+    def test_touch_chord_survives_arrangement_and_simai_round_trip(self):
+        center = {"kind": "touch", "ring_offset": 0, "sensor_group": "C", "flags": "f"}
+        edge = {"kind": "touch", "ring_offset": 0, "sensor_group": "E"}
+        plan = document(window(0, [(0, 0), (48, 0.5)], [[tap(0), center], [edge]]))
+        timed, report = arrange(plan, [(Fraction(0), 120)], 0, 3)
+        parsed = read_maidata(export_text("Touch example", 5, 13.5, timed))
+        touches = [note for note in parsed.parse(parsed.difficulties[0]).chart.notes if isinstance(note, Touch)]
+        self.assertEqual(report["note_types"], {"tap": 1, "touch": 2})
+        self.assertEqual(touches[0], Touch(Fraction(0), "C", fw=True))
+        self.assertTrue(touches[1].sensor.startswith("E"))
+
+    def test_center_touch_clashes_with_diameter_slide_only_during_contact(self):
+        chart = read_maidata("&inote_5=(120){8}1-5[2:1],,,,C,,,,\nE\n")
+        timed = chart.parse(chart.difficulties[0])
+        slide, touch = timed.chart.notes
+        actions = _actions((slide,), timed)
+        self.assertTrue(has_pad_conflict([*actions, *_moment_actions(touch, timed)]))
+        self.assertFalse(has_pad_conflict([*actions, *_moment_actions(Touch(touch.beat, "E3"), timed)]))
+        self.assertFalse(has_pad_conflict([*actions, *_moment_actions(Touch(Fraction(4), "C"), timed)]))
 
     def test_infeasible_pair_over_a_hold_falls_back_to_taps(self):
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 192}

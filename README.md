@@ -2,7 +2,7 @@
 
 The local app generates a draft from an audio upload, confirmed timing, and a
 requested level. The starter vocabulary covers taps, pairs, streams, holds,
-and simple slides.
+simple slides, and single-hit touch notes.
 
 ## Run locally
 
@@ -31,6 +31,8 @@ python -m astrodx.patterns mine data/maisquared --library composer/data/maisquar
 ~~~
 
 Set ASTRODX_WHEN_MODEL or ASTRODX_MOTIF_LIBRARY to override those paths.
+Rebuild the motif library with the command above to include touch motifs.
+Existing libraries can still generate drafts.
 
 To enable the optional **Festival slides** setting, build its library from the
 same chart corpus. Run this from the composer folder.
