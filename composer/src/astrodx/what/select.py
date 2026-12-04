@@ -8,6 +8,7 @@ from statistics import median
 
 PHRASES = ("break", "pre-drop", "active")
 BEAM_WIDTH = 8
+SLIDE_AUDIO_WEIGHT = 0.55
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ def _contexts(window, directives, typical_density):
                       automatic) for anchor in anchors)
 
 
-def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale):
+def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support):
     occupied = []
     pending_heads = {}
     previous_buttons = set()
@@ -82,6 +83,8 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale):
             length = gesture["duration_ticks"] / motif_scale
             occupied.append((beat + wait, beat + wait + length))
             if gesture["kind"] == "slide":
+                if phrase == "active" and slide_support is not None and not gesture.get("segments"):
+                    counts["slide_audio_support"] += slide_support(beat, seconds, wait, length)
                 button = gesture["ring_offset"]
                 counts["overlapping_slide_heads"] += int(pending_heads.get(button, -1) > beat)
                 pending_heads[button] = beat + wait
@@ -96,6 +99,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale):
     cost = fit + detail + 0.60 * counts["crowded_anchors"] + 0.22 * counts["rapid_same_button_hits"]
     cost += 0.35 * counts["overlapping_slide_heads"] + 0.85 * counts["break_technique_accents"]
     cost += 0.50 * counts["predrop_technique_accents"] - 1.05 * counts["festival_slides"]
+    cost -= SLIDE_AUDIO_WEIGHT * min(1.6, counts["slide_audio_support"])
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts))
 
 
@@ -124,7 +128,7 @@ def _metrics(sequence):
     return dict(metrics)
 
 
-def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None) -> dict:
+def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, slide_support=None) -> dict:
     """Select a pattern per matched window and preserve each WHEN anchor."""
     if retrieval.get("schema_version") != 1:
         raise ValueError("expected a version 1 retrieval")
@@ -138,7 +142,8 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None) 
     contexts = [_contexts(window, directives, typical) for window in windows]
     candidates = [
         [choice for motif in window["alternatives"]
-         if (choice := _choice(motif, window["anchors"], context, level, when_scale, motif_scale)) is not None]
+         if (choice := _choice(motif, window["anchors"], context, level, when_scale, motif_scale,
+                               slide_support)) is not None]
         for window, context in zip(windows, contexts, strict=True)
     ]
     if seed is not None:

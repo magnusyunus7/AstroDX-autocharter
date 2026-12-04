@@ -1,5 +1,6 @@
-"""Keep BREAK accents supported by attacks in the source audio."""
+"""Relate authored chart gestures to attacks and energy in the audio."""
 
+from bisect import bisect_right
 from dataclasses import replace
 
 import numpy as np
@@ -12,6 +13,35 @@ def _local_peak(frames, signal, seconds):
     left = np.searchsorted(frames, seconds - 0.035, side="left")
     right = np.searchsorted(frames, seconds + 0.035, side="right")
     return float(signal[left:right].max(initial=0))
+
+
+class SlideAccents:
+    def __init__(self, frames, onset, rms, tempo):
+        self.frames = frames
+        self.onset = onset
+        self.rms = rms
+        self.tempo_beats = [float(beat) for beat, _ in tempo]
+        self.tempo_bpms = [bpm for _, bpm in tempo]
+        self.onset_reference = max(1e-6, float(np.quantile(onset, 0.8)))
+        self.energy_reference = max(1e-6, float(np.quantile(rms, 0.75)))
+
+    def score(self, beat, seconds, wait_beats, travel_beats):
+        """Prefer a clear attack followed by an audible body at this tempo."""
+        attack = _local_peak(self.frames, self.onset, seconds) / self.onset_reference
+        if attack <= 1.0:
+            return 0.0
+        bpm = self.tempo_bpms[max(0, bisect_right(self.tempo_beats, beat) - 1)]
+        start = seconds + wait_beats * 60 / bpm
+        end = start + travel_beats * 60 / bpm
+        if end > self.frames[-1]:
+            return 0.0
+        left, right = np.searchsorted(self.frames, [start, end])
+        if right - left < 2:
+            return 0.0
+        sustain = float(np.quantile(self.rms[left:right], 0.25)) / self.energy_reference
+        if sustain <= 0.45:
+            return 0.0
+        return min(1.0, (attack - 1.0) / 1.3) * min(1.0, (sustain - 0.45) / 0.35)
 
 
 class BreakAccents:

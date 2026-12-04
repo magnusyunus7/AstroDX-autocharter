@@ -342,7 +342,7 @@ def _place_extra_taps(notes, technique, timing):
 
 def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                        adjustment=None, short=frozenset(), technique=None, repeat_accents=frozenset(),
-                       vary_repeats=False):
+                       vary_repeats=False, next_anchor=None):
     variants = []
     seen = set()
     for mirror in (1, -1):
@@ -382,6 +382,8 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
                 continue
             variety = _quiet_repeat(previous, notes, quiet)
             for cost, hands, schedule in _schedule(actions, state.hands):
+                if next_anchor is not None and all(hand.until > next_anchor + EPSILON for hand in hands):
+                    continue
                 prior = best.get(hands)
                 total = state.cost + cost + variety
                 if prior is None or (state.dropped, total) < (prior.dropped, prior.cost):
@@ -536,7 +538,16 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     requested = 0
     minimum_bar = 0
     last_technique = {name: -float("inf") for name in ("continuous", "umiyuri")}
-    for window in plan["windows"]:
+    windows = plan["windows"]
+    following = [None] * len(windows)
+    next_anchor = None
+    for index in reversed(range(len(windows))):
+        following[index] = next_anchor
+        if windows[index]["anchors"]:
+            item = windows[index]["anchors"][0]
+            first_time = timing.audio_seconds(Fraction(item["beat_tick"], scale))
+            next_anchor = first_time if first_time < cutoff else None
+    for window, next_anchor in zip(windows, following, strict=True):
         bar, span = window["start_bar"], window["span_bars"]
         if not isinstance(bar, int) or bar < minimum_bar or span not in (1, 2):
             raise ValueError("WHAT windows must be ordered, disjoint, and one or two bars")
@@ -568,7 +579,8 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 viable = []
                 for technique, variation in technique_options(name, anchors, timing, boundary, motif_scale):
                     choices = _layout_candidates(states, anchors, variation, timing, motif_scale, boundary,
-                                                 bar, quiet, technique=technique, repeat_accents=repeat_accents)
+                                                 bar, quiet, technique=technique, repeat_accents=repeat_accents,
+                                                 next_anchor=next_anchor)
                     if choices:
                         viable.append((choices, technique))
                     if len(viable) == 3:
@@ -587,10 +599,11 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
             continue
         groups = option["gestures_by_anchor"][:count]
         choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                                     repeat_accents=repeat_accents)
+                                     repeat_accents=repeat_accents, next_anchor=next_anchor)
         if not choices:
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                                         "varied_repeated_taps", repeat_accents=repeat_accents, vary_repeats=True)
+                                         "varied_repeated_taps", repeat_accents=repeat_accents, vary_repeats=True,
+                                         next_anchor=next_anchor)
         if not choices:
             backups = [option["gestures_by_anchor"][:count] for option in window.get("fallbacks", ())]
             alternatives = ((backup, "alternate_motif") for backup in backups)
@@ -604,7 +617,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                                      other_backups)
             for alternate, reason in alternatives:
                 choices = _layout_candidates(states, anchors, alternate, timing, motif_scale, boundary,
-                                             bar, quiet, reason, repeat_accents=repeat_accents)
+                                             bar, quiet, reason, repeat_accents=repeat_accents, next_anchor=next_anchor)
                 if choices:
                     break
         if not choices:
@@ -612,10 +625,12 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                      if timing.chart.bpm_at(beat) >= 120}
             if short:
                 choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                                             "forced_16th_slide", short, repeat_accents=repeat_accents)
+                                             "forced_16th_slide", short, repeat_accents=repeat_accents,
+                                             next_anchor=next_anchor)
         if not choices and any(note["kind"] != "tap" for group in groups for note in group):
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                                         "sustains_to_taps", repeat_accents=repeat_accents)
+                                         "sustains_to_taps", repeat_accents=repeat_accents,
+                                         next_anchor=next_anchor)
         states = choices or [_single_taps(state, anchors, bar, True, quiet, repeat_accents) for state in states]
     best = min(states, key=lambda item: (item.dropped, item.cost))
     _verify(best, timing, cutoff, repeat_accents)

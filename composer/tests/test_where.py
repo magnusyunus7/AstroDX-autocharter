@@ -211,6 +211,18 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual((path.wait, path.travel_beats), (Fraction(1), Fraction(1)))
         self.assertNotEqual(path.segments[-1].end, following.button)
 
+    def test_a_slide_pair_cannot_leave_both_hands_unavailable_at_the_next_bar(self):
+        left = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
+                "duration_ticks": 96, "wait_ticks": 192}
+        right = {**left, "ring_offset": 4, "end_ring_offset": 6}
+        first = window(0, [(120, 1.25)], [[left, right]])
+        first["fallbacks"] = [{"gestures_by_anchor": [[left, tap(4)]]}]
+        second = window(1, [(192, 2.0)], [[tap(0)]])
+        timed, report = arrange(document(first, second), [(Fraction(0), 120)], 0, 4)
+        self.assertEqual(report["placed_anchors"], 2)
+        self.assertEqual(sum(isinstance(note, Slide) for note in timed.chart.notes), 1)
+        self.assertTrue(any(note.beat == 4 for note in timed.chart.notes))
+
     def test_a_hold_release_cannot_share_its_button_with_a_tap_or_hold(self):
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 768}
         for next_gesture in (tap(0), {**hold, "duration_ticks": 192}):

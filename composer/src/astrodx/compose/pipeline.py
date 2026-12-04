@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange
 from astrodx.where.rules import musical_end
 
-from .accents import BreakAccents
+from .accents import BreakAccents, SlideAccents
 
 
 @dataclass
@@ -98,6 +99,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         grid = candidate_grid(arrays, metadata, timing_feature_level(level))
         end = musical_end(arrays["frame_seconds"], arrays["rms"], duration)
         accents = BreakAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["log_mel"])
+        slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
+    slide_support = lru_cache(maxsize=8192)(slide_accents.score)
     if density_windows or density_ramps:
         adjusted = override_density(grid.seconds, grid.density_scale, density_windows, density_ramps)
         grid = replace(grid, density_scale=adjusted)
@@ -115,7 +118,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     for number, (allow_festival, allow_slide_patterns) in enumerate(modes):
         index = max(0, number - 1) if festival or slide_patterns else number
         variant_seed = None if seed == 0 and index == 0 else seed * 8 + index
-        selected = select_patterns(alternatives[allow_festival], phrases, seed=variant_seed)
+        selected = select_patterns(alternatives[allow_festival], phrases, seed=variant_seed,
+                                   slide_support=slide_support)
         result = {"candidate": number, "seed": variant_seed,
                   "festival_enabled": allow_festival, "slide_patterns_enabled": allow_slide_patterns}
         try:

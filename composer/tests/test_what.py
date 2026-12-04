@@ -49,6 +49,29 @@ class WhatTests(unittest.TestCase):
         self.assertGreater(result["metrics"]["retrieval_first"]["crowded_anchors"],
                            result["metrics"]["selected"]["crowded_anchors"])
 
+    def test_audio_can_prefer_an_ordinary_slide_only_in_an_active_passage(self):
+        basic = candidate(1, [[tap(0)], [tap(2)]])
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "^",
+                 "duration_ticks": 96, "wait_ticks": 192}
+        sustained = candidate(2, [[slide], [tap(2)]], 0.10)
+        section = window(0, [(0, 1.0), (48, 1.5)], [basic, sustained])
+        plan = retrieval(section)
+        self.assertEqual(select_patterns(plan)["windows"][0]["selected"]["motif_id"], 1)
+        calls = []
+
+        def support(*args):
+            calls.append(args)
+            return 1.0
+
+        active = select_patterns(plan, slide_support=support)
+        self.assertEqual(active["windows"][0]["selected"]["motif_id"], 2)
+        self.assertEqual(active["windows"][0]["anchors"], section["anchors"])
+        self.assertEqual(calls, [(0.0, 1.0, 1.0, 0.5)])
+        calls.clear()
+        quiet = select_patterns(plan, [Directive(0, 2, "break")], slide_support=support)
+        self.assertEqual(quiet["windows"][0]["selected"]["motif_id"], 1)
+        self.assertEqual(calls, [])
+
     def test_festival_slides_stay_out_of_quiet_phrases_and_are_spaced(self):
         basic = candidate(1, [[tap(0)]])
         slide = {"kind": "slide", "ring_offset": 0, "duration_ticks": 192,

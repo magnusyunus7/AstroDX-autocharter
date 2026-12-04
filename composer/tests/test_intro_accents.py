@@ -5,7 +5,7 @@ import numpy as np
 
 from astrodx.chart.ir import ChartData, Tap
 from astrodx.chart.maidata import TimedChart
-from astrodx.compose.accents import BreakAccents
+from astrodx.compose.accents import BreakAccents, SlideAccents
 from astrodx.when.density import break_density
 
 
@@ -32,6 +32,18 @@ class OpeningAndAccentTests(unittest.TestCase):
         self.assertTrue(accents.supports_repeat(0.5))
         self.assertTrue(accents.supports(2.0))
         self.assertFalse(accents.supports_repeat(2.0))
+
+    def test_slide_accent_needs_a_clear_attack_and_audible_travel(self):
+        frames = np.arange(400) / 100
+        onset = np.full(400, 0.05)
+        rms = np.ones(400)
+        onset[100] = onset[200] = 0.5
+        rms[249:277] = 0.02
+        accents = SlideAccents(frames, onset, rms, [(Fraction(0), 120), (Fraction(6), 240)])
+        self.assertGreater(accents.score(2, 1.0, 1.0, 0.5), 0.9)
+        self.assertEqual(accents.score(4, 2.0, 1.0, 0.5), 0.0)
+        self.assertGreater(accents.score(6, 2.0, 1.0, 0.5), 0.9)
+        self.assertEqual(accents.score(3, 1.5, 1.0, 0.5), 0.0)
 
     def test_break_markings_need_audio_attacks_and_preserve_ex(self):
         frames = np.arange(300) / 100
