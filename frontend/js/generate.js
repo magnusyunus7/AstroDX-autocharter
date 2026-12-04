@@ -43,7 +43,7 @@ export class GeneratePanel {
     $("g-review-status").textContent = "";
     try {
       const last = await api.lastGenerated(project.id);        // null: nothing generated yet
-      if (last && this.project?.id === project.id) {
+      if (last && this.project === project) {
         this.result = last;
         this.seed = last.seed;
         $("g-level").value = last.level;
@@ -57,6 +57,20 @@ export class GeneratePanel {
     this.tl.draw();
   }
 
+  useConfirmedTiming(project) {
+    const changed = JSON.stringify(this.project?.timing) !== JSON.stringify(project.timing);
+    this.project = project;
+    if (changed && this.result) {
+      this.result = null;
+      this.seed = null;
+      $("g-review-status").textContent = "";
+      this._info("Timing changed. Generate a new chart.");
+      this._cancel();
+      this.tl.draw();
+    }
+    this.sync();
+  }
+
   /** Enable controls only with confirmed, unchanged timing. */
   sync() {
     const ok = !!this.project?.timing?.confirmed && !this.timing.dirty;
@@ -64,6 +78,7 @@ export class GeneratePanel {
     $("g-reroll").disabled = !ok || !this.result;
     $("g-export").classList.toggle("disabled", !this.result);
     if (this.result) $("g-export").href = api.exportUrl(this.project.id);
+    else $("g-export").removeAttribute("href");
     const review = !!this.result?.draft_id;
     $("g-review-tools").hidden = !review;
     if (review) $("g-report").href = api.generationReportUrl(this.project.id);
@@ -81,7 +96,7 @@ export class GeneratePanel {
     this._info("Generating…");
     try {
       const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns });
-      if (this.project?.id !== p.id) return;
+      if (this.project !== p) return;
       this.result = next;
       this.seed = next.seed;
       $("g-review-status").textContent = "";

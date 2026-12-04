@@ -47,7 +47,18 @@ def _saved(pid):
 
 
 def _public(saved):
-    return {name: value for name, value in saved.items() if name not in {"maidata", "trace"}}
+    return {name: value for name, value in saved.items() if name not in {"maidata", "trace", "timing_snapshot"}}
+
+
+def _uses_project_timing(project, saved):
+    timing = project.timing
+    if "timing_snapshot" in saved:
+        return timing is not None and timing.model_dump(mode="json") == saved["timing_snapshot"]
+    report = saved.get("report", {})
+    if "tempo_map" not in report or "first_seconds" not in report:
+        return True
+    return (timing is not None and timing.confirmed and timing.first == report["first_seconds"]
+            and [[str(beat), bpm] for beat, bpm in timing.chart_tempo()] == report["tempo_map"])
 
 
 def _save(pid, record):
@@ -103,16 +114,17 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level,
               "slot": body.slot, "festival": body.festival, "slide_patterns": body.slide_patterns,
               "seed": draft.report["seed"], "stats": stats,
-              "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace}
+              "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace,
+              "timing_snapshot": p.timing.model_dump(mode="json")}
     _save(pid, result)
     return _public(result)
 
 
 @router.get("/projects/{pid}/generated")
 def last_generated(pid: str):
-    get_project_or_404(pid)
+    project = get_project_or_404(pid)
     result = _saved(pid)
-    return _public(result) if result is not None else None
+    return _public(result) if result is not None and _uses_project_timing(project, result) else None
 
 
 @router.get("/projects/{pid}/generation-report")
@@ -145,6 +157,8 @@ def _export(pid, extension):
     folder = storage.project_dir(pid)
     result = _saved(pid)
     if result and "maidata" in result:
+        if not _uses_project_timing(p, result):
+            raise HTTPException(409, "timing changed since generation; generate a new chart")
         from astrodx.where.__main__ import pack
 
         title = result["title"]

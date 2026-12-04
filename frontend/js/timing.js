@@ -286,8 +286,9 @@ export class TimingControls {
     $("t-constant").hidden = !imported;
     $("t-map-status").textContent = this.importError || (imported && this.dirty
       ? "Review the beat grid and confirm timing to use this map." : "");
+    const changes = this.tempoMap ? this.tempoMap.length - 1 : 0;
     $("timing-summary").textContent = imported
-      ? `Initial BPM ${this.bpm} · ${this.tempoMap.length - 1} tempo changes · chart starts at ${fmtTime(this.first)}`
+      ? `Initial BPM ${this.bpm} · ${changes} tempo change${changes === 1 ? "" : "s"} · chart starts at ${fmtTime(this.first)}`
       : `BPM ${this.bpm} · beat ${(this.beat * 1000).toFixed(1)} ms · bar ${(this.bar * 1000).toFixed(1)} ms · ` +
         `downbeat at ${fmtTime(this.first)}`;
     this.onChange();

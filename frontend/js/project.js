@@ -21,7 +21,7 @@ export function initProject() {
   });
   timing = new TimingControls(player, timeline);
   gen = new GeneratePanel(player, timeline, timing);
-  timing.onConfirmed = (p) => { current = p; gen.project = p; gen.sync(); };
+  timing.onConfirmed = (p) => { current = p; gen.useConfirmedTiming(p); };
   const prevChange = timing.onChange;
   timing.onChange = () => { prevChange(); gen.sync(); };
   player.onstate = () => {

@@ -208,3 +208,10 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     with zipfile.ZipFile(io.BytesIO(downloaded.content)) as bundle:
         assert bundle.read("Preview test/maidata.txt").decode("utf-8") == draft.text
         assert bundle.read("Preview test/track.mp3") == mp3.read_bytes()
+
+    assert client.put(f"/api/projects/{pid}/timing", json={**timing, "first": 0.125}).status_code == 200
+    assert client.get(f"/api/projects/{pid}/generated").json() is None
+    stale = client.get(f"/api/projects/{pid}/export.adx")
+    assert stale.status_code == 409 and "timing changed" in stale.json()["detail"]
+    assert client.put(f"/api/projects/{pid}/timing", json=timing).status_code == 200
+    assert client.get(f"/api/projects/{pid}/generated").json() == current
