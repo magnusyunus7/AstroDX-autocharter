@@ -1,6 +1,12 @@
 """Small temporal classifier, shared budget baseline, and held-out metrics."""
 
+from collections import defaultdict
+from itertools import combinations
+
 import numpy as np
+
+from .data import difficulty_grid
+from .density import difficulty_settings
 
 ITERATIONS = 180
 PENALTY = 0.015
@@ -28,7 +34,7 @@ def fit(examples, *, structure_only: bool = False) -> dict:
         error = _sigmoid(x @ weight + bias) - labels
         weight -= 0.25 * (x.T @ error / len(labels) + PENALTY * weight)
         bias -= 0.25 * float(error.mean())
-    return {
+    model = {
         "version": MODEL_VERSION, "structure_only": structure_only,
         "mean": mean.tolist(),
         "scale": scale.tolist(),
@@ -37,6 +43,33 @@ def fit(examples, *, structure_only: bool = False) -> dict:
         "training_song_groups": sorted({example.group for example in examples}),
         "training_level_range": [min(x.level for x in examples), max(x.level for x in examples)],
     }
+    if not structure_only and model["training_level_range"][1] - model["training_level_range"][0] >= 2:
+        step = _difficulty_step(examples, model)
+        if step is not None:
+            model["difficulty_step"] = step
+    return model
+
+
+def _difficulty_step(examples, model):
+    rates = defaultdict(list)
+    for example in examples:
+        grid = example.grid
+        scores = probabilities(grid, model)
+        active = grid.density_scale >= 1 if grid.density_scale is not None else np.ones(len(scores), dtype=bool)
+        real = example.labels[active].sum()
+        expected = scores[active].sum()
+        if real > 0 and expected > 0:
+            rates[example.group].append((example.level, float(np.log(real / expected))))
+    slopes = []
+    for rates_for_song in rates.values():
+        ratios = [(high - low) / (harder - easier) * 0.5
+                  for (easier, low), (harder, high) in combinations(sorted(rates_for_song), 2)
+                  if harder - easier >= 1.0]
+        if ratios:
+            slopes.append(np.median(ratios))
+    if len(slopes) >= 3:
+        return float(np.clip(np.exp(np.median(slopes)), 1.0, 1.17))
+    return None
 
 
 def probabilities(grid, model: dict) -> np.ndarray:
@@ -139,18 +172,24 @@ def evaluate(examples, folds: int) -> tuple[dict, list]:
         for item in examples:
             if item.group not in held_out:
                 continue
-            scores = probabilities(item.grid, model)
-            _, offsets, budgets = bar_budget(item.grid, scores)
-            selected = select(item.grid, scores, offsets, budgets)
-            baseline = select(item.grid, item.grid.onset, offsets, budgets)
-            structure = select(item.grid, probabilities(item.grid, structure_model), offsets, budgets)
+            grid, multiplier = item.grid, 1.0
+            if "difficulty_step" in model:
+                feature, multiplier = difficulty_settings(item.level, model)
+                grid = difficulty_grid(grid, feature)
+            scores = probabilities(grid, model)
+            _, offsets, budgets = bar_budget(grid, scores, active_multiplier=multiplier)
+            reference = bar_budget(grid, scores)[2] if multiplier != 1.0 else None
+            selected = select(grid, scores, offsets, budgets, reference_budgets=reference)
+            actual_budgets = np.diff(np.searchsorted(selected, np.r_[offsets, len(grid.seconds)]))
+            baseline = select(grid, grid.onset, offsets, actual_budgets)
+            structure = select(grid, probabilities(grid, structure_model), offsets, actual_budgets)
             choices = {"learned": selected, "onset_same_budget": baseline, "grid_same_budget": structure}
             nearby = [ex for ex in training if abs(ex.level - item.level) <= 0.5] or training
             average_count = sum(ex.bar_counts.sum() for ex in nearby) / sum(len(ex.bar_counts) for ex in nearby)
             rows.append({
                 "song": item.song, "split_group": item.group, "fold": fold + 1, "level": item.level,
                 "reference_moments": len(item.truth), "labeled_candidates": int(item.labels.sum()),
-                "density_mae_per_bar": float(np.mean(np.abs(budgets - item.bar_counts))),
+                "density_mae_per_bar": float(np.mean(np.abs(actual_budgets - item.bar_counts))),
                 "constant_density_mae_per_bar": float(np.mean(np.abs(round(average_count) - item.bar_counts))),
                 "at_50ms": {name: matching_metrics(item.grid.seconds[ids], item.truth)
                             for name, ids in choices.items()},

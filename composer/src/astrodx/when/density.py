@@ -28,6 +28,17 @@ def timing_feature_level(level: float) -> float:
     return REFERENCE_LEVEL + min(0.0, level - lower) + max(0.0, level - upper)
 
 
+def difficulty_settings(level, model):
+    """Return the model's feature level and the active pacing multiplier."""
+    if "difficulty_step" not in model:
+        return timing_feature_level(level), active_density_multiplier(level)
+    lower, upper = model["training_level_range"]
+    feature_level = min(upper, max(lower, level))
+    paced_level = min(upper + 0.5, max(lower - 1, level))
+    multiplier = model["difficulty_step"] ** ((paced_level - REFERENCE_LEVEL) / 0.5)
+    return feature_level, multiplier
+
+
 def _moving_mean(values, radius: int) -> np.ndarray:
     indices = np.arange(len(values))
     start = np.maximum(indices - radius, 0)

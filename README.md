@@ -26,12 +26,12 @@ The built artifacts belong outside Git. From the repo root, regenerate them
 from your own paired song samples and maidata corpus:
 
 ~~~text
-python -m astrodx.when.command benchmark path/to/paired-songs --cache composer/data/when-features --out composer/data/when-benchmark.json --model composer/data/when-model.json
+python -m astrodx.when.command benchmark path/to/paired-songs --cache composer/data/when-features --out composer/data/when-benchmark.json --model composer/data/when-model.json --slot 4 --slot 5
 python -m astrodx.patterns mine data/maisquared --library composer/data/maisquared-patterns.sqlite3
 ~~~
 
 Set ASTRODX_WHEN_MODEL or ASTRODX_MOTIF_LIBRARY to override those paths.
-Rebuild the motif library with the command above to include touch motifs.
+Rebuild the motif library to include touch motifs and chart examples from level 10 upward.
 Existing libraries can still generate drafts.
 
 To enable the optional **Festival slides** setting, build its library from the
@@ -51,7 +51,8 @@ normal motif library and fits the patterns to active passages of the song.
 With either slide option enabled, generation compares drafts against one
 without the extra techniques. The winner depends on timing coverage,
 simplifications, and rapid same-pad repeats in the finished draft.
-Around Master level, difficulty changes the pacing in active sections.
+Difficulty changes the pacing in active sections. Training on paired Expert
+and Master charts calibrates how much the pacing changes between levels.
 Lower-density breaks and manual density overrides keep their reference pacing.
 The web app shows a warning when the requested level is outside the timing
 model's training range. It stores a generation trace and timestamped playtest

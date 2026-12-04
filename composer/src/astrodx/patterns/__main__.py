@@ -23,7 +23,7 @@ def main():
     build.add_argument("corpus", type=Path)
     build.add_argument("--library", type=Path, required=True)
     build.add_argument("--report", type=Path)
-    build.add_argument("--min-level", default="13+")
+    build.add_argument("--min-level", default="10")
     build.add_argument("--slots", nargs="+", type=int, choices=(1, 2, 3, 4, 5, 6), default=[4, 5, 6])
 
     query = commands.add_parser("retrieve", help="match motifs to an existing WHEN timing plan")

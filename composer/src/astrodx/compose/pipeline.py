@@ -15,8 +15,8 @@ from astrodx.chart.ir import Hold, Slide, Touch
 from astrodx.patterns.retrieve import retrieve
 from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import _plan
-from astrodx.when.data import candidate_grid
-from astrodx.when.density import active_density_multiplier, override_density, timing_feature_level
+from astrodx.when.data import candidate_grid, difficulty_grid
+from astrodx.when.density import difficulty_settings, override_density
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange
 from astrodx.where.rules import musical_end
@@ -92,14 +92,14 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     if not title or not 1 <= slot <= 6:
         raise ValueError("provide a title and a difficulty slot from 1 to 6")
     model_data = json.loads(model.read_text(encoding="utf-8"))
-    density_multiplier = active_density_multiplier(level)
+    feature_level, density_multiplier = difficulty_settings(level, model_data)
     metadata, cache_hit = build_features(audio, cache, tempo, first, ffmpeg=ffmpeg)
     duration = metadata["duration_seconds"]
     with np.load(cache, allow_pickle=False) as arrays:
         current = json.loads(str(arrays["metadata_json"].item()))
         if current["identity"] != metadata["identity"]:
             raise ValueError("timing cache changed during generation")
-        grid = candidate_grid(arrays, metadata, timing_feature_level(level))
+        grid = candidate_grid(arrays, metadata, feature_level)
         end = musical_end(arrays["frame_seconds"], arrays["rms"], duration)
         accents = BreakAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["log_mel"])
         slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
@@ -107,6 +107,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     if density_windows or density_ramps:
         adjusted = override_density(grid.seconds, grid.density_scale, density_windows, density_ramps)
         grid = replace(grid, density_scale=adjusted)
+    if "difficulty_step" in model_data:
+        grid = difficulty_grid(grid, feature_level)
     when = _plan(grid, model_data, level, source=source_title or title, active_multiplier=density_multiplier)
     repeat_accents = frozenset(
         Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]

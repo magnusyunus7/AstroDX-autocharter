@@ -4,9 +4,9 @@ from fractions import Fraction
 
 import numpy as np
 
-from astrodx.when.data import CandidateGrid, TimingExample, _timeline, count_reference_bars, label_candidates
+from astrodx.when.data import CandidateGrid, TimingExample, _timeline, count_reference_bars, difficulty_grid, label_candidates
 from astrodx.when.density import (BREAK_FACTOR, active_density_multiplier, break_density,
-                                  override_density, timing_feature_level)
+                                  difficulty_settings, override_density, timing_feature_level)
 from astrodx.when.model import bar_budget, evaluate, fit, matching_metrics, probabilities, select
 
 
@@ -70,6 +70,21 @@ class WhenTests(unittest.TestCase):
         self.assertEqual(counts, sorted(counts))
         self.assertLess(counts[0], counts[2])
         self.assertGreater(counts[3], counts[2])
+
+    def test_broad_level_model_conditions_only_active_candidates(self):
+        model = {"difficulty_step": 1.1, "training_level_range": [11, 14.5]}
+        self.assertEqual(difficulty_settings(11.5, model)[0], 11.5)
+        self.assertLess(difficulty_settings(11.5, model)[1], 1)
+        self.assertEqual(difficulty_settings(15, model)[0], 14.5)
+        self.assertGreater(difficulty_settings(15, model)[1], 1)
+        self.assertEqual(difficulty_settings(13, {})[0], 13.5)
+        grid = make_grid([0.0, 0.25, 0.5])
+        grid = replace(grid, density_scale=np.array([1.0, 0.4, 0.7]),
+                       features=np.ones((3, 4)), structure=np.ones((3, 3)))
+        adjusted = difficulty_grid(grid, 11.5)
+        np.testing.assert_array_equal(adjusted.features[:, -3], [-2, 0, 0])
+        np.testing.assert_array_equal(adjusted.structure[:, -2], [-2, 0, 0])
+        np.testing.assert_array_equal(grid.features[:, -3], [1, 1, 1])
 
     def test_level_scaling_accepts_an_empty_grid(self):
         grid = make_grid([])

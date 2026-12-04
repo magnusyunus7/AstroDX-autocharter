@@ -1,6 +1,6 @@
 """Build timing candidates on the audio timeline and label chart moments."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -14,6 +14,7 @@ GRID = 48
 DIVISIONS = (4, 6, 8, 12, 16, 24)
 GRID_TICKS = np.array(sorted({n * (GRID // d) for d in DIVISIONS for n in range(d)}))
 LABEL_TOLERANCE = 0.025
+LEVEL_COLUMN = -2
 SPECTRAL_BANDS = ((0, 12), (12, 28), (28, 48), (48, 80))
 FEATURE_LAGS = (-0.12, -0.04, 0, 0.04, 0.12)
 
@@ -121,6 +122,18 @@ def candidate_grid(arrays, metadata: dict, level: float) -> CandidateGrid:
     frame_at = np.clip(np.searchsorted(frames, seconds, side="right") - 1, 0, len(frames) - 1)
     return CandidateGrid(ticks / GRID, seconds, ticks // (4 * GRID), onset, features, structure,
                          frame_density[frame_at], reference[frame_at])
+
+
+def difficulty_grid(grid: CandidateGrid, level: float) -> CandidateGrid:
+    """Keep the level feature at its reference value through rests and builds."""
+    values = np.full(len(grid.seconds), level - REFERENCE_LEVEL, dtype=np.float32)
+    if grid.density_scale is not None:
+        values[grid.density_scale < 1.0] = 0
+    structure = grid.structure.copy()
+    features = grid.features.copy()
+    structure[:, LEVEL_COLUMN] = values
+    features[:, LEVEL_COLUMN - 1] = values
+    return replace(grid, structure=structure, features=features)
 
 
 def label_candidates(grid: CandidateGrid, truth: np.ndarray) -> np.ndarray:
