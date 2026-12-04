@@ -2,7 +2,7 @@
 
 The local app generates a draft from an audio upload, confirmed timing, and a
 requested level. The starter vocabulary covers taps, pairs, streams, holds,
-simple slides, and single-hit touch notes.
+slides with straight, curved, and grand V routes, and single-hit touch notes.
 
 ## Run locally
 

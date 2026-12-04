@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from itertools import groupby
 
-from astrodx.chart.ir import GRID, Hold, Slide, Tap, Touch
+from astrodx.chart.ir import GRID, Hold, Slide, Tap, Touch, valid_grand_v
 
 BAR_TICKS = 4 * GRID
-SIMPLE_SLIDES = {"-", "^", "v", "cw", "ccw"}
+SIMPLE_SLIDES = {"-", "^", "v", "cw", "ccw", "V"}
 MIRROR = {"cw": "ccw", "ccw": "cw"}
 
 
@@ -21,6 +21,7 @@ class Gesture:
     flags: str = ""
     segments: tuple[tuple[str, int, int], ...] = ()
     sensor_group: str = ""
+    mid: int = -1
 
     @property
     def tail(self) -> int:
@@ -37,7 +38,9 @@ class Gesture:
         segments = tuple((kind if direction == 1 else MIRROR.get(kind, kind),
                           (direction * (button - origin)) % 8, duration)
                          for kind, button, duration in self.segments)
-        return Gesture(self.kind, start, self.duration, end, shape, self.wait, self.flags, segments, self.sensor_group)
+        mid = -1 if self.mid < 0 else (direction * (self.mid - origin)) % 8
+        return Gesture(self.kind, start, self.duration, end, shape, self.wait, self.flags,
+                       segments, self.sensor_group, mid)
 
     def record(self) -> dict:
         item = {"kind": self.kind, "ring_offset": self.button}
@@ -49,6 +52,8 @@ class Gesture:
             item["duration_ticks"] = self.duration
         if self.kind == "slide":
             item.update({"end_ring_offset": self.end, "shape": self.shape, "wait_ticks": self.wait})
+        if self.mid >= 0:
+            item["mid_ring_offset"] = self.mid
         if self.segments:
             item["segments"] = [{"shape": shape, "end_ring_offset": end, "duration_ticks": duration or None}
                                 for shape, end, duration in self.segments]
@@ -65,6 +70,8 @@ class Motif:
     def family(self) -> str:
         if any(gesture.segments for group in self.gestures for gesture in group):
             return "festival-slide"
+        if any(gesture.shape == "V" for group in self.gestures for gesture in group):
+            return "turn-slide"
         types = {gesture.kind for group in self.gestures for gesture in group}
         if "slide" in types:
             return "slide"
@@ -101,6 +108,9 @@ def _gesture(note) -> Gesture | None:
         previous = note.start
         segments = []
         for segment in path.segments:
+            if segment.shape == "V" and (len(path.segments) != 1
+                                          or not valid_grand_v(previous, segment.mid, segment.end)):
+                return None
             if (segment.shape not in SIMPLE_SLIDES or segment.end == previous
                     or (segment.length is not None and segment.length <= 0)):
                 return None
@@ -111,7 +121,8 @@ def _gesture(note) -> Gesture | None:
         if duration:
             return Gesture("slide", note.start, sum(leg[2] for leg in segments), end, shape,
                            round(path.wait * GRID), flags + "B" * path.brk,
-                           tuple(segments) if len(segments) == 2 else ())
+                           tuple(segments) if len(segments) == 2 else (),
+                           mid=path.segments[0].mid if shape == "V" else -1)
     return None
 
 

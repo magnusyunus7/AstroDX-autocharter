@@ -6,7 +6,7 @@ from fractions import Fraction
 from itertools import chain, groupby, islice
 from math import dist, isfinite
 
-from astrodx.chart.ir import ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch
+from astrodx.chart.ir import ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, valid_grand_v
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
 
@@ -15,9 +15,10 @@ from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAN
 
 from .repeats import repeat_allowed, tap_history, tap_groups
 from .techniques import technique_options
-from .touch import point, slide_touch_ranges
+from .touch import point, slide_touch_ranges, turn_fraction
 
 TRAVEL_PER_BUTTON = 0.012
+GRAND_V_MIN_TRAVEL_SECONDS = 0.27
 LAYOUT_BEAM = 4
 HAND_BEAM = 4
 
@@ -127,6 +128,10 @@ def _segment_sweep(segment, source, start, end):
         for step in range(1, steps):
             center = start + step * per_pad
             yield (source + step * direction) % 8, center - margin, center + margin
+    if segment.shape == "V":
+        mid = segment.mid - 1
+        turn = start + (end - start) * turn_fraction(source, mid, target)
+        yield mid, max(start, turn - width), min(end, turn + width)
     yield target, end - width, end
 
 
@@ -150,12 +155,14 @@ def _path_sweep(path, source, start, end, seconds_per_beat):
 def _path_touch_sweep(path, source, start, end, seconds_per_beat):
     for segment in path.segments:
         target = segment.end - 1
+        mid = segment.mid - 1 if segment.mid is not None else None
+        ranges = slide_touch_ranges(segment.shape, source, target, mid)
         if path.segments[0].length is None:
-            for sensor, _, _ in slide_touch_ranges(segment.shape, source, target):
+            for sensor, _, _ in ranges:
                 yield sensor, start, end
         else:
             duration = float(segment.length) * seconds_per_beat
-            for sensor, entry, exit in slide_touch_ranges(segment.shape, source, target):
+            for sensor, entry, exit in ranges:
                 yield sensor, start + entry * duration, start + exit * duration
             start += duration
         source = target
@@ -299,7 +306,8 @@ def _make_notes(anchors, groups, motif_scale, rotation, mirror, timing, simplify
                         if len(records) != 2:
                             raise ValueError("a festival slide needs two segments")
                     else:
-                        duration = slide_duration(duration, timing.chart.bpm_at(beat), beat in short)
+                        if gesture["shape"] != "V":
+                            duration = slide_duration(duration, timing.chart.bpm_at(beat), beat in short)
                         records = [{**gesture, "duration_ticks": duration * motif_scale}]
                     source = button
                     segments = []
@@ -312,7 +320,12 @@ def _make_notes(anchors, groups, motif_scale, rotation, mirror, timing, simplify
                             length is None and (index != 0 or len(records) != 2)
                         ) or (length is not None and length <= 0):
                             raise ValueError("unsupported slide segment")
-                        segments.append(Segment(shape, end, length=length))
+                        mid = None
+                        if shape == "V":
+                            mid = _ring(record["mid_ring_offset"], rotation, mirror)
+                            if not valid_grand_v(source, mid, end):
+                                raise ValueError("invalid grand V route")
+                        segments.append(Segment(shape, end, mid=mid, length=length))
                         source = end
                     path = Path(tuple(segments), wait, "B" in flags)
                     if path.travel_beats != duration:
@@ -322,20 +335,25 @@ def _make_notes(anchors, groups, motif_scale, rotation, mirror, timing, simplify
     return tuple(notes)
 
 
-def _slide_spans(note):
+def _slide_spans(note, timing):
     if not isinstance(note, Slide):
         return True
     start = note.start
     path = note.paths[0]
     total_span = 0
     for segment in path.segments:
-        clockwise = (segment.end - start) % 8
-        counterclockwise = (start - segment.end) % 8
-        span = {"cw": clockwise, "ccw": counterclockwise}.get(segment.shape, min(clockwise, counterclockwise))
-        if span < 2 or (segment.shape == "^" and span > 3):
-            return False
-        if segment.length == QUICK_SLIDE and span > 3:
-            return False
+        if segment.shape == "V":
+            if not valid_grand_v(start, segment.mid, segment.end) or segment.length is None:
+                return False
+            if float(segment.length) * 60 / timing.chart.bpm_at(note.beat) < GRAND_V_MIN_TRAVEL_SECONDS:
+                return False
+            span = 2 + _distance(segment.mid, segment.end)
+        else:
+            clockwise = (segment.end - start) % 8
+            counterclockwise = (start - segment.end) % 8
+            span = {"cw": clockwise, "ccw": counterclockwise}.get(segment.shape, min(clockwise, counterclockwise))
+            if span < 2 or ((segment.shape == "^" or segment.length == QUICK_SLIDE) and span > 3):
+                return False
         total_span += span
         start = segment.end
     # A Festival path with one shared duration must fit both segments into it.
@@ -386,7 +404,7 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
         for rotation in range(8):
             notes = _make_notes(anchors, groups, motif_scale, rotation, mirror, timing,
                                 adjustment == "sustains_to_taps", short)
-            if not all(_slide_spans(note) for note in notes):
+            if not all(_slide_spans(note, timing) for note in notes):
                 continue
             if technique is not None:
                 notes = _place_extra_taps(notes, technique, timing)
@@ -503,7 +521,7 @@ def _verify(layout, timing, duration, repeat_accents):
         raise ValueError("arrangement contains no notes")
     if _fit_repeats((), layout.notes, repeat_accents) is None:
         raise ValueError("arrangement contains a long tap repeat without an audible pulse")
-    if not all(_slide_spans(note) for note in layout.notes):
+    if not all(_slide_spans(note, timing) for note in layout.notes):
         raise ValueError("arrangement contains an invalid slide shape or a span that does not fit its duration")
     if has_pad_conflict(actions):
         raise ValueError("arrangement contains a slide-path clash, release collision, or duplicate contact")
@@ -538,7 +556,7 @@ def _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet):
     for index, ((beat, _), group) in enumerate(zip(anchors, groups, strict=True)):
         for position, gesture in enumerate(group):
             note = next(originals)
-            if beat in quiet or not isinstance(note, Slide) or not _slide_spans(note):
+            if beat in quiet or not isinstance(note, Slide) or not _slide_spans(note, timing):
                 continue
             path = note.paths[0]
             if len(path.segments) != 1:
@@ -547,7 +565,7 @@ def _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet):
             for shift in (-1, 1, -2, 2):
                 end = (segment.end - 1 + shift) % 8 + 1
                 adjusted = replace(path, segments=(replace(segment, end=end),))
-                if not _slide_spans(replace(note, paths=(adjusted,))):
+                if not _slide_spans(replace(note, paths=(adjusted,)), timing):
                     continue
                 row = list(group)
                 row[position] = {**gesture, "end_ring_offset": end - 1}

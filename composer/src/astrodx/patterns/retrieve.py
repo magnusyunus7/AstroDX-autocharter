@@ -70,16 +70,18 @@ class Retrieval:
         order = sorted(feasible, key=lambda i: (means[i], candidates[i][2], peaks[i], -candidates[i][3], candidates[i][0]))
         results = []
         festival = []
-        slides = []
         quota = min(3, top - 1) if self.festival else 0
-        slide_quota = min(4, top // 4)
+        reserved = {"slide": min(4, top // 4)}
+        if top >= 8 and self.level >= 12 and any(candidates[i][1] == "turn-slide" for i in order):
+            reserved["turn-slide"] = 1
+        by_family = {family: [] for family in reserved}
         for index in order:
             identifier, family, _, supporting_songs = candidates[index]
             is_festival = family == "festival-slide"
             if is_festival:
                 if len(festival) >= quota:
                     continue
-            elif len(results) >= top and (family != "slide" or len(slides) >= slide_quota):
+            elif len(results) >= top and len(by_family.get(family, ())) >= reserved.get(family, 0):
                 continue
             payload, = self.connection.execute("SELECT gestures FROM motif WHERE id = ?", (identifier,)).fetchone()
             gestures = json.loads(payload)
@@ -98,20 +100,23 @@ class Retrieval:
             else:
                 if len(results) < top:
                     results.append(item)
-                if family == "slide" and len(slides) < slide_quota:
-                    slides.append(item)
-            if len(results) == top and len(festival) == quota and len(slides) == slide_quota:
+                if family in reserved and len(by_family[family]) < reserved[family]:
+                    by_family[family].append(item)
+            if len(results) == top and len(festival) == quota and all(
+                len(by_family[family]) == count for family, count in reserved.items()
+            ):
                 break
         if not results:
             return []
-        # Keep strong ordinary matches and make room for a few rhythm-compatible
-        # slides. Layout can try these if the best slide route is unplayable.
+        # Preserve the strongest match and a few rhythm-compatible slide options.
         capacity = top - len(festival)
         shortlist = results[:capacity]
-        missing = max(0, len(slides) - sum(item["family"] == "slide" for item in shortlist))
-        if missing:
-            available = [item for item in slides if item not in shortlist][:missing]
-            replaceable = [i for i in reversed(range(1, len(shortlist))) if shortlist[i]["family"] != "slide"]
+        for family, options in by_family.items():
+            missing = max(0, len(options) - sum(item["family"] == family for item in shortlist))
+            if not missing:
+                continue
+            available = [item for item in options if item not in shortlist][:missing]
+            replaceable = [i for i in reversed(range(1, len(shortlist))) if shortlist[i]["family"] not in reserved]
             for index, item in zip(replaceable, available):
                 shortlist.pop(index)
                 shortlist.append(item)
@@ -176,7 +181,7 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, 3, LIBRARY_VERSION):
+        if version not in (1, 2, 3, 4, LIBRARY_VERSION):
             raise ValueError("unsupported motif library version")
         if festival and version < 3:
             raise ValueError("festival slides require rebuilding the motif library")

@@ -71,6 +71,32 @@ class ArrangementTests(unittest.TestCase):
         self.assertIsInstance(timed.chart.notes[1], Hold)
         self.assertFalse(report["adjustments"])
 
+    def test_grand_v_turn_survives_export_and_reserves_its_turning_pad(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 5,
+                 "mid_ring_offset": 2, "shape": "V", "duration_ticks": 192, "wait_ticks": 192}
+        plan = document(window(0, [(0, 0)], [[slide]]))
+        timed, report = arrange(plan, [(Fraction(0), 120)], 0, 3)
+        text = export_text("Grand V example", 5, 13.5, timed)
+        parsed = read_maidata(text)
+        note, = parsed.parse(parsed.difficulties[0]).chart.notes
+        segment, = note.paths[0].segments
+        self.assertEqual(segment.shape, "V")
+        self.assertIsNotNone(segment.mid)
+        _, motion = _moment_actions(note, timed)
+        turning_pad, start, end = next(hit for hit in motion.sweep if hit[0] == segment.mid - 1)
+        self.assertTrue(has_pad_conflict([motion, Action(start, end, turning_pad, turning_pad, "tap")]))
+        self.assertFalse(has_pad_conflict([motion, Action(end + 0.01, end + 0.1, turning_pad, turning_pad, "tap")]))
+        self.assertEqual(report["note_types"], {"slide": 1})
+
+    def test_grand_v_preserves_a_short_beat_duration_at_slow_tempo(self):
+        route = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 5,
+                 "mid_ring_offset": 2, "shape": "V", "duration_ticks": 64, "wait_ticks": 192}
+        plan = document(window(0, [(0, 0)], [[route]]))
+        timed, report = arrange(plan, [(Fraction(0), 57.333)], 0, 4)
+        note, = timed.chart.notes
+        self.assertEqual(note.paths[0].travel_beats, Fraction(1, 3))
+        self.assertEqual(report["note_types"], {"slide": 1})
+
     def test_touch_chord_survives_arrangement_and_simai_round_trip(self):
         center = {"kind": "touch", "ring_offset": 0, "sensor_group": "C", "flags": "f"}
         edge = {"kind": "touch", "ring_offset": 0, "sensor_group": "E"}

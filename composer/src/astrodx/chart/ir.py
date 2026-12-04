@@ -50,6 +50,17 @@ SENSOR_GROUPS = "ABDE"
 SENSORS = ("C",) + tuple(f"{g}{i}" for g in SENSOR_GROUPS for i in range(1, 9))
 
 
+def valid_grand_v(start: int, mid: int | None, end: int) -> bool:
+    """A grand V turns two pads away and continues 4–7 positions from its start."""
+    if mid is None:
+        return False
+    turn = (mid - start) % 8
+    if turn not in {2, 6}:
+        return False
+    direction = 1 if turn == 2 else -1
+    return 4 <= (direction * (end - start)) % 8 <= 7
+
+
 def snap(x: Fraction) -> Fraction:
     """Nearest 1/GRID-beat grid point."""
     return Fraction(round(Fraction(x) * GRID), GRID)

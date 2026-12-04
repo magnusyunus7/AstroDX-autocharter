@@ -46,6 +46,17 @@ class MotifTests(unittest.TestCase):
             {"kind": "touch", "ring_offset": 0, "sensor_group": "C", "flags": "f"}
         ])
 
+    def test_grand_v_records_the_turn_under_rotation_and_reflection(self):
+        def motifs(source, turn, end):
+            path = SlidePath((Segment("V", end, mid=turn, length=Fraction(1)),))
+            return list(extract_motifs(chart(Slide(Fraction(0), source, (path,)))))
+        original = motifs(1, 3, 6)
+        self.assertEqual(original, motifs(3, 5, 8))
+        self.assertEqual(original, motifs(1, 7, 4))
+        self.assertIn("mid_ring_offset", original[0][1].record()[0][0])
+        self.assertFalse(motifs(1, 2, 6))
+        self.assertFalse(motifs(1, 3, 4))
+
     def test_oversized_hold_is_skipped(self):
         self.assertEqual(list(extract_motifs(chart(Hold(Fraction(3), 1, Fraction(2))))), [])
 
@@ -127,6 +138,25 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual([item["family"] for item in small], ["tap"] * 3)
             self.assertEqual([item["family"] for item in large], ["tap"] * 3 + ["slide"])
             self.assertEqual(large[0], small[0])
+
+    def test_shortlist_keeps_a_rhythm_compatible_turning_slide(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plain = ["1,2", "1,3", "1,4", "1,5", "1/3,4", "1/4,2", "1,2/3", "1,2/4", "1/5,2/4"]
+            bodies = ["{4}" + body + ",,," for body in plain]
+            bodies.append("{16}1V36[4:1],,,,,3,,,,")
+            for i, body in enumerate(bodies):
+                folder = root / str(i)
+                folder.mkdir()
+                (folder / "maidata.txt").write_text(
+                    f"&title=Reference {i}\n&lv_5=13+\n&inote_5=(120){body}\nE\n", encoding="utf-8",
+                )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            choices = retrieve(library, timing_plan("Unseen song"), top=8)["windows"][0]["alternatives"]
+            self.assertEqual(len(choices), 8)
+            self.assertEqual(choices[-1]["family"], "turn-slide")
+            self.assertIn("mid_ring_offset", choices[-1]["gestures_by_anchor"][0][0])
 
     def test_failed_build_leaves_existing_library_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:

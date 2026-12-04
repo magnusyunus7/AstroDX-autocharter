@@ -11,6 +11,7 @@ from astrodx.where.rules import CONTACT
 PHRASES = ("break", "pre-drop", "active")
 BEAM_WIDTH = 8
 SLIDE_AUDIO_WEIGHT = 0.55
+TURN_ACCENT_MIN_GAP = 0.15
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,10 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
             occupied.append((beat + wait, beat + wait + length))
             if gesture["kind"] == "slide":
                 if phrase == "active" and slide_support is not None and not gesture.get("segments"):
-                    counts["slide_audio_support"] += audio_scale * slide_support(beat, seconds, wait, length)
+                    support = audio_scale * slide_support(beat, seconds, wait, length)
+                    counts["slide_audio_support"] += support
+                    if gesture["shape"] == "V" and min(before, after) >= TURN_ACCENT_MIN_GAP:
+                        counts["turning_audio_support"] += support
                 button = gesture["ring_offset"]
                 counts["overlapping_slide_heads"] += int(pending_heads.get(button, -1) > beat)
                 pending_heads[button] = beat + wait
@@ -117,6 +121,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost += 0.35 * counts["overlapping_slide_heads"] + 0.85 * counts["break_technique_accents"]
     cost += 0.50 * counts["predrop_technique_accents"] - 1.05 * counts["festival_slides"]
     cost -= SLIDE_AUDIO_WEIGHT * min(1.6, counts["slide_audio_support"])
+    cost -= 0.30 * min(1.0, counts["turning_audio_support"])
     cost = _mix_cost(cost, target_level, active, counts)
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts))
 

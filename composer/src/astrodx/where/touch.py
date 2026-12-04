@@ -32,7 +32,14 @@ def _straight(a, b, progress):
     return tuple(start + progress * (end - start) for start, end in zip(a, b))
 
 
-def _slide_point(shape, source, target, progress):
+@lru_cache(maxsize=None)
+def turn_fraction(source, mid, target):
+    a, turn, b = _point(source), _point(mid), _point(target)
+    first = dist(a, turn)
+    return first / (first + dist(turn, b))
+
+
+def _slide_point(shape, source, target, progress, mid=None):
     clockwise = (target - source) % 8
     if shape in {"cw", "ccw", "^"}:
         span = clockwise if shape == "cw" or (shape == "^" and clockwise < 4) else clockwise - 8
@@ -40,17 +47,22 @@ def _slide_point(shape, source, target, progress):
     if shape == "v":
         endpoint = source if progress < 0.5 else target
         return _point(endpoint, abs(1 - 2 * progress))
+    if shape == "V":
+        split = turn_fraction(source, mid, target)
+        if progress <= split:
+            return _straight(_point(source), _point(mid), progress / split)
+        return _straight(_point(mid), _point(target), (progress - split) / (1 - split))
     return _straight(_point(source), _point(target), progress)
 
 
 @lru_cache(maxsize=None)
-def slide_touch_ranges(shape, source, target):
+def slide_touch_ranges(shape, source, target, mid=None):
     """Return the part of a swipe that can splash each sensor it crosses."""
     hits = defaultdict(list)
     sensors = [(sensor, point(0, sensor)) for sensor in SENSORS]
     for index in range(SAMPLES + 1):
         progress = index / SAMPLES
-        location = _slide_point(shape, source, target, progress)
+        location = _slide_point(shape, source, target, progress, mid)
         for sensor, position in sensors:
             if dist(location, position) <= CLEARANCE:
                 hits[sensor].append(progress)
