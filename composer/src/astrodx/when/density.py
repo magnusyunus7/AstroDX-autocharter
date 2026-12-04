@@ -5,6 +5,7 @@ from itertools import chain
 import numpy as np
 
 BREAK_FACTOR = 0.45
+DEEP_BREAK_FACTOR = 0.28
 MIN_BREAK_SECONDS = 2.5
 
 
@@ -57,7 +58,20 @@ def _opening_relaxation(frames, rms, bass, active_energy, active_low, step, dens
         density[start:end] = np.minimum(density[start:end], 0.55)
 
 
-def break_density(frames, rms, bass) -> np.ndarray:
+def _drums_return(energy, low, attacks, recovery, earlier, step):
+    future = np.minimum(len(energy) - 1, recovery + round(0.55 / step))
+    rising_bass = (low[recovery] >= 0.78) & (low[recovery] - low[earlier] >= 0.26)
+    return (rising_bass & (energy[recovery] >= 0.84) & (attacks[recovery] >= 1.0)
+            & (low[future] >= 0.76) & (attacks[future] >= 0.96) & (energy[future] >= 0.85))
+
+
+def density_phrase(scale: float) -> str:
+    if scale <= 0.55:
+        return "break"
+    return "pre-drop" if scale < 0.95 else "active"
+
+
+def break_density(frames, rms, bass, onset=None) -> np.ndarray:
     """Return a rest-friendly density scale when bass and overall energy recede together."""
     density = np.ones(len(frames))
     if len(frames) < 2:
@@ -70,28 +84,45 @@ def break_density(frames, rms, bass) -> np.ndarray:
     active_low = np.quantile(low, 0.75)
     if active_energy <= 1e-6:
         return np.zeros(len(frames))
+    # Let a chart start slightly ahead of the first attack, including a pickup.
+    if onset is not None:
+        audible = np.flatnonzero(rms > max(1e-4, 0.055 * float(np.quantile(rms, 0.8))))
+        if len(audible):
+            density[:max(0, audible[0] - round(0.04 / step))] = 0
     if active_low <= 1e-6:
         return density
-    quiet = (energy < 0.90 * active_energy) & (low < 0.70 * active_low)
+    energy = energy / active_energy
+    low = low / active_low
+    attacks = None
+    if onset is not None:
+        attacks = _moving_mean(onset, radius)
+        attacks /= max(1e-6, float(np.quantile(attacks, 0.75)))
+    quiet = (energy < 0.90) & (low < 0.70)
     for start, end in _quiet_runs(quiet, step, MIN_BREAK_SECONDS):
-        density[start:end] = BREAK_FACTOR
         quiet_seconds = (end - start) * step
+        deep = (attacks is not None and frames[start] - frames[0] >= 24
+                and quiet_seconds >= 5 and np.median(low[start:end]) < 0.55)
+        floor = DEEP_BREAK_FACTOR if deep else BREAK_FACTOR
+        density[start:end] = np.minimum(density[start:end], floor)
         if quiet_seconds < 4.0:
             continue
         # A melodic build can recover overall energy before its drop. Ease
         # back in after a sustained break unless the downbeat brings the bass
         # and energy back decisively.
-        ramp_frames = round(min(6.0, 0.8 * quiet_seconds) / step)
+        ramp_seconds = min(9.0, 1.12 * quiet_seconds) if deep else min(6.0, 0.8 * quiet_seconds)
+        ramp_frames = max(1, round(ramp_seconds / step))
         stop = min(len(density), end + ramp_frames)
         recovery = np.arange(end, stop)
-        earlier = np.maximum(0, recovery - round(0.85 / step))
-        bass_jump = (low[recovery] >= 0.92 * active_low) & (low[recovery] - low[earlier] >= 0.28 * active_low)
-        strong_return = (energy[recovery] >= 0.92 * active_energy) & (
-            bass_jump | (low[recovery] >= 1.10 * active_low)
-        )
+        earlier = np.maximum(0, recovery - round((0.95 if deep else 0.85) / step))
+        if deep:
+            strong_return = _drums_return(energy, low, attacks, recovery, earlier, step)
+            strong_return |= (energy[recovery] >= 0.95) & (low[recovery] >= 1.10)
+        else:
+            bass_jump = (low[recovery] >= 0.92) & (low[recovery] - low[earlier] >= 0.28)
+            strong_return = (energy[recovery] >= 0.92) & (bass_jump | (low[recovery] >= 1.10))
         if np.any(strong_return):
             stop = end + int(np.argmax(strong_return))
-        ramp = BREAK_FACTOR + (1 - BREAK_FACTOR) * np.arange(stop - end) / ramp_frames
+        ramp = floor + (1 - floor) * np.arange(stop - end) / ramp_frames
         density[end:stop] = np.minimum(density[end:stop], ramp)
     _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density)
     return density

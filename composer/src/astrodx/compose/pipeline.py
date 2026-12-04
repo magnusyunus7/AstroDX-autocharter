@@ -13,7 +13,7 @@ import numpy as np
 from astrodx.audio.command import build_features
 from astrodx.chart.ir import Hold, Slide, Touch
 from astrodx.patterns.retrieve import retrieve
-from astrodx.what.select import select_patterns
+from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import _plan
 from astrodx.when.data import candidate_grid
 from astrodx.when.density import active_density_multiplier, override_density, timing_feature_level
@@ -110,7 +110,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     when = _plan(grid, model_data, level, source=source_title or title, active_multiplier=density_multiplier)
     repeat_accents = frozenset(
         Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
-        if not any(cue.start <= moment["seconds"] < cue.end and cue.phrase != "active" for cue in phrases)
+        if phrase_at(moment, phrases) == "active"
         and accents.supports_repeat(moment["seconds"])
     )
     modes = _candidate_modes(candidates, festival, slide_patterns)

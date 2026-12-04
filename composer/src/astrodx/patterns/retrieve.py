@@ -154,7 +154,10 @@ def _group_plan(plan):
                 or not math.isfinite(seconds) or seconds <= last_time or seconds < 0):
             raise ValueError("WHEN moments must increase in both chart ticks and audio seconds")
         bar = tick // (4 * scale)
-        bars[bar].append({"beat_tick": tick, "seconds": seconds})
+        anchor = {"beat_tick": tick, "seconds": seconds}
+        if "phrase" in moment:
+            anchor["phrase"] = moment["phrase"]
+        bars[bar].append(anchor)
         last_tick, last_time = tick, seconds
     return scale, bars
 

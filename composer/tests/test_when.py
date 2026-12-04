@@ -41,6 +41,17 @@ class WhenTests(unittest.TestCase):
         np.testing.assert_array_equal(budgets, [0, 1, 0])
         np.testing.assert_array_equal(select(grid, grid.onset, offsets, budgets), [3])
 
+    def test_thinning_a_break_keeps_unadjusted_bar_budgets(self):
+        grid = make_grid(np.arange(6), bars=np.repeat(np.arange(3), 2))
+        reference = np.ones(6)
+        paced = np.array([0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+        grid = replace(grid, density_scale=paced, reference_density=reference)
+        scores = np.array([0.33, 0.33, 0.3, 0.3, 0.33, 0.33])
+        _, _, full = bar_budget(replace(grid, density_scale=reference), scores)
+        _, _, thinned = bar_budget(grid, scores)
+        self.assertEqual(thinned[0], 0)
+        np.testing.assert_array_equal(thinned[1:], full[1:])
+
     def test_level_progression_edits_active_anchors_and_preserves_quiet_ones(self):
         grid = make_grid(np.arange(90) / 16, bars=np.repeat(np.arange(3), 30))
         scales = np.r_[np.full(15, 0.6), np.ones(15), np.full(30, 0.6), np.zeros(15), np.ones(15)]
@@ -112,6 +123,28 @@ class WhenTests(unittest.TestCase):
         strong = break_density(frames, energy, bass)
         self.assertEqual(strong[1600], 1.0)
         self.assertLess(gentle[1600], strong[1600])
+
+    def test_deep_rest_waits_for_percussion_to_return(self):
+        frames = np.arange(5500) / 100
+        rms = np.ones(len(frames))
+        bass = np.ones(len(frames))
+        onset = np.ones(len(frames))
+        rms[3000:3700], bass[3000:3700], onset[3000:3700] = 0.76, 0.42, 0.65
+        rms[3700:4000], bass[3700:4000], onset[3700:4000] = 0.93, 0.86, 0.84
+        slow_build = break_density(frames, rms, bass, onset)
+        self.assertLess(slow_build[3400], BREAK_FACTOR)
+        self.assertLess(slow_build[3800], slow_build[4100])
+        onset[3700:4000] = 1.4
+        clear_return = break_density(frames, rms, bass, onset)
+        self.assertEqual(clear_return[3800], 1.0)
+
+    def test_leading_silence_leaves_room_for_the_first_pickup(self):
+        frames = np.arange(500) / 100
+        rms = (frames >= 1).astype(float)
+        density = break_density(frames, rms, np.zeros(len(frames)), rms)
+        self.assertFalse(density[:96].any())
+        self.assertEqual(density[96], 1)
+        self.assertEqual(density[100], 1)
 
     def test_zero_density_window_mutes_candidates_inside_a_shared_bar(self):
         grid = make_grid([0.0, 0.5, 1.0, 1.5])

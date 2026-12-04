@@ -72,6 +72,13 @@ class WhatTests(unittest.TestCase):
         self.assertEqual(quiet["windows"][0]["selected"]["motif_id"], 1)
         self.assertEqual(calls, [])
 
+    def test_automatic_phrases_yield_to_manual_directives(self):
+        section = window(0, [(0, 0), (48, 0.5)], [])
+        section["anchors"][0]["phrase"] = "break"
+        section["anchors"][1]["phrase"] = "pre-drop"
+        result = select_patterns(retrieval(section), [Directive(0, 0.4, "active")])
+        self.assertEqual(result["windows"][0]["phrase_by_anchor"], ["active", "pre-drop"])
+
     def test_festival_slides_stay_out_of_quiet_phrases_and_are_spaced(self):
         basic = candidate(1, [[tap(0)]])
         slide = {"kind": "slide", "ring_offset": 0, "duration_ticks": 192,

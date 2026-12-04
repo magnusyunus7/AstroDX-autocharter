@@ -45,11 +45,16 @@ class State:
     next_festival_bar: int = 0
 
 
+def phrase_at(anchor, directives, fallback="active"):
+    seconds = anchor["seconds"]
+    return next((cue.phrase for cue in directives if cue.start <= seconds < cue.end),
+                anchor.get("phrase", fallback))
+
+
 def _contexts(window, directives, typical_density):
     anchors = window["anchors"]
     automatic = "break" if len(anchors) / window["span_bars"] <= 0.4 * typical_density else "active"
-    return tuple(next((cue.phrase for cue in directives if cue.start <= anchor["seconds"] < cue.end),
-                      automatic) for anchor in anchors)
+    return tuple(phrase_at(anchor, directives, automatic) for anchor in anchors)
 
 
 def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support):

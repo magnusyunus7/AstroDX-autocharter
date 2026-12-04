@@ -52,19 +52,27 @@ def bar_budget(grid, scores: np.ndarray, *, active_multiplier=1.0) -> tuple[np.n
     bars, offsets = np.unique(grid.bars, return_index=True)
     if not len(offsets):
         return bars, offsets, np.array([], dtype=np.int64)
-    weighted = scores if grid.density_scale is None else scores * grid.density_scale
-    totals = np.add.reduceat(weighted, offsets)
-    budgets = _rounded_budgets(totals)
+    density = grid.density_scale
+    reference = grid.reference_density if grid.reference_density is not None else density
+    weighted = scores if density is None else scores * density
+    base = weighted if reference is density else scores * reference
+    budgets = _paced_budgets(base, weighted, offsets)
     if active_multiplier != 1.0:
-        change = np.minimum(1, weighted * active_multiplier) - weighted
-        if grid.density_scale is not None:
-            # Leave quiet and manually thinned timing at its reference budget.
-            change = np.where(grid.density_scale >= 1.0, change, 0)
-        # Round the adjustment independently so extra active moments cannot
-        # change the rounding of an otherwise untouched quiet bar.
-        budgets += _rounded_budgets(np.add.reduceat(change, offsets))
-        budgets = np.clip(budgets, 0, np.diff(offsets, append=len(scores)))
-    return bars, offsets, budgets
+        change = np.minimum(1, scores * active_multiplier) - scores
+        at_level = change if density is None else np.where(density >= 1.0, change, 0)
+        at_reference = at_level if reference is density else np.where(reference >= 1.0, change, 0)
+        budgets += _paced_budgets(at_reference, at_level, offsets)
+    playable = np.diff(offsets, append=len(scores)) if density is None else np.add.reduceat(density > 0, offsets)
+    return bars, offsets, np.clip(budgets, 0, playable)
+
+
+def _paced_budgets(base, paced, offsets):
+    # Keep fractional hits within the adjustment so thinning a rest cannot
+    # change how the remaining bars round their baseline counts.
+    budgets = _rounded_budgets(np.add.reduceat(base, offsets))
+    if paced is not base:
+        budgets += _rounded_budgets(np.add.reduceat(paced - base, offsets))
+    return budgets
 
 
 def _rounded_budgets(totals):

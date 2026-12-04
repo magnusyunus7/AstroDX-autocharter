@@ -12,7 +12,7 @@ from astrodx.audio.command import FEATURE_VERSION, build_features
 from astrodx.dataset.audit import assign_splits
 
 from .data import GRID, TimingExample, candidate_grid, count_reference_bars, label_candidates, parse_level, read_reference
-from .density import active_density_multiplier, override_density, timing_feature_level
+from .density import active_density_multiplier, density_phrase, override_density, timing_feature_level
 from .model import bar_budget, evaluate, fit, probabilities, select
 
 EXCLUDED = {"02.5. 舞萌中国", "25A. KALEIDXSCOPE Playlists", "legacy_maidata (DO NOT DOWNLOAD)"}
@@ -38,7 +38,8 @@ def _plan(grid, model, level, *, source, ranking="learned", selected=None, activ
         "moments": [
             {"beat_tick": round(float(grid.beats[index]) * GRID),
              "beat": round(float(grid.beats[index]), 8), "seconds": round(float(grid.seconds[index]), 6),
-             "bar": int(grid.bars[index]), "event_probability": round(float(scores[index]), 6)}
+             "bar": int(grid.bars[index]), "event_probability": round(float(scores[index]), 6),
+             **({"phrase": density_phrase(grid.density_scale[index])} if grid.density_scale is not None else {})}
             for index in selected
         ],
     }

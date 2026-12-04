@@ -27,6 +27,7 @@ class CandidateGrid:
     features: np.ndarray
     structure: np.ndarray
     density_scale: np.ndarray | None = None
+    reference_density: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -115,10 +116,11 @@ def candidate_grid(arrays, metadata: dict, level: float) -> CandidateGrid:
     structure = subdivisions.astype(np.float32)
     features = np.column_stack((local, structure, onset_feature)).astype(np.float32)
     bass = np.sqrt(np.expm1(arrays["log_mel"][:, :7])).mean(axis=1)
-    frame_density = break_density(frames, arrays["rms"], bass)
-    frame_at = np.minimum(np.searchsorted(frames, seconds, side="right") - 1, len(frames) - 1)
+    reference = break_density(frames, arrays["rms"], bass)
+    frame_density = break_density(frames, arrays["rms"], bass, arrays["onset_strength"])
+    frame_at = np.clip(np.searchsorted(frames, seconds, side="right") - 1, 0, len(frames) - 1)
     return CandidateGrid(ticks / GRID, seconds, ticks // (4 * GRID), onset, features, structure,
-                         frame_density[np.maximum(frame_at, 0)])
+                         frame_density[frame_at], reference[frame_at])
 
 
 def label_candidates(grid: CandidateGrid, truth: np.ndarray) -> np.ndarray:
