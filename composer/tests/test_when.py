@@ -92,6 +92,18 @@ class WhenTests(unittest.TestCase):
         _, offsets, budgets = bar_budget(grid, scores, active_multiplier=1.12)
         self.assertEqual(select(grid, scores, offsets, budgets, reference_budgets=budgets).size, 0)
 
+    def test_high_density_triples_move_to_reachable_anchors(self):
+        grid = make_grid([0, 0.04, 0.055, 0.13, 0.2], bars=[0, 0, 1, 1, 1])
+        grid = replace(grid, density_scale=np.array([0.45, 0.45, 1, 1, 1]))
+        ranking = np.array([0.75, 0.8, 0.95, 0.6, 0.55])
+        selected = select(grid, ranking, [0, 2], [2, 2])
+        np.testing.assert_array_equal(selected, [0, 1, 3, 4])
+
+    def test_plans_use_two_hits_when_three_do_not_fit_on_the_grid(self):
+        grid = make_grid([0.0, 0.015, 0.08])
+        selected = select(grid, np.array([0.8, 0.2, 0.9]), np.array([0]), np.array([3]))
+        np.testing.assert_array_equal(selected, [0, 2])
+
     def test_reference_at_tempo_change_stays_in_its_bar(self):
         tempo = [(Fraction(0), 120), (Fraction(4), 80)]
         counts = count_reference_bars(np.array([0.0, 1.5, 2.0, 2.75]), tempo, 0, np.array([0, 1]))

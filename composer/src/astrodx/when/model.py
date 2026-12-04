@@ -1,9 +1,12 @@
 """Small temporal classifier, shared budget baseline, and held-out metrics."""
 
-from collections import defaultdict
+from bisect import bisect_left
+from collections import Counter, defaultdict
 from itertools import combinations
 
 import numpy as np
+
+from astrodx.where.rules import CONTACT, EPSILON
 
 from .data import difficulty_grid
 from .density import difficulty_settings
@@ -133,7 +136,44 @@ def select(grid, ranking: np.ndarray, offsets, budgets, *, reference_budgets=Non
                 removed = chosen[active[chosen]][-(original_count - count):]
                 chosen = chosen[~np.isin(chosen, removed)]
         indices.extend(chosen)
-    return np.array(sorted(indices), dtype=np.int64)
+    indices = np.array(sorted(indices), dtype=np.int64)
+    if len(indices) >= 3 and np.any(grid.seconds[indices[2:]] - grid.seconds[indices[:-2]] < CONTACT - EPSILON):
+        indices = _repair_contact_clusters(grid, indices, ranking, active, offsets, ends)
+    return indices
+
+
+def _repair_contact_clusters(grid, indices, ranking, active, offsets, ends):
+    """Replace hits that would make both hands unavailable for a third hit."""
+    kept = []
+    vacancies = Counter()
+    seconds = grid.seconds
+    for index in indices:
+        kept.append(index)
+        if len(kept) >= 3 and seconds[index] - seconds[kept[-3]] < CONTACT - EPSILON:
+            # Keep quiet anchors when a difficulty increase crowds the first active hit.
+            weakest = min(range(-3, 0), key=lambda i: (not active[kept[i]], ranking[kept[i]], -kept[i]))
+            removed = kept.pop(weakest)
+            vacancies[grid.bars[removed], active[removed]] += 1
+
+    for start, stop in zip(offsets, ends, strict=True):
+        bar = grid.bars[start]
+        if not (vacancies[bar, False] or vacancies[bar, True]):
+            continue
+        for index in start + np.argsort(-ranking[start:stop], kind="stable"):
+            key = (bar, active[index])
+            if not vacancies[key] or not np.isfinite(ranking[index]):
+                continue
+            position = bisect_left(kept, index)
+            if position < len(kept) and kept[position] == index:
+                continue
+            nearby = kept[max(0, position - 2):position] + [index] + kept[position:position + 2]
+            if any(seconds[c] - seconds[a] < CONTACT - EPSILON for a, c in zip(nearby, nearby[2:])):
+                continue
+            kept.insert(position, index)
+            vacancies[key] -= 1
+            if not (vacancies[bar, False] or vacancies[bar, True]):
+                break
+    return np.asarray(kept, dtype=np.int64)
 
 
 def matching_metrics(predicted, truth, tolerance: float = 0.05) -> dict:

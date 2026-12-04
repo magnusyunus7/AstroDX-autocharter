@@ -10,14 +10,13 @@ from astrodx.chart.ir import ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slid
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
 
-from .rules import (EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
+from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
                     slide_duration, slide_landing_gap)
 
 from .repeats import repeat_allowed, tap_history, tap_groups
 from .techniques import technique_options
 from .touch import point, slide_touch_ranges
 
-CONTACT = 0.092
 TRAVEL_PER_BUTTON = 0.012
 LAYOUT_BEAM = 4
 HAND_BEAM = 4
