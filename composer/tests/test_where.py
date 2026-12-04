@@ -185,6 +185,19 @@ class ArrangementTests(unittest.TestCase):
         self.assertIsInstance(timed.chart.notes[0], Slide)
         self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "alternate_motif"}])
 
+    def test_active_slide_fallback_preserves_the_slide_when_a_legal_route_exists(self):
+        invalid = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 1, "shape": "-",
+                   "duration_ticks": 192, "wait_ticks": 192}
+        valid = {**invalid, "end_ring_offset": 3}
+        section = window(0, [(0, 0)], [[invalid]])
+        section["fallbacks"] = [{"gestures_by_anchor": [[tap(0)]]}, {"gestures_by_anchor": [[valid]]}]
+        for phrase, expected in (("active", Slide), ("break", Tap)):
+            with self.subTest(phrase=phrase):
+                section["phrase_by_anchor"] = [phrase]
+                timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 3)
+                self.assertIsInstance(timed.chart.notes[0], expected)
+                self.assertEqual(report["placed_anchors"], 1)
+
     def test_a_hold_release_cannot_share_its_button_with_a_tap_or_hold(self):
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 768}
         for next_gesture in (tap(0), {**hold, "duration_ticks": 192}):

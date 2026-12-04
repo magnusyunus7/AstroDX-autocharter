@@ -98,6 +98,25 @@ class LibraryTests(unittest.TestCase):
             legs = enabled[1]["gestures_by_anchor"][0][0]["segments"]
             self.assertEqual([leg["duration_ticks"] for leg in legs], [None, 192])
 
+    def test_large_shortlists_keep_a_compatible_slide_behind_better_rhythm_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixtures = [(f"Tap {button}", f"{{4}}1,{button},,,") for button in range(1, 6)]
+            fixtures.append(("Slide reference", "{16}1-4[4:1],,,,,3,,,,"))
+            for name, body in fixtures:
+                folder = root / name
+                folder.mkdir()
+                (folder / "maidata.txt").write_text(
+                    f"&title={name}\n&lv_5=13+\n&inote_5=(120){body}\nE\n", encoding="utf-8")
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Unseen song")
+            small = retrieve(library, plan, top=3)["windows"][0]["alternatives"]
+            large = retrieve(library, plan, top=4)["windows"][0]["alternatives"]
+            self.assertEqual([item["family"] for item in small], ["tap"] * 3)
+            self.assertEqual([item["family"] for item in large], ["tap"] * 3 + ["slide"])
+            self.assertEqual(large[0], small[0])
+
     def test_failed_build_leaves_existing_library_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

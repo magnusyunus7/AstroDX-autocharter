@@ -487,6 +487,12 @@ def _verify(layout, timing, duration, repeat_accents):
         hands = _replace_hand(hands, side, action)
 
 
+def _active_simple_slides(anchors, groups, quiet):
+    return sum(gesture["kind"] == "slide" and not gesture.get("segments")
+               for (beat, _), group in zip(anchors, groups, strict=True) if beat not in quiet
+               for gesture in group)
+
+
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False, repeat_accents=frozenset()):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
@@ -562,9 +568,12 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                                          "varied_repeated_taps", repeat_accents=repeat_accents, vary_repeats=True)
         if not choices:
-            for backup in window.get("fallbacks", ()):
-                choices = _layout_candidates(states, anchors, backup["gestures_by_anchor"][:count], timing,
-                                             motif_scale, boundary, bar, quiet, "alternate_motif", repeat_accents=repeat_accents)
+            backups = [option["gestures_by_anchor"][:count] for option in window.get("fallbacks", ())]
+            if _active_simple_slides(anchors, groups, quiet):
+                backups.sort(key=lambda alternate: not _active_simple_slides(anchors, alternate, quiet))
+            for alternate in backups:
+                choices = _layout_candidates(states, anchors, alternate, timing, motif_scale, boundary,
+                                             bar, quiet, "alternate_motif", repeat_accents=repeat_accents)
                 if choices:
                     break
         if not choices:

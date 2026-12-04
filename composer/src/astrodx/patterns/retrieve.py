@@ -70,28 +70,52 @@ class Retrieval:
         order = sorted(feasible, key=lambda i: (means[i], candidates[i][2], peaks[i], -candidates[i][3], candidates[i][0]))
         results = []
         festival = []
+        slides = []
         quota = min(3, top - 1) if self.festival else 0
+        slide_quota = min(4, top // 4)
         for index in order:
             identifier, family, _, supporting_songs = candidates[index]
             is_festival = family == "festival-slide"
-            target, limit = (festival, quota) if is_festival else (results, top)
-            if len(target) >= limit:
+            if is_festival:
+                if len(festival) >= quota:
+                    continue
+            elif len(results) >= top and (family != "slide" or len(slides) >= slide_quota):
                 continue
             payload, = self.connection.execute("SELECT gestures FROM motif WHERE id = ?", (identifier,)).fetchone()
             gestures = json.loads(payload)
             if not fits_window(gestures, target_ticks, span):
                 continue
             title, level = self._example(identifier)
-            target.append({
+            item = {
                 "motif_id": identifier, "family": family,
                 "mean_shift_beats": round(float(means[index]), 5),
                 "max_shift_beats": round(float(peaks[index]), 5),
                 "supporting_songs": supporting_songs, "example_source": {"title": title, "level": level},
                 "source_pattern_ticks": rhythms[index].tolist(), "gestures_by_anchor": gestures,
-            })
-            if len(results) == top and len(festival) == quota:
+            }
+            if is_festival:
+                festival.append(item)
+            else:
+                if len(results) < top:
+                    results.append(item)
+                if family == "slide" and len(slides) < slide_quota:
+                    slides.append(item)
+            if len(results) == top and len(festival) == quota and len(slides) == slide_quota:
                 break
-        return results[:top - len(festival)] + festival if results else []
+        if not results:
+            return []
+        # Keep strong ordinary matches and make room for a few rhythm-compatible
+        # slides. Layout can try these if the best slide route is unplayable.
+        capacity = top - len(festival)
+        shortlist = results[:capacity]
+        missing = max(0, len(slides) - sum(item["family"] == "slide" for item in shortlist))
+        if missing:
+            available = [item for item in slides if item not in shortlist][:missing]
+            replaceable = [i for i in reversed(range(1, len(shortlist))) if shortlist[i]["family"] != "slide"]
+            for index, item in zip(replaceable, available):
+                shortlist.pop(index)
+                shortlist.append(item)
+        return shortlist + festival
 
 
 def fits_window(gestures, ticks, span: int) -> bool:
