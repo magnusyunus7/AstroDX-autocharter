@@ -73,3 +73,9 @@ Use --bpm and --first for a manually verified constant tempo. Add
 --density-window START END SCALE to keep a passage sparse, or
 --density-ramp START END START_SCALE END_SCALE for a gradual build.
 All times are in seconds from the song start.
+
+## Verify a local build
+
+With the app dependencies installed and FFmpeg available, run
+`python -m pytest tests composer/tests`. Tests that require the optional
+legacy Torch model are skipped when Torch is absent.

@@ -1,5 +1,6 @@
 """Phase C3: training examples and the model's shapes."""
 import numpy as np
+import pytest
 
 from backend.chartcodec.parse import parse_chart
 from backend.chartcodec.tokens import encode, ids
@@ -34,7 +35,7 @@ def test_encoder_features_line_up_with_beats():
 
 
 def test_model_shapes():
-    import torch
+    torch = pytest.importorskip("torch")
     from ml.data import collate, to_torch
     from ml.model import ChartModel
     rng = np.random.default_rng(0)

@@ -2,6 +2,7 @@
 from fractions import Fraction as F
 
 import numpy as np
+import pytest
 
 from backend.chartcodec.notes import Tap
 from backend.chartcodec.parse import parse_chart
@@ -53,6 +54,7 @@ def test_scores():
 
 
 def test_loop_guard_triggers_only_after_three_repeats():
+    pytest.importorskip("torch")
     from ml.generate import _guard_target
     bars = {0: [5, 6, 7], 1: [5, 6, 7], 2: [5, 6, 7]}
     assert _guard_target(bars, 3, []) == 5 and _guard_target(bars, 3, [5]) == 6
