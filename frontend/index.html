@@ -96,6 +96,19 @@
           <input type="file" id="t-maidata" accept=".txt" hidden>
           <button type="button" id="t-constant" hidden>Use constant BPM</button>
         </div>
+        <details class="tempo-editor">
+          <summary>Edit tempo changes</summary>
+          <form class="row" id="t-tempo-form">
+            <label>Chart beat <input id="t-marker-beat" type="text" maxlength="32" class="num wide"
+              placeholder="6 or 13/2" autocomplete="off" required></label>
+            <label>BPM <input id="t-marker-bpm" type="number" step="any" min="0" max="1000"
+              class="num wide" autocomplete="off" required></label>
+            <button type="button" id="t-marker-here">Use playhead beat</button>
+            <button type="submit">Set tempo</button>
+          </form>
+          <ol id="t-marker-list" class="tempo-markers" aria-label="Tempo changes"></ol>
+          <p class="hint small" id="t-marker-status" aria-live="polite"></p>
+        </details>
         <p class="hint small" id="t-map-status" aria-live="polite"></p>
         <p class="mono hint small" id="decoder-check">Decoder check: waiting for audio…</p>
       </div>

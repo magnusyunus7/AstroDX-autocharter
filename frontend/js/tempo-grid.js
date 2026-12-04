@@ -1,7 +1,7 @@
 // Project a tempo map onto the audio clock while preserving the chart beat count.
 const EPSILON = 1e-8;
 
-function beatNumber(value) {
+export function beatNumber(value) {
   const [numerator, denominator = 1] = String(value).split("/");
   return Number(numerator) / Number(denominator);
 }
@@ -18,6 +18,14 @@ export function tempoGrid(bpm, first, tempoMap, beatsPerBar = 4) {
   return {
     key: JSON.stringify([first, points]),
     markers: segments.slice(1),
+    position(seconds) {
+      let segment = segments[0];
+      for (const next of segments.slice(1)) {
+        if (next.time > seconds + EPSILON) break;
+        segment = next;
+      }
+      return { beat: segment.beat + (seconds - segment.time) / segment.period, bpm: segment.bpm };
+    },
     *lines(from, to, pixelsPerSecond = 0) {
       for (let i = 0; i < segments.length; i++) {
         const segment = segments[i], next = segments[i + 1];

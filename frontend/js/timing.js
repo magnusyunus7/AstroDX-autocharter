@@ -1,11 +1,11 @@
 // Timing controls: BPM, offset (time of a downbeat), beat grid drawing,
 // metronome, playback speed, tap tempo, and saving to the project.
 //
-// With an imported tempo map, first is the audio time of chart beat zero.
+// With a tempo map, first is the audio time of chart beat zero.
 
 import { api, fmtTime } from "./api.js";
 import { Metronome } from "./metronome.js";
-import { tempoGrid } from "./tempo-grid.js";
+import { beatNumber, tempoGrid } from "./tempo-grid.js";
 
 const BEATS_PER_BAR = 4;
 const $ = (id) => document.getElementById(id);
@@ -46,6 +46,8 @@ export class TimingControls {
     this.edits++;
     this.tempoMap = project.timing?.tempo_map ?? null;
     this.importError = "";
+    this.markerError = "";
+    this._resetTempoForm();
     this.detected = null;
     $("t-import-slot").value = "";
     this._renderDetected();
@@ -79,6 +81,8 @@ export class TimingControls {
       this.bpm = imported.bpm;
       this.first = imported.first;
       this.tempoMap = imported.tempo_map;
+      this.markerError = "";
+      this._resetTempoForm();
     } catch (error) {
       if (this.project?.id === id) this.importError = error.message;
     } finally {
@@ -211,6 +215,84 @@ export class TimingControls {
     }
   }
 
+  setTempoMarker(value, bpm) {
+    const beat = value.trim();
+    const position = beatNumber(beat);
+    const valid = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[0-9]+\/[1-9][0-9]*)$/.test(beat);
+    if (!valid || !Number.isFinite(position) || !Number.isFinite(bpm) || bpm <= 0 || bpm > 1000) {
+      this.markerError = "Enter a chart beat of 0 or greater and a BPM above 0 and at most 1000.";
+      this._refresh();
+      return;
+    }
+    const points = this.tempoMap ?? [{ beat: "0", bpm: this.bpm }];
+    const existing = points.find(point => beatNumber(point.beat) === position);
+    const moved = this.editingTempoBeat !== null && position !== this.editingTempoBeat;
+    if (moved && existing) {
+      this.markerError = "A tempo change already exists at that beat.";
+      this._refresh();
+      return;
+    }
+    if (existing?.bpm === bpm) {
+      this.markerError = "";
+      this._resetTempoForm();
+      this._refresh();
+      return;
+    }
+    const marker = { beat: position === 0 ? "0" : beat, bpm };
+    const map = [...points.filter(point => point !== existing && beatNumber(point.beat) !== this.editingTempoBeat), marker]
+      .sort((a, b) => beatNumber(a.beat) - beatNumber(b.beat));
+    const grid = tempoGrid(map[0].bpm, this.first, map, BEATS_PER_BAR);
+    const entry = grid.markers.find(point => point.beat === position);
+    if (map.length > 2000 || (entry && (!Number.isFinite(entry.time) || entry.time >= this.project.duration))) {
+      this.markerError = map.length > 2000 ? "A project supports up to 2000 tempo markers."
+        : "Place the tempo change before the end of the song.";
+      this._refresh();
+      return;
+    }
+    this._updateTempoMap(map);
+  }
+
+  _resetTempoForm() {
+    this.editingTempoBeat = null;
+    $("t-marker-beat").value = "";
+    $("t-marker-bpm").value = "";
+  }
+
+  _updateTempoMap(map) {
+    this.edits++;
+    this.markerError = "";
+    this.importError = "";
+    this._resetTempoForm();
+    this.bpm = map[0].bpm;
+    this.tempoMap = map.length > 1 || this.first < 0 || this.bpm <= 10 ? map : null;
+    this._refresh();
+  }
+
+  _renderTempoMarkers() {
+    const list = $("t-marker-list");
+    const items = (this.tempoMap ?? []).slice(1).map((point, i) => {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      const marker = this.grid.markers[i];
+      label.textContent = `Beat ${point.beat} · ${point.bpm} BPM · ${fmtTime(marker.time)}`;
+      const edit = Object.assign(document.createElement("button"), { type: "button", textContent: "Edit" });
+      edit.setAttribute("aria-label", `Edit tempo change at beat ${point.beat}`);
+      edit.onclick = () => {
+        this.editingTempoBeat = beatNumber(point.beat);
+        $("t-marker-beat").value = point.beat;
+        $("t-marker-bpm").value = point.bpm;
+        $("t-marker-bpm").focus();
+      };
+      const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove" });
+      remove.setAttribute("aria-label", `Remove tempo change at beat ${point.beat}`);
+      remove.onclick = () => this._updateTempoMap(this.tempoMap.filter(entry => entry !== point));
+      item.append(label, edit, remove);
+      return item;
+    });
+    list.replaceChildren(...items);
+    $("t-marker-status").textContent = this.markerError;
+  }
+
   // ------------------------------------------------------------ UI
   _bindUI() {
     const bpm = $("t-bpm"), first = $("t-first");
@@ -232,10 +314,22 @@ export class TimingControls {
       maidata.value = "";
       if (file) this.importMaidata(file);
     };
+    $("t-tempo-form").onsubmit = (event) => {
+      event.preventDefault();
+      this.setTempoMarker($("t-marker-beat").value, Number($("t-marker-bpm").value));
+    };
+    $("t-marker-here").onclick = () => {
+      const current = this.grid.position(this.player.time);
+      $("t-marker-beat").value = Math.max(0, Math.round(current.beat));
+      if (!$("t-marker-bpm").value) $("t-marker-bpm").value = current.bpm;
+      $("t-marker-bpm").focus();
+    };
     $("t-constant").onclick = () => {
       this.edits++;
       this.tempoMap = null;
       this.importError = "";
+      this.markerError = "";
+      this._resetTempoForm();
       this.bpm = this.bpm > 10 ? this.bpm : 120;
       this.setFirst(this.first);
     };
@@ -276,18 +370,19 @@ export class TimingControls {
       c.classList.toggle("active", Math.abs(+c.dataset.bpm - this.bpm) < 1e-3);
     }
     this.grid = tempoGrid(this.bpm, this.first, this.tempoMap, BEATS_PER_BAR);
-    const imported = !!this.tempoMap;
-    if (imported) first.removeAttribute("min");
+    const mapped = !!this.tempoMap;
+    if (mapped) first.removeAttribute("min");
     else first.min = "0";
-    for (const id of ["t-bpm", "t-x2", "t-half", "t-tap"]) $(id).disabled = imported;
-    $("t-detect").disabled = imported || !!this.detecting;
-    $("bpm-chips").hidden = imported;
-    $("detect-info").hidden = imported;
-    $("t-constant").hidden = !imported;
-    $("t-map-status").textContent = this.importError || (imported && this.dirty
+    for (const id of ["t-bpm", "t-x2", "t-half", "t-tap"]) $(id).disabled = mapped;
+    $("t-detect").disabled = mapped || !!this.detecting;
+    $("bpm-chips").hidden = mapped;
+    $("detect-info").hidden = mapped;
+    $("t-constant").hidden = !mapped;
+    this._renderTempoMarkers();
+    $("t-map-status").textContent = this.importError || (mapped && this.dirty
       ? "Review the beat grid and confirm timing to use this map." : "");
     const changes = this.tempoMap ? this.tempoMap.length - 1 : 0;
-    $("timing-summary").textContent = imported
+    $("timing-summary").textContent = mapped
       ? `Initial BPM ${this.bpm} · ${changes} tempo change${changes === 1 ? "" : "s"} · chart starts at ${fmtTime(this.first)}`
       : `BPM ${this.bpm} · beat ${(this.beat * 1000).toFixed(1)} ms · bar ${(this.bar * 1000).toFixed(1)} ms · ` +
         `downbeat at ${fmtTime(this.first)}`;

@@ -88,6 +88,12 @@ button:disabled { opacity: .5; cursor: default; }
 .timing-card h2 { margin: 0 0 4px; }
 .timing-card p { margin: 4px 0; }
 .timing-card .row { margin: 5px 0; }
+.tempo-editor { margin: 8px 0; }
+.tempo-editor summary { cursor: pointer; }
+.tempo-editor input[type=text] { width: 7rem; }
+.tempo-markers { display: grid; gap: 4px; max-height: 145px; overflow: auto; list-style: none; padding: 0; }
+.tempo-markers:empty, #t-marker-status:empty { display: none; }
+.tempo-markers li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .timing-help { border-left: 1px solid var(--line); padding-left: 16px; font-size: 12.5px; color: var(--muted); }
 .timing-help h3 { margin: 0 0 4px; font-size: 13px; color: var(--text); }
 .timing-help .steps { margin: 0 0 6px; padding-left: 18px; }

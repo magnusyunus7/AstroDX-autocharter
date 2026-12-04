@@ -60,10 +60,12 @@ notes in each local project folder.
 
 ## Tempo changes and custom density
 
-For a song with BPM changes, open its audio project and choose **Import
-maidata timing**. Auto prefers slot 5 when available. The waveform and
-metronome use the imported tempo map. Review the alignment, then click
-**Confirm timing** to use the map when generating a new draft.
+For a song with BPM changes, open **Edit tempo changes** and enter the chart
+beat and BPM for each change. **Use playhead beat** fills in the nearest chart
+beat. Enter fractions such as `13/2` for changes between beats. You can also
+choose **Import maidata timing** from an existing chart. Auto prefers slot 5
+when available. The waveform and metronome use the tempo map. Review the
+alignment and click **Confirm timing** before generating.
 
 The command-line pipeline also accepts a Simai tempo map. Run this from the
 composer directory after preparing the local model and library.
