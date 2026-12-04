@@ -5,7 +5,8 @@ from fractions import Fraction
 import numpy as np
 
 from astrodx.when.data import CandidateGrid, TimingExample, _timeline, count_reference_bars, label_candidates
-from astrodx.when.density import BREAK_FACTOR, break_density, override_density
+from astrodx.when.density import (BREAK_FACTOR, active_density_multiplier, break_density,
+                                  override_density, timing_feature_level)
 from astrodx.when.model import bar_budget, evaluate, fit, matching_metrics, probabilities, select
 
 
@@ -39,6 +40,31 @@ class WhenTests(unittest.TestCase):
         np.testing.assert_array_equal(bars, [0, 1, 2])
         np.testing.assert_array_equal(budgets, [0, 1, 0])
         np.testing.assert_array_equal(select(grid, grid.onset, offsets, budgets), [3])
+
+    def test_level_progression_edits_active_anchors_and_preserves_quiet_ones(self):
+        grid = make_grid(np.arange(90) / 16, bars=np.repeat(np.arange(3), 30))
+        scales = np.r_[np.full(15, 0.6), np.ones(15), np.full(30, 0.6), np.zeros(15), np.ones(15)]
+        grid = replace(grid, density_scale=scales)
+        scores = np.where(scales < 1, 0.99, 0.54)
+        _, offsets, reference = bar_budget(grid, scores)
+        baseline = set(select(grid, scores, offsets, reference))
+        quiet = set(np.flatnonzero(scales < 1))
+        counts = []
+        for level in (12.5, 13, 13.5, 14, 14.5):
+            self.assertEqual(timing_feature_level(level), 13.5)
+            _, _, budgets = bar_budget(grid, scores, active_multiplier=active_density_multiplier(level))
+            chosen = set(select(grid, scores, offsets, budgets, reference_budgets=reference))
+            self.assertEqual(chosen & quiet, baseline & quiet)
+            counts.append(len(chosen))
+        self.assertEqual(counts, sorted(counts))
+        self.assertLess(counts[0], counts[2])
+        self.assertGreater(counts[3], counts[2])
+
+    def test_level_scaling_accepts_an_empty_grid(self):
+        grid = make_grid([])
+        scores = np.array([])
+        _, offsets, budgets = bar_budget(grid, scores, active_multiplier=1.12)
+        self.assertEqual(select(grid, scores, offsets, budgets, reference_budgets=budgets).size, 0)
 
     def test_reference_at_tempo_change_stays_in_its_bar(self):
         tempo = [(Fraction(0), 120), (Fraction(4), 80)]

@@ -9,7 +9,7 @@ import numpy as np
 from astrodx.audio.command import build_features
 from astrodx.audio.features import MEL_BANDS, extract_dsp, propose_sections
 from astrodx.audio.mert import convolution_timing
-from astrodx.audio.timing import beat_grid
+from astrodx.audio.timing import beat_grid, chart_timing_text
 from astrodx.dataset.alignment import SAMPLE_RATE
 
 
@@ -20,6 +20,13 @@ class AudioFeatures(unittest.TestCase):
         np.testing.assert_allclose(grid["beat_seconds"][:4], [0.25, 1.0, 2.0, 3.0])
         self.assertEqual(grid["beat_numbers"][0], 1)
         self.assertTrue(grid["downbeat"][3])
+
+    def test_maidata_timing_import_preserves_fractional_markers_and_slot_selection(self):
+        source = "&first=-0.125\n&inote_4=(160){4}1,2,\nE\n&inote_5=(120){8}1,,,\n(90)3,,,\nE"
+        self.assertEqual(chart_timing_text(source), (-0.125, [(Fraction(0), 120), (Fraction(3, 2), 90)]))
+        self.assertEqual(chart_timing_text(source, 4), (-0.125, [(Fraction(0), 160)]))
+        with self.assertRaisesRegex(ValueError, "no usable chart in slot 6"):
+            chart_timing_text(source, 6)
 
     def test_silence_and_attack(self):
         audio = np.zeros(SAMPLE_RATE, dtype=np.float32)

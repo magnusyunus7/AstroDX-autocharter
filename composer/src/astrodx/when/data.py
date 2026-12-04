@@ -8,7 +8,7 @@ import numpy as np
 
 from astrodx.chart.maidata import read_maidata
 
-from .density import break_density
+from .density import REFERENCE_LEVEL, break_density
 
 GRID = 48
 DIVISIONS = (4, 6, 8, 12, 16, 24)
@@ -108,7 +108,7 @@ def candidate_grid(arrays, metadata: dict, level: float) -> CandidateGrid:
     subdivisions = np.column_stack([
         phase == 0, bar_phase == 0, *(phase % (GRID // d) == 0 for d in DIVISIONS),
         np.sin(2 * np.pi * bar_phase / (4 * GRID)), np.cos(2 * np.pi * bar_phase / (4 * GRID)),
-        np.full(len(ticks), level - 13.5), seconds / duration,
+        np.full(len(ticks), level - REFERENCE_LEVEL), seconds / duration,
 
     ])
     onset_feature = np.log1p(onset / max(float(np.quantile(arrays["onset_strength"], 0.9)), 1e-6))

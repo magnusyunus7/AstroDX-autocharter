@@ -265,6 +265,30 @@ class ArrangementTests(unittest.TestCase):
         self.assertFalse(forced_short_anchors(times[:2], [group] * 2, 192))
         self.assertFalse(forced_short_anchors([(Fraction(i), 0.3 * i) for i in range(3)], [group] * 3, 192))
 
+    def test_repeated_taps_can_use_an_audible_pulse_without_running_indefinitely(self):
+        beats = [Fraction(i, 2) for i in range(8)]
+        anchors = [(int(beat * 48), float(beat) / 2) for beat in beats]
+        groups = [[tap(0)] for beat in beats]
+        for accents, expected_initial in ((frozenset(), 3), (frozenset(beats), 6)):
+            with self.subTest(accents=accents):
+                timed, report = arrange(document(window(0, anchors, groups)), [(Fraction(0), 120)],
+                                        0, 3, repeat_accents=accents)
+                buttons = [note.button for note in timed.chart.notes]
+                self.assertEqual(buttons[:expected_initial], [buttons[0]] * expected_initial)
+                self.assertNotEqual(buttons[expected_initial], buttons[0])
+                self.assertEqual([note.beat for note in timed.chart.notes], beats)
+                self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "varied_repeated_taps"}])
+
+    def test_one_intervening_tap_does_not_hide_an_unsupported_run(self):
+        lanes = [6, 6, 6, 1, 6, 6, 1, 6]
+        anchors = [(i * 24, i / 4) for i in range(len(lanes))]
+        timed, report = arrange(document(window(0, anchors, [[tap(lane)] for lane in lanes])),
+                                [(Fraction(0), 120)], 0, 3)
+        buttons = [note.button for note in timed.chart.notes]
+        self.assertEqual(buttons[:3], [buttons[0]] * 3)
+        self.assertNotEqual(buttons[4], buttons[0])
+        self.assertEqual(report["placed_anchors"], len(lanes))
+
     def test_spaced_taps_in_breaks_vary_buttons(self):
         windows = [window(bar, [(bar * 192, bar * 2)], [[tap(0)]]) for bar in range(4)]
         for section in windows:

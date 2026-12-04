@@ -36,5 +36,8 @@ archive in AstroDX, or use the ZIP extension to extract its level folder manuall
 - Ordinary quick slides use [8:1]. Below BPM 120 use [16:1]. At faster tempos
   the arranger tries [16:1] only for a run of consecutive slides three
   sixteenth notes apart, after normal placements fail.
+- Runs of four or more taps on one pad require evenly spaced attacks that
+  stand out in the audio. One interleaved tap still counts as part of the run.
+  Longer repeats are capped at six hits.
 - Single taps in breaks and pre-drops get a preference for different buttons. The
   export trims late timing moments after a sustained near-silent tail starts.

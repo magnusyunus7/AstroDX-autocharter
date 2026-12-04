@@ -21,6 +21,18 @@ class OpeningAndAccentTests(unittest.TestCase):
         self.assertLess(scales[1000], 0.65)
         self.assertEqual(scales[2200], 1)
 
+    def test_repeated_lane_requires_an_attack_standing_out_from_its_surroundings(self):
+        frames = np.arange(400) / 100
+        onset = np.full(400, 0.02)
+        onset[50] = 1.0
+        onset[185:216] = 0.96
+        onset[200] = 1.0
+        mel = np.zeros((400, 80))
+        accents = BreakAccents(frames, onset, mel)
+        self.assertTrue(accents.supports_repeat(0.5))
+        self.assertTrue(accents.supports(2.0))
+        self.assertFalse(accents.supports_repeat(2.0))
+
     def test_break_markings_need_audio_attacks_and_preserve_ex(self):
         frames = np.arange(300) / 100
         onset = np.full(300, 0.05)

@@ -12,7 +12,7 @@ const INTERVAL = 25;      // ms between scheduler runs
 export class Metronome {
   constructor(player, getGrid) {
     this.player = player;
-    this.getGrid = getGrid;   // () => { bpm, first, beatsPerBar }
+    this.getGrid = getGrid;
     this.enabled = false;
     this.volume = 0.6;
     this._epoch = -1;
@@ -35,7 +35,7 @@ export class Metronome {
     const p = this.player;
     if (!this.enabled || !p.playing || !p.ctx) return;
     const g = this.getGrid();
-    const key = `${g.bpm}|${g.first}`;
+    const key = g.key;
     // restart/seek/speed change or grid edit: drop already-scheduled clicks
     if (p.epoch !== this._epoch || key !== this._gridKey) {
       this._cancel();
@@ -43,17 +43,14 @@ export class Metronome {
       this._gridKey = key;
     }
     const ctx = p.ctx, now = ctx.currentTime, horizon = now + LOOKAHEAD;
-    const beat = 60 / g.bpm;
     const tNow = p.scheduledTime;
-    let k = Math.ceil((tNow - g.first) / beat - 1e-6);
+    const end = tNow + LOOKAHEAD * p.rate;
     this._pending = this._pending.filter((o) => o._end > now);
-    for (;; k++) {
-      const t = g.first + k * beat;
-      const ct = p.ctxTimeAt(t);
+    for (const line of g.lines(Math.max(0, tNow), end)) {
+      const ct = p.ctxTimeAt(line.time);
       if (ct > horizon) break;
-      if (t < 0 || ct < now - 0.002 || ct <= this._lastCt + 1e-4) continue;
-      const bar = ((k % g.beatsPerBar) + g.beatsPerBar) % g.beatsPerBar === 0;
-      this._click(ct, bar);
+      if (ct < now - 0.002 || ct <= this._lastCt + 1e-4) continue;
+      this._click(ct, line.isBar);
       this._lastCt = ct;
     }
   }

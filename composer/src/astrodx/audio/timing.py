@@ -11,10 +11,20 @@ from .features import BEATS_PER_BAR
 
 
 def chart_timing(path, slot: int) -> tuple[float | None, list[tuple[Fraction, float]]]:
-    document = read_maidata(path.read_text(encoding="utf-8-sig"))
+    return chart_timing_text(path.read_text(encoding="utf-8-sig"), slot)
+
+
+def chart_timing_text(source: str, slot: int | None = None) -> tuple[float | None, list[tuple[Fraction, float]]]:
+    document = read_maidata(source)
+    if slot is None:
+        # Prefer Master when available. Otherwise use the highest numbered
+        # available difficulty, since the import is for timing only.
+        slot = 5 if any(item.slot == 5 for item in document.difficulties) else (
+            document.difficulties[-1].slot if document.difficulties else None
+        )
     difficulty = next((item for item in document.difficulties if item.slot == slot), None)
     if difficulty is None:
-        raise ValueError(f"maidata has no usable chart in slot {slot}")
+        raise ValueError(f"maidata has no usable chart in slot {slot}" if slot else "maidata has no usable chart")
     timed = document.parse(difficulty)
     return timed.first, timed.chart.tempo
 

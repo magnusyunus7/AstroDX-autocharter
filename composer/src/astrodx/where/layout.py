@@ -13,6 +13,7 @@ from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
 from .rules import (EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
                     slide_duration, slide_landing_gap)
 
+from .repeats import repeat_allowed, tap_history, tap_groups
 from .techniques import technique_options
 
 CONTACT = 0.092
@@ -340,7 +341,8 @@ def _place_extra_taps(notes, technique, timing):
 
 
 def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                       adjustment=None, short=frozenset(), technique=None):
+                       adjustment=None, short=frozenset(), technique=None, repeat_accents=frozenset(),
+                       vary_repeats=False):
     variants = []
     seen = set()
     for mirror in (1, -1):
@@ -370,6 +372,14 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
         for notes, actions in variants:
             if carried and has_pad_conflict([*carried, *actions]):
                 continue
+            varied = _fit_repeats(state.notes, notes, repeat_accents, timing if vary_repeats else None, carried)
+            if varied is None:
+                continue
+            if varied != notes:
+                notes = varied
+                actions = _actions(notes, timing)
+            elif vary_repeats:
+                continue
             variety = _quiet_repeat(previous, notes, quiet)
             for cost, hands, schedule in _schedule(actions, state.hands):
                 prior = best.get(hands)
@@ -382,10 +392,39 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
     return sorted(best.values(), key=lambda item: (item.dropped, item.cost))[:LAYOUT_BEAM]
 
 
-def _single_taps(start, anchors, bar, fallback, quiet):
+def _fit_repeats(previous, notes, accents, timing=None, carried=()):
+    recent = tap_history(previous)
+    varied = list(notes)
+    for start, stop in tap_groups(notes):
+        if stop - start != 1 or not isinstance(varied[start], Tap):
+            recent.clear()
+            continue
+        tap = varied[start]
+        if not repeat_allowed(tap, recent, accents):
+            if timing is None:
+                return None
+            latest = recent[-1].button if recent else tap.button
+            for button in sorted(range(1, 9), key=lambda b: (
+                _distance(b, latest) + 0.5 * _distance(b, tap.button) + 0.8 * (b == latest), b
+            )):
+                alternate = replace(tap, button=button)
+                if not repeat_allowed(alternate, recent, accents):
+                    continue
+                varied[start] = alternate
+                if not has_pad_conflict([*carried, *_actions(varied, timing)]):
+                    tap = alternate
+                    break
+            else:
+                return None
+        recent.append(tap)
+    return tuple(varied)
+
+
+def _single_taps(start, anchors, bar, fallback, quiet, repeat_accents):
     state = start
     dropped = start.dropped
     adjustments = ((bar, "single_tap_fallback"),) if fallback else ()
+    recent = tap_history(state.notes)
     for beat, time in anchors:
         best = None
         carried = _carry(state, time)
@@ -395,6 +434,9 @@ def _single_taps(start, anchors, bar, fallback, quiet):
             current = state.hands[side].button
             nearby = current if current != -1 else natural
             for lane in dict.fromkeys((natural, nearby, (nearby - 1) % 8, (nearby + 1) % 8)):
+                tap = Tap(beat, lane + 1)
+                if not repeat_allowed(tap, recent, repeat_accents):
+                    continue
                 action = Action(time, time + CONTACT, lane, lane, "tap")
                 cost = _hand_cost(state.hands, action, side)
                 if cost is None or (carried and has_pad_conflict([*carried, action])):
@@ -408,16 +450,20 @@ def _single_taps(start, anchors, bar, fallback, quiet):
             adjustments += ((bar, f"dropped_anchor:{beat}"),)
             continue
         cost, side, lane, action = best
+        tap = Tap(beat, lane + 1)
+        recent.append(tap)
         state = Layout(state.cost + cost, _replace_hand(state.hands, side, action),
-                       state.notes + (Tap(beat, lane + 1),), state.schedule + ((action, side),),
+                       state.notes + (tap,), state.schedule + ((action, side),),
                        state.adjustments, techniques=state.techniques)
     return replace(state, adjustments=state.adjustments + adjustments, dropped=dropped)
 
 
-def _verify(layout, timing, duration):
+def _verify(layout, timing, duration, repeat_accents):
     actions = _actions(layout.notes, timing, layout.techniques)
     if not actions:
         raise ValueError("arrangement contains no notes")
+    if _fit_repeats((), layout.notes, repeat_accents) is None:
+        raise ValueError("arrangement contains a long tap repeat without an audible pulse")
     if not all(_slide_spans(note) for note in layout.notes):
         raise ValueError("arrangement contains an invalid slide shape or a span that does not fit its duration")
     if has_pad_conflict(actions):
@@ -441,7 +487,7 @@ def _verify(layout, timing, duration):
         hands = _replace_hand(hands, side, action)
 
 
-def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False):
+def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False, repeat_accents=frozenset()):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -492,7 +538,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 viable = []
                 for technique, variation in technique_options(name, anchors, timing, boundary, motif_scale):
                     choices = _layout_candidates(states, anchors, variation, timing, motif_scale, boundary,
-                                                 bar, quiet, technique=technique)
+                                                 bar, quiet, technique=technique, repeat_accents=repeat_accents)
                     if choices:
                         viable.append((choices, technique))
                     if len(viable) == 3:
@@ -507,14 +553,18 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 states = technical
                 continue
         if option is None:
-            states = [_single_taps(state, anchors, bar, False, quiet) for state in states]
+            states = [_single_taps(state, anchors, bar, False, quiet, repeat_accents) for state in states]
             continue
         groups = option["gestures_by_anchor"][:count]
-        choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet)
+        choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                                     repeat_accents=repeat_accents)
+        if not choices:
+            choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                                         "varied_repeated_taps", repeat_accents=repeat_accents, vary_repeats=True)
         if not choices:
             for backup in window.get("fallbacks", ()):
                 choices = _layout_candidates(states, anchors, backup["gestures_by_anchor"][:count], timing,
-                                             motif_scale, boundary, bar, quiet, "alternate_motif")
+                                             motif_scale, boundary, bar, quiet, "alternate_motif", repeat_accents=repeat_accents)
                 if choices:
                     break
         if not choices:
@@ -522,13 +572,13 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                      if timing.chart.bpm_at(beat) >= 120}
             if short:
                 choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                                             "forced_16th_slide", short)
+                                             "forced_16th_slide", short, repeat_accents=repeat_accents)
         if not choices and any(note["kind"] != "tap" for group in groups for note in group):
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                                         "sustains_to_taps")
-        states = choices or [_single_taps(state, anchors, bar, True, quiet) for state in states]
+                                         "sustains_to_taps", repeat_accents=repeat_accents)
+        states = choices or [_single_taps(state, anchors, bar, True, quiet, repeat_accents) for state in states]
     best = min(states, key=lambda item: (item.dropped, item.cost))
-    _verify(best, timing, cutoff)
+    _verify(best, timing, cutoff, repeat_accents)
     chart = ChartData(tempo, list(best.notes)).canonical()
     placed = len({note.beat for note in chart.notes})
     return TimedChart(chart, first, {}), {

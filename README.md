@@ -46,15 +46,24 @@ browser should use a different library path.
 Check **Continuous slides and umiyuri** or pass `--slide-patterns` to add
 same-pad slide handoffs and delayed slide patterns. This option uses the
 normal motif library and fits the patterns to active passages of the song.
+With either slide option enabled, generation compares drafts against one
+without the extra techniques. The winner depends on timing coverage,
+simplifications, and rapid same-pad repeats in the finished draft.
+Around Master level, difficulty changes the pacing in active sections.
+Lower-density breaks and manual density overrides keep their reference pacing.
 The web app shows a warning when the requested level is outside the timing
 model's training range. It stores a generation trace and timestamped playtest
 notes in each local project folder.
 
 ## Tempo changes and custom density
 
-The browser currently confirms one BPM and offset. The command-line pipeline
-also accepts a full existing Simai tempo map. Run this from the composer
-directory after preparing the local model and library.
+For a song with BPM changes, open its audio project and choose **Import
+maidata timing**. Auto prefers slot 5 when available. The waveform and
+metronome use the imported tempo map. Review the alignment, then click
+**Confirm timing** to use the map when generating a new draft.
+
+The command-line pipeline also accepts a Simai tempo map. Run this from the
+composer directory after preparing the local model and library.
 
 ~~~text
 python -m astrodx.compose track.mp3 --level 13+ --maidata maidata.txt --out reports/Draft.adx --trace reports/Draft.json

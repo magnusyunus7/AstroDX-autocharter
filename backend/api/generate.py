@@ -7,7 +7,6 @@ import os
 import sqlite3
 import tempfile
 import uuid
-from fractions import Fraction
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -90,7 +89,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     folder = storage.project_dir(pid)
     try:
         draft = compose(folder / "track.mp3", title=p.title, level=parse_level(body.level), slot=body.slot,
-                        tempo=[(Fraction(0), p.timing.bpm)], first=p.timing.first,
+                        tempo=p.timing.chart_tempo(), first=p.timing.first,
                         model=config.COMPOSER_MODEL, library=library,
                         cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0,
                         festival=body.festival, slide_patterns=body.slide_patterns)

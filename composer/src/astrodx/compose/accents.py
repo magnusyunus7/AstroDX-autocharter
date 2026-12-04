@@ -29,6 +29,15 @@ class BreakAccents:
         bass = _local_peak(self.frames, self.bass, seconds)
         return onset > self.strong_onset or (onset >= self.onset_floor and bass >= self.bass_floor)
 
+    def supports_repeat(self, seconds):
+        """A repeated lane should sit on a distinct attack in the local phrase."""
+        left, right = np.searchsorted(self.frames, [seconds - 0.12, seconds + 0.12])
+        local = self.frames[left:right]
+        surroundings = self.onset[left:right][np.abs(local - seconds) >= 0.05]
+        peak = _local_peak(self.frames, self.onset, seconds)
+        return (len(surroundings) > 0 and self.supports(seconds)
+                and peak > 1.45 * float(np.quantile(surroundings, 0.65)))
+
     def filter(self, timed):
         notes = []
         removed = 0

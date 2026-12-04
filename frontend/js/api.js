@@ -31,6 +31,12 @@ export const api = {
   generationReportUrl: (id) => `/api/projects/${id}/generation-report`,
   saveGenerationFeedback: async (id, body) =>
     (await req("POST", `/api/projects/${id}/generation-feedback`, body)).json(),
+  importTiming: async (id, file, slot) => {
+    const body = new FormData();
+    body.append("maidata", file);
+    if (slot) body.append("slot", slot);
+    return (await req("POST", `/api/projects/${id}/timing/import`, body)).json();
+  },
   putTiming: async (id, timing) => (await req("PUT", `/api/projects/${id}/timing`, timing)).json(),
 
   trackUrl: (id) => `/api/projects/${id}/track.mp3`,

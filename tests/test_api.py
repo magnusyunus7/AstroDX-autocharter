@@ -1,6 +1,7 @@
 """API tests via FastAPI's TestClient (needs httpx). Generates audio with ffmpeg."""
 import shutil
 import subprocess
+from fractions import Fraction
 
 import pytest
 from fastapi.testclient import TestClient
@@ -93,9 +94,29 @@ def test_timing_save_and_validate(client, mp3):
     r = client.put(f"/api/projects/{pid}/timing", json={"bpm": 314, "first": 0.1234})
     assert r.status_code == 200
     t = client.get(f"/api/projects/{pid}").json()["timing"]
-    assert t == {"bpm": 314.0, "first": 0.1234, "confirmed": True}
+    assert t == {"bpm": 314.0, "first": 0.1234, "confirmed": True, "tempo_map": None}
     for bad in ({"bpm": 0, "first": 0}, {"bpm": 120, "first": -1}, {"bpm": 120, "first": 99}):
         assert client.put(f"/api/projects/{pid}/timing", json=bad).status_code in (400, 422)
+
+
+def test_import_tempo_map_requires_confirmation_and_preserves_exact_markers(client, mp3):
+    pid = upload(client, mp3).json()["id"]
+    route = f"/api/projects/{pid}/timing"
+    chart = b"&first=-0.125\n&inote_4=(160){4}1,2,\nE\n&inote_5=(120){8}1,,,\n(90)3,,,\nE"
+    files = {"maidata": ("maidata.txt", chart)}
+    imported = client.post(f"{route}/import", files=files)
+    assert imported.status_code == 200, imported.text
+    expected = [{"beat": "0", "bpm": 120.0}, {"beat": "3/2", "bpm": 90.0}]
+    proposed = imported.json()
+    assert proposed == {"bpm": 120, "first": -0.125, "confirmed": False, "tempo_map": expected}
+    assert client.get(f"/api/projects/{pid}").json()["timing"] is None
+    assert client.post(f"{route}/import", files=files, data={"slot": "4"}).json()["bpm"] == 160
+    assert client.post(f"{route}/import", files=files, data={"slot": "6"}).status_code == 422
+    for malformed in (expected[::-1], [expected[0], {**expected[1], "beat": "1/0"}]):
+        assert client.put(route, json={**proposed, "tempo_map": malformed}).status_code == 400
+    confirmed = client.put(route, json={**proposed, "confirmed": True})
+    assert confirmed.status_code == 200, confirmed.text
+    assert client.get(f"/api/projects/{pid}").json()["timing"] == {**proposed, "confirmed": True}
 
 
 def test_detect_timing_route(client, tmp_path):
@@ -160,10 +181,15 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
         [{"t": 0.0, "end": 0.0, "buttons": [1], "kinds": ["tap"], "break": False}],
         report, {"report": report, "when": {"moments": []}},
     )
-    monkeypatch.setattr(pipeline, "compose", lambda *args, **kwargs: draft)
+    def compose_with_tempo(*args, **kwargs):
+        assert kwargs["tempo"] == [(Fraction(0), 120), (Fraction(3, 2), 90)]
+        return draft
+
+    monkeypatch.setattr(pipeline, "compose", compose_with_tempo)
 
     pid = upload(client, mp3, title="Preview test").json()["id"]
-    assert client.put(f"/api/projects/{pid}/timing", json={"bpm": 120, "first": 0}).status_code == 200
+    timing = {"bpm": 120, "first": 0, "tempo_map": [{"beat": "0", "bpm": 120}, {"beat": "3/2", "bpm": 90}]}
+    assert client.put(f"/api/projects/{pid}/timing", json=timing).status_code == 200
     generated = client.post(f"/api/projects/{pid}/generate", json={"level": "13+"})
     assert generated.status_code == 200, generated.text
     current = generated.json()

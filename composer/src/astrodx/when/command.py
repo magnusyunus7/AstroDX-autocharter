@@ -12,7 +12,7 @@ from astrodx.audio.command import FEATURE_VERSION, build_features
 from astrodx.dataset.audit import assign_splits
 
 from .data import GRID, TimingExample, candidate_grid, count_reference_bars, label_candidates, parse_level, read_reference
-from .density import override_density
+from .density import active_density_multiplier, override_density, timing_feature_level
 from .model import bar_budget, evaluate, fit, probabilities, select
 
 EXCLUDED = {"02.5. 舞萌中国", "25A. KALEIDXSCOPE Playlists", "legacy_maidata (DO NOT DOWNLOAD)"}
@@ -23,11 +23,14 @@ def _write_json(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _plan(grid, model, level, *, source, ranking="learned", selected=None) -> dict:
+def _plan(grid, model, level, *, source, ranking="learned", selected=None, active_multiplier=1.0) -> dict:
     scores = probabilities(grid, model)
-    bars, offsets, budgets = bar_budget(grid, scores)
+    bars, offsets, budgets = bar_budget(grid, scores, active_multiplier=active_multiplier)
     if selected is None:
-        selected = select(grid, scores, offsets, budgets)
+        reference = bar_budget(grid, scores)[2] if active_multiplier != 1.0 else None
+        selected = select(grid, scores, offsets, budgets, reference_budgets=reference)
+        if reference is not None:
+            budgets = np.diff(np.searchsorted(selected, np.r_[offsets, len(grid.seconds)]))
     return {
         "schema_version": 1, "source": source, "level": level,
         "ranking": ranking, "ticks_per_beat": GRID,
@@ -118,11 +121,12 @@ def _predict(args):
     level = parse_level(args.level)
     with np.load(args.features, allow_pickle=False) as cache:
         metadata = _metadata(cache)
-        grid = candidate_grid(cache, metadata, level)
+        grid = candidate_grid(cache, metadata, timing_feature_level(level))
     if args.density_window or args.density_ramp:
         density = override_density(grid.seconds, grid.density_scale, args.density_window or (), args.density_ramp or ())
         grid = replace(grid, density_scale=density)
-    plan = _plan(grid, model, level, source=args.features.name)
+    plan = _plan(grid, model, level, source=args.features.name,
+                 active_multiplier=active_density_multiplier(level))
     _write_json(args.out, plan)
     lo, hi = model["training_level_range"]
     print(json.dumps({"moments": len(plan["moments"]), "level": level,

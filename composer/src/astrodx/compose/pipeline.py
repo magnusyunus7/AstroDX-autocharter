@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from itertools import groupby
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from astrodx.patterns.retrieve import retrieve
 from astrodx.what.select import select_patterns
 from astrodx.when.command import _plan
 from astrodx.when.data import candidate_grid
-from astrodx.when.density import override_density
+from astrodx.when.density import active_density_multiplier, override_density, timing_feature_level
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange
 from astrodx.where.rules import musical_end
@@ -53,13 +54,23 @@ def _preview(timed):
     return result
 
 
-def _rank(diagnostics, metrics):
+def _rank(diagnostics, preview):
     reasons = Counter(entry["reason"] for entry in diagnostics["adjustments"])
     missing = diagnostics["requested_anchors"] - diagnostics["trimmed_tail_anchors"] - diagnostics["placed_anchors"]
     simplified = reasons["sustains_to_taps"] + reasons["single_tap_fallback"]
-    crowd = metrics.get("crowded_anchors", 0)
-    repeats = metrics.get("rapid_same_button_hits", 0)
-    return (missing, simplified, crowd + 0.4 * repeats, reasons["alternate_motif"])
+    repeats = sum(len(set(previous["buttons"]).intersection(current["buttons"]))
+                  for previous, current in zip(preview, preview[1:])
+                  if current["t"] - previous["t"] < 0.16)
+    return (missing, simplified, repeats)
+
+
+def _candidate_modes(candidates, festival, slide_patterns):
+    requested = (festival, slide_patterns)
+    if not any(requested):
+        return [requested] * candidates
+    # An enabled technique is eligible. Keep a plain candidate in the same
+    # comparison, including when the caller asks for just one technical draft.
+    return [(False, False)] + [requested] * max(1, candidates - 1)
 
 
 def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: float,
@@ -77,51 +88,61 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     if not title or not 1 <= slot <= 6:
         raise ValueError("provide a title and a difficulty slot from 1 to 6")
     model_data = json.loads(model.read_text(encoding="utf-8"))
+    density_multiplier = active_density_multiplier(level)
     metadata, cache_hit = build_features(audio, cache, tempo, first, ffmpeg=ffmpeg)
     duration = metadata["duration_seconds"]
     with np.load(cache, allow_pickle=False) as arrays:
         current = json.loads(str(arrays["metadata_json"].item()))
         if current["identity"] != metadata["identity"]:
             raise ValueError("timing cache changed during generation")
-        grid = candidate_grid(arrays, metadata, level)
+        grid = candidate_grid(arrays, metadata, timing_feature_level(level))
         end = musical_end(arrays["frame_seconds"], arrays["rms"], duration)
         accents = BreakAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["log_mel"])
     if density_windows or density_ramps:
         adjusted = override_density(grid.seconds, grid.density_scale, density_windows, density_ramps)
         grid = replace(grid, density_scale=adjusted)
-    when = _plan(grid, model_data, level, source=source_title or title)
-    alternatives = retrieve(library, when, top=16, festival=festival)
+    when = _plan(grid, model_data, level, source=source_title or title, active_multiplier=density_multiplier)
+    repeat_accents = frozenset(
+        Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
+        if not any(cue.start <= moment["seconds"] < cue.end and cue.phrase != "active" for cue in phrases)
+        and accents.supports_repeat(moment["seconds"])
+    )
+    modes = _candidate_modes(candidates, festival, slide_patterns)
+    alternatives = {enabled: retrieve(library, when, top=16, festival=enabled)
+                    for enabled in dict.fromkeys(mode[0] for mode in modes)}
     results = []
     best = None
-    for number in range(candidates):
-        variant_seed = None if seed == 0 and number == 0 else seed * 8 + number
-        selected = select_patterns(alternatives, phrases, seed=variant_seed)
+    for number, (allow_festival, allow_slide_patterns) in enumerate(modes):
+        index = max(0, number - 1) if festival or slide_patterns else number
+        variant_seed = None if seed == 0 and index == 0 else seed * 8 + index
+        selected = select_patterns(alternatives[allow_festival], phrases, seed=variant_seed)
+        result = {"candidate": number, "seed": variant_seed,
+                  "festival_enabled": allow_festival, "slide_patterns_enabled": allow_slide_patterns}
         try:
-            timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end, slide_patterns=slide_patterns)
+            timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end,
+                                         slide_patterns=allow_slide_patterns, repeat_accents=repeat_accents)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
             text = export_text(title, slot, level, timed)
         except ValueError as error:
-            results.append({"candidate": number, "seed": variant_seed, "error": str(error)})
+            results.append({**result, "error": str(error)})
             continue
-        rank = _rank(diagnostics, selected["metrics"]["selected"])
-        if festival:
-            rank = (*rank[:2], -diagnostics["festival_slides"], *rank[2:])
-        if slide_patterns:
-            patterns = diagnostics["slide_patterns"]
-            mix = len({item["name"] for item in patterns})
-            rank = (rank[0], -mix, -sum(item["stars"] for item in patterns), *rank[1:])
-        results.append({"candidate": number, "seed": variant_seed, "rank": list(rank),
-                        "note_count": diagnostics["note_count"], "placed_anchors": diagnostics["placed_anchors"]})
+        preview = _preview(timed)
+        rank = _rank(diagnostics, preview)
+        results.append({**result, "rank": list(rank), "note_count": diagnostics["note_count"],
+                        "placed_anchors": diagnostics["placed_anchors"],
+                        "festival_slides": diagnostics["festival_slides"],
+                        "slide_patterns": diagnostics["slide_patterns"]})
         if best is None or rank < best[0]:
-            best = (rank, number, timed, diagnostics, text, selected)
+            best = (rank, number, preview, diagnostics, text, selected)
     if best is None:
         raise ValueError("no draft passed arrangement and Simai checks: " + results[0]["error"])
-    _, number, timed, diagnostics, text, selected = best
+    _, number, preview, diagnostics, text, selected = best
     minimum, maximum = model_data["training_level_range"]
     report = {
         "level_in_training_range": minimum <= level <= maximum,
-        "training_level_range": [minimum, maximum], "tempo_map": [[str(beat), bpm] for beat, bpm in tempo],
+        "training_level_range": [minimum, maximum],
+        "active_density_multiplier": round(density_multiplier, 4), "tempo_map": [[str(beat), bpm] for beat, bpm in tempo],
         "first_seconds": first, "audio_duration_seconds": duration, "feature_cache_hit": cache_hit,
         "timing_model_song_groups": len(model_data.get("training_song_groups", ())),
         "seed": seed, "selected_candidate": number, "candidates": results,
@@ -132,4 +153,4 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     trace_windows = [{key: value for key, value in window.items() if key != "fallbacks"}
                      for window in selected["windows"]]
     trace = {"report": report, "when": when, "what": {**selected, "windows": trace_windows}}
-    return Draft(text, _preview(timed), report, trace)
+    return Draft(text, preview, report, trace)

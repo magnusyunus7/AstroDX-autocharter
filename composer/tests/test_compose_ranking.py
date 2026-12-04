@@ -1,0 +1,31 @@
+
+import unittest
+
+from astrodx.compose.pipeline import _candidate_modes, _rank
+
+
+class DraftRankingTests(unittest.TestCase):
+    def test_enabled_techniques_get_a_plain_comparison_even_with_one_candidate(self):
+        self.assertEqual(_candidate_modes(1, False, True), [(False, False), (False, True)])
+        self.assertEqual(_candidate_modes(3, True, True), [(False, False), (True, True), (True, True)])
+        self.assertEqual(_candidate_modes(3, False, False), [(False, False)] * 3)
+
+    def test_techniques_do_not_change_the_rank_by_their_presence(self):
+        diagnostics = {"requested_anchors": 2, "placed_anchors": 2, "trimmed_tail_anchors": 0,
+                       "adjustments": [], "festival_slides": 0, "slide_patterns": []}
+        advanced = {**diagnostics, "festival_slides": 3, "slide_patterns": [{"name": "continuous", "stars": 3}]}
+        clean = [{"t": 0.0, "buttons": [1]}, {"t": 0.12, "buttons": [8]}]
+        repeated = [{"t": 0.0, "buttons": [1]}, {"t": 0.12, "buttons": [1]}]
+        self.assertEqual(_rank(diagnostics, clean), _rank(advanced, clean))
+        self.assertLess(_rank(diagnostics, clean), _rank(advanced, repeated))
+        self.assertLess(_rank(advanced, clean), _rank(diagnostics, repeated))
+
+
+    def test_an_alternate_that_preserves_the_pattern_is_not_a_simplification(self):
+        diagnostics = {"requested_anchors": 1, "placed_anchors": 1, "trimmed_tail_anchors": 0,
+                       "adjustments": []}
+        alternate = {**diagnostics, "adjustments": [{"reason": "alternate_motif"}]}
+        simplified = {**diagnostics, "adjustments": [{"reason": "sustains_to_taps"}]}
+        preview = [{"t": 0.0, "buttons": [1]}]
+        self.assertEqual(_rank(diagnostics, preview), _rank(alternate, preview))
+        self.assertLess(_rank(alternate, preview), _rank(simplified, preview))

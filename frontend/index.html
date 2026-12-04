@@ -87,6 +87,16 @@
           <span id="detect-info" class="hint"></span>
         </div>
         <div class="row" id="bpm-chips"></div>
+        <div class="row">
+          <label>Chart slot <select id="t-import-slot">
+            <option value="">Auto</option><option>1</option><option>2</option><option>3</option>
+            <option>4</option><option>5</option><option>6</option><option>7</option>
+          </select></label>
+          <button type="button" id="t-import">Import maidata timing</button>
+          <input type="file" id="t-maidata" accept=".txt" hidden>
+          <button type="button" id="t-constant" hidden>Use constant BPM</button>
+        </div>
+        <p class="hint small" id="t-map-status" aria-live="polite"></p>
         <p class="mono hint small" id="decoder-check">Decoder check: waiting for audio…</p>
       </div>
       <div class="timing-help">

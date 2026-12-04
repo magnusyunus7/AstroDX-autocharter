@@ -1,11 +1,11 @@
 // Timing controls: BPM, offset (time of a downbeat), beat grid drawing,
 // metronome, playback speed, tap tempo, and saving to the project.
 //
-// `first` is the time of ANY bar's beat 1. Export moves it back to the
-// first bar that fits in the song, so only its phase matters.
+// With an imported tempo map, first is the audio time of chart beat zero.
 
 import { api, fmtTime } from "./api.js";
 import { Metronome } from "./metronome.js";
+import { tempoGrid } from "./tempo-grid.js";
 
 const BEATS_PER_BAR = 4;
 const $ = (id) => document.getElementById(id);
@@ -17,12 +17,14 @@ export class TimingControls {
     this.project = null;
     this.bpm = 120;
     this.first = 0;
-    this.saved = null;     // {bpm, first} as last saved/confirmed
+    this.tempoMap = null;
+    this.saved = null;
+    this.grid = tempoGrid(this.bpm, this.first, this.tempoMap, BEATS_PER_BAR);
     this.taps = [];
     this.edits = 0;
     this.onConfirmed = () => {};  // set by the project view
     this.onChange = () => {};     // called whenever bpm/offset/saved state changes        // bumps on every user change (so detection won't overwrite them)
-    this.metronome = new Metronome(player, () => ({ bpm: this.bpm, first: this.first, beatsPerBar: BEATS_PER_BAR }));
+    this.metronome = new Metronome(player, () => this.grid);
 
     timeline.overlays.push((g, v) => this._drawGrid(g, v));
     timeline.onShiftDrag = (dt, phase) => {
@@ -34,18 +36,25 @@ export class TimingControls {
 
   get beat() { return 60 / this.bpm; }
   get bar() { return this.beat * BEATS_PER_BAR; }
-  get dirty() { return !this.saved || this.saved.bpm !== this.bpm || this.saved.first !== this.first; }
+  get dirty() {
+    return !this.saved || this.saved.bpm !== this.bpm || this.saved.first !== this.first
+      || (this.saved.tempo_map ?? null) !== this.tempoMap;
+  }
 
   load(project, meta) {
     this.project = project;
+    this.edits++;
+    this.tempoMap = project.timing?.tempo_map ?? null;
+    this.importError = "";
     this.detected = null;
+    $("t-import-slot").value = "";
     this._renderDetected();
     if (project.timing) {
       this.bpm = project.timing.bpm;
       this.first = project.timing.first;
-      this.saved = project.timing.confirmed ? { bpm: this.bpm, first: this.first } : null;
+      this.saved = project.timing.confirmed ? project.timing : null;
       this._refresh();
-      this.detect({ apply: false });   // just to show the candidates
+      if (!this.tempoMap) this.detect({ apply: false });
     } else {
       // placeholder until detection finishes, then apply its result
       this.bpm = 120;
@@ -56,11 +65,35 @@ export class TimingControls {
     }
   }
 
+  async importMaidata(file) {
+    const id = this.project.id;
+    const button = $("t-import");
+    const edits = this.edits;
+    button.disabled = true;
+    this.importError = "";
+    $("t-map-status").textContent = "Reading maidata timing…";
+    try {
+      const imported = await api.importTiming(id, file, $("t-import-slot").value);
+      if (this.project?.id !== id || this.edits !== edits) return;
+      this.edits++;
+      this.bpm = imported.bpm;
+      this.first = imported.first;
+      this.tempoMap = imported.tempo_map;
+    } catch (error) {
+      if (this.project?.id === id) this.importError = error.message;
+    } finally {
+      button.disabled = false;
+      this._refresh();
+    }
+  }
+
   /** Run (or fetch cached) detection. apply: also set BPM/offset from it. */
   async detect({ apply = true, force = false } = {}) {
+    if (this.tempoMap) return;
     const pid = this.project.id;
     const editsBefore = this.edits;
     const btn = $("t-detect");
+    this.detecting = true;
     btn.disabled = true;
     $("detect-info").textContent = "Detecting… (about 15 s for a 3-minute song, only the first time)";
     try {
@@ -74,7 +107,8 @@ export class TimingControls {
     } catch (e) {
       $("detect-info").textContent = "Detection failed: " + e.message;
     } finally {
-      btn.disabled = false;
+      this.detecting = false;
+      btn.disabled = !!this.tempoMap;
     }
   }
 
@@ -101,13 +135,18 @@ export class TimingControls {
       return b;
     });
     const reset = Object.assign(document.createElement("button"), { textContent: "Use detected values" });
-    reset.onclick = () => { this.bpm = d.bpm; this.first = d.first; this._refresh(); };
+    reset.onclick = () => {
+      this.edits++;
+      this.bpm = d.bpm;
+      this.first = d.first;
+      this._refresh();
+    };
     box.replaceChildren(label, ...chips, reset);
   }
 
   // ------------------------------------------------------------ setters
   setBpm(bpm) {
-    if (!isFinite(bpm) || bpm <= 10 || bpm > 1000) return;
+    if (this.tempoMap || !isFinite(bpm) || bpm <= 10 || bpm > 1000) return;
     this.edits++;
     this.bpm = Math.round(bpm * 10000) / 10000;
     this._refresh();
@@ -116,10 +155,14 @@ export class TimingControls {
   setFirst(t) {
     if (!isFinite(t)) return;
     this.edits++;
-    // keep it inside the song by wrapping whole bars (same grid, different bar 1)
-    while (t < 0) t += this.bar;
     const dur = this.project?.duration ?? Infinity;
-    while (t >= dur && t - this.bar >= 0) t -= this.bar;
+    if (this.tempoMap) {
+      if (t >= dur) return;
+    } else {
+      // With constant timing, keep the anchor inside the song by wrapping bars.
+      if (t < 0) t += Math.ceil(-t / this.bar) * this.bar;
+      if (t >= dur) t -= Math.min(Math.floor(t / this.bar), 1 + Math.floor((t - dur) / this.bar)) * this.bar;
+    }
     this.first = Math.round(t * 10000) / 10000;
     this._refresh();
   }
@@ -130,6 +173,7 @@ export class TimingControls {
   firstFromPlayhead() { this.setFirst(this.player.time); }
 
   tap() {
+    if (this.tempoMap) return;
     const now = performance.now() / 1000;
     if (this.taps.length && now - this.taps[this.taps.length - 1] > 2) this.taps = [];
     this.taps.push(now);
@@ -146,8 +190,18 @@ export class TimingControls {
     const btn = $("btn-confirm");
     btn.disabled = true;
     try {
-      this.project = await api.putTiming(this.project.id, { bpm: this.bpm, first: this.first, confirmed: true });
-      this.saved = { bpm: this.bpm, first: this.first };
+      const id = this.project.id;
+      const edits = this.edits;
+      const project = await api.putTiming(id, { bpm: this.bpm, first: this.first,
+                                               confirmed: true, tempo_map: this.tempoMap });
+      if (this.project?.id !== id) return;
+      this.project = project;
+      this.saved = project.timing;
+      if (this.edits === edits) {
+        this.bpm = this.saved.bpm;
+        this.first = this.saved.first;
+        this.tempoMap = this.saved.tempo_map ?? null;
+      }
       this.onConfirmed(this.project);
     } catch (e) {
       alert("Couldn't save timing: " + e.message);
@@ -171,6 +225,20 @@ export class TimingControls {
     $("t-beat-prev").onclick = () => this.nudge(-this.beat);
     $("t-beat-next").onclick = () => this.nudge(this.beat);
     $("t-detect").onclick = () => this.detect({ apply: true, force: true });
+    const maidata = $("t-maidata");
+    $("t-import").onclick = () => maidata.click();
+    maidata.onchange = () => {
+      const file = maidata.files[0];
+      maidata.value = "";
+      if (file) this.importMaidata(file);
+    };
+    $("t-constant").onclick = () => {
+      this.edits++;
+      this.tempoMap = null;
+      this.importError = "";
+      this.bpm = this.bpm > 10 ? this.bpm : 120;
+      this.setFirst(this.first);
+    };
     $("t-tap").onclick = () => this.tap();
     $("t-metro").onchange = (e) => this.metronome.setEnabled(e.target.checked);
     $("t-metro-vol").oninput = (e) => { this.metronome.volume = +e.target.value; };
@@ -207,30 +275,32 @@ export class TimingControls {
     for (const c of document.querySelectorAll("#bpm-chips .chip")) {
       c.classList.toggle("active", Math.abs(+c.dataset.bpm - this.bpm) < 1e-3);
     }
+    this.grid = tempoGrid(this.bpm, this.first, this.tempoMap, BEATS_PER_BAR);
+    const imported = !!this.tempoMap;
+    if (imported) first.removeAttribute("min");
+    else first.min = "0";
+    for (const id of ["t-bpm", "t-x2", "t-half", "t-tap"]) $(id).disabled = imported;
+    $("t-detect").disabled = imported || !!this.detecting;
+    $("bpm-chips").hidden = imported;
+    $("detect-info").hidden = imported;
+    $("t-constant").hidden = !imported;
+    $("t-map-status").textContent = this.importError || (imported && this.dirty
+      ? "Review the beat grid and confirm timing to use this map." : "");
+    $("timing-summary").textContent = imported
+      ? `Initial BPM ${this.bpm} · ${this.tempoMap.length - 1} tempo changes · chart starts at ${fmtTime(this.first)}`
+      : `BPM ${this.bpm} · beat ${(this.beat * 1000).toFixed(1)} ms · bar ${(this.bar * 1000).toFixed(1)} ms · ` +
+        `downbeat at ${fmtTime(this.first)}`;
     this.onChange();
-    $("timing-summary").textContent =
-      `BPM ${this.bpm} · beat ${(this.beat * 1000).toFixed(1)} ms · bar ${(this.bar * 1000).toFixed(1)} ms · ` +
-      `downbeat at ${fmtTime(this.first)}`;
     this.tl.draw();
   }
 
   _drawGrid(g, { w, h, rulerH, tl }) {
-    const beat = this.beat;
-    const pxBeat = beat * tl.pxPerSec;
-    if (pxBeat * BEATS_PER_BAR < 6) return;            // too zoomed out to be useful
-    const sub = pxBeat > 90 ? 4 : pxBeat > 40 ? 2 : 1;  // subdivisions when zoomed in
-    const step = beat / sub;
     const t0 = Math.max(0, tl.start), t1 = Math.min(tl.duration, tl.start + tl.viewSec);
-    let k = Math.ceil((t0 - this.first) / step - 1e-9);
     g.font = "11px ui-monospace, Consolas, monospace";
     g.textBaseline = "top";
-    for (;; k++) {
-      const t = this.first + k * step;
-      if (t > t1) break;
-      const x = Math.round(tl.timeToX(t)) + 0.5;
-      const isBeat = k % sub === 0;
-      const beatIdx = Math.round(k / sub);
-      const isBar = isBeat && ((beatIdx % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR === 0;
+    for (const { time, beat, isBeat, isBar, pxBeat } of this.grid.lines(t0, t1, tl.pxPerSec)) {
+      if (pxBeat * BEATS_PER_BAR < 6) continue;
+      const x = Math.round(tl.timeToX(time)) + 0.5;
       if (!isBeat && pxBeat < 40) continue;
       if (!isBar && pxBeat < 8) continue;
       g.strokeStyle = isBar ? "#ff4f86" : isBeat ? "#ffffffb0" : "#ffffff40";
@@ -238,13 +308,21 @@ export class TimingControls {
       g.beginPath(); g.moveTo(x, rulerH); g.lineTo(x, h); g.stroke();
       if (isBar) {
         // bar number tag just under the ruler
-        const label = String(Math.floor(beatIdx / BEATS_PER_BAR) + 1);
+        const label = String(Math.floor(beat / BEATS_PER_BAR) + 1);
         const tw = g.measureText(label).width + 6;
         g.fillStyle = "#ff4f86";
         g.fillRect(x, rulerH, tw, 14);
         g.fillStyle = "#0d0e11";
         g.fillText(label, x + 3, rulerH + 1);
       }
+    }
+    for (const marker of this.grid.markers) {
+      if (marker.time < t0 || marker.time > t1) continue;
+      const x = Math.round(tl.timeToX(marker.time)) + 0.5;
+      g.fillStyle = g.strokeStyle = "#ffc675";
+      g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, rulerH); g.lineTo(x, h); g.stroke();
+      g.fillText(`${marker.bpm} BPM`, x + 3, rulerH + 15);
     }
     g.lineWidth = 1;
   }

@@ -47,25 +47,51 @@ def probabilities(grid, model: dict) -> np.ndarray:
     return _sigmoid(((features - mean) / scale) @ weights + model["bias"])
 
 
-def bar_budget(grid, scores: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def bar_budget(grid, scores: np.ndarray, *, active_multiplier=1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Round cumulative expected event count so fractional density carries across bars."""
     bars, offsets = np.unique(grid.bars, return_index=True)
     if not len(offsets):
         return bars, offsets, np.array([], dtype=np.int64)
     weighted = scores if grid.density_scale is None else scores * grid.density_scale
     totals = np.add.reduceat(weighted, offsets)
+    budgets = _rounded_budgets(totals)
+    if active_multiplier != 1.0:
+        change = np.minimum(1, weighted * active_multiplier) - weighted
+        if grid.density_scale is not None:
+            # Leave quiet and manually thinned timing at its reference budget.
+            change = np.where(grid.density_scale >= 1.0, change, 0)
+        # Round the adjustment independently so extra active moments cannot
+        # change the rounding of an otherwise untouched quiet bar.
+        budgets += _rounded_budgets(np.add.reduceat(change, offsets))
+        budgets = np.clip(budgets, 0, np.diff(offsets, append=len(scores)))
+    return bars, offsets, budgets
+
+
+def _rounded_budgets(totals):
     cumulative = np.floor(np.cumsum(totals, dtype=np.float64) + 0.5).astype(np.int64)
-    return bars, offsets, np.diff(cumulative, prepend=0)
+    return np.diff(cumulative, prepend=0)
 
 
-def select(grid, ranking: np.ndarray, offsets, budgets) -> np.ndarray:
+def select(grid, ranking: np.ndarray, offsets, budgets, *, reference_budgets=None) -> np.ndarray:
+    if not len(offsets):
+        return np.array([], dtype=np.int64)
     ends = np.r_[offsets[1:], len(grid.seconds)]
     if grid.density_scale is not None:
         ranking = np.where(grid.density_scale > 0, ranking * grid.density_scale, -np.inf)
     indices = []
-    for start, end, count in zip(offsets, ends, budgets):
-        local = np.argsort(-ranking[start:end], kind="stable")[:count]
-        indices.extend(start + local)
+    reference = budgets if reference_budgets is None else reference_budgets
+    active = np.ones(len(ranking), dtype=bool) if grid.density_scale is None else grid.density_scale >= 1.0
+    for start, end, count, original_count in zip(offsets, ends, budgets, reference, strict=True):
+        local = start + np.argsort(-ranking[start:end], kind="stable")
+        chosen = local[:original_count]
+        if count != original_count:
+            if count > original_count:
+                remaining = local[original_count:]
+                chosen = np.r_[chosen, remaining[active[remaining]][:count - original_count]]
+            else:
+                removed = chosen[active[chosen]][-(original_count - count):]
+                chosen = chosen[~np.isin(chosen, removed)]
+        indices.extend(chosen)
     return np.array(sorted(indices), dtype=np.int64)
 
 

@@ -8,6 +8,25 @@ BREAK_FACTOR = 0.45
 MIN_BREAK_SECONDS = 2.5
 
 
+REFERENCE_LEVEL = 13.5
+CALIBRATED_LEVEL_RANGE = (12.5, 14.5)
+
+
+def active_density_multiplier(level: float) -> float:
+    """Use a conservative pace step for each half level near Master."""
+    # Fourteen paired 13-plus/14 references had a median 16% increase in
+    # timing anchors. Use 12% in active passages and bound extrapolation.
+    lower, upper = CALIBRATED_LEVEL_RANGE
+    calibrated = min(upper, max(lower, level))
+    return 1.12 ** ((calibrated - REFERENCE_LEVEL) / 0.5)
+
+
+def timing_feature_level(level: float) -> float:
+    """Keep the reference rhythm in the calibrated band and taper extrapolation."""
+    lower, upper = CALIBRATED_LEVEL_RANGE
+    return REFERENCE_LEVEL + min(0.0, level - lower) + max(0.0, level - upper)
+
+
 def _moving_mean(values, radius: int) -> np.ndarray:
     indices = np.arange(len(values))
     start = np.maximum(indices - radius, 0)
