@@ -75,6 +75,24 @@ def break_density(frames, rms, bass) -> np.ndarray:
     quiet = (energy < 0.90 * active_energy) & (low < 0.70 * active_low)
     for start, end in _quiet_runs(quiet, step, MIN_BREAK_SECONDS):
         density[start:end] = BREAK_FACTOR
+        quiet_seconds = (end - start) * step
+        if quiet_seconds < 4.0:
+            continue
+        # A melodic build can recover overall energy before its drop. Ease
+        # back in after a sustained break unless the downbeat brings the bass
+        # and energy back decisively.
+        ramp_frames = round(min(6.0, 0.8 * quiet_seconds) / step)
+        stop = min(len(density), end + ramp_frames)
+        recovery = np.arange(end, stop)
+        earlier = np.maximum(0, recovery - round(0.85 / step))
+        bass_jump = (low[recovery] >= 0.92 * active_low) & (low[recovery] - low[earlier] >= 0.28 * active_low)
+        strong_return = (energy[recovery] >= 0.92 * active_energy) & (
+            bass_jump | (low[recovery] >= 1.10 * active_low)
+        )
+        if np.any(strong_return):
+            stop = end + int(np.argmax(strong_return))
+        ramp = BREAK_FACTOR + (1 - BREAK_FACTOR) * np.arange(stop - end) / ramp_frames
+        density[end:stop] = np.minimum(density[end:stop], ramp)
     _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density)
     return density
 

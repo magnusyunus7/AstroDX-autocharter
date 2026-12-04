@@ -97,6 +97,22 @@ class WhenTests(unittest.TestCase):
         self.assertEqual(scale[1000], BREAK_FACTOR)
         self.assertEqual(scale[1450], 1)
 
+    def test_break_exit_rebuilds_gradually_and_allows_a_strong_drop(self):
+        frames = np.arange(3000) / 100
+        energy = np.ones(len(frames))
+        bass = np.ones(len(frames))
+        energy[900:1500] = bass[900:1500] = 0.40
+        energy[1500:1800] = bass[1500:1800] = np.linspace(0.42, 0.98, 300)
+        gentle = break_density(frames, energy, bass)
+        self.assertEqual(gentle[1200], BREAK_FACTOR)
+        self.assertLess(gentle[1600], gentle[1800])
+        self.assertEqual(gentle[2400], 1.0)
+        energy[1500:1700] = 1.0
+        bass[1500:1700] = 1.4
+        strong = break_density(frames, energy, bass)
+        self.assertEqual(strong[1600], 1.0)
+        self.assertLess(gentle[1600], strong[1600])
+
     def test_zero_density_window_mutes_candidates_inside_a_shared_bar(self):
         grid = make_grid([0.0, 0.5, 1.0, 1.5])
         manual = override_density(grid.seconds, np.ones(4), [(0.5, 1.5, 0.0)])
