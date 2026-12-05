@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import cached_property, lru_cache
 from itertools import chain, groupby, islice
 from math import dist, isfinite
 
@@ -61,6 +62,15 @@ class Layout:
     techniques: tuple = ()
 
 
+class _LayoutTiming(TimedChart):
+    @cached_property
+    def _cached_audio_seconds(self):
+        return lru_cache(maxsize=4096)(super().audio_seconds)
+
+    def audio_seconds(self, beat):
+        return self._cached_audio_seconds(beat)
+
+
 def _distance(a, b):
     return min((a - b) % 8, (b - a) % 8)
 
@@ -90,12 +100,15 @@ def _replace_hand(hands, side, action):
 
 
 def _schedule(actions, initial_hands):
+    affinities = any(action.affinity is not None for action in actions)
     states = [(0.0, initial_hands, ())]
     for action in actions:
         candidates = {}
         for total, hands, used in states:
-            assigned = {prior.affinity[0]: hand ^ prior.affinity[1] for prior, hand in used
-                        if prior.affinity is not None}
+            assigned = {}
+            if affinities:
+                assigned = {prior.affinity[0]: hand ^ prior.affinity[1] for prior, hand in used
+                            if prior.affinity is not None}
             group, opposite = action.affinity if action.affinity is not None else (None, 0)
             sides = (assigned[group] ^ opposite,) if group in assigned else range(2)
             for side in sides:
@@ -362,7 +375,7 @@ def _slide_spans(note, timing):
 
 def check_retrieved_motifs(retrieval, tempo, first):
     """Check whether each motif can be scheduled by itself at the destination tempo."""
-    timing = TimedChart(ChartData(tempo, []), first, {})
+    timing = _LayoutTiming(ChartData(tempo, []), first, {})
     anchor_scale = retrieval["when_ticks_per_beat"]
     motif_scale = retrieval["motif_ticks_per_beat"]
     for window in retrieval["windows"]:
@@ -444,10 +457,11 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
     for state in states:
         carried = _carry(state, anchors[0][1])
         previous = _last_single(state.notes)
+        recent = tap_history(state.notes)
         for notes, actions in variants:
             if carried and has_pad_conflict([*carried, *actions]):
                 continue
-            varied = _fit_repeats(state.notes, notes, repeat_accents, timing if vary_repeats else None, carried)
+            varied = _fit_repeats(recent, notes, repeat_accents, timing if vary_repeats else None, carried)
             if varied is None:
                 continue
             if varied != notes:
@@ -469,8 +483,8 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
     return sorted(best.values(), key=lambda item: (item.dropped, item.cost))[:LAYOUT_BEAM]
 
 
-def _fit_repeats(previous, notes, accents, timing=None, carried=()):
-    recent = tap_history(previous)
+def _fit_repeats(history, notes, accents, timing=None, carried=()):
+    recent = history.copy()
     varied = list(notes)
     for start, stop in tap_groups(notes):
         if stop - start != 1 or not isinstance(varied[start], Tap):
@@ -539,7 +553,7 @@ def _verify(layout, timing, duration, repeat_accents):
     actions = _actions(layout.notes, timing, layout.techniques)
     if not actions:
         raise ValueError("arrangement contains no notes")
-    if _fit_repeats((), layout.notes, repeat_accents) is None:
+    if _fit_repeats(tap_history(()), layout.notes, repeat_accents) is None:
         raise ValueError("arrangement contains a long tap repeat without an audible pulse")
     if not all(_slide_spans(note, timing) for note in layout.notes):
         raise ValueError("arrangement contains an invalid slide shape or a span that does not fit its duration")
@@ -648,7 +662,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     cutoff = duration if song_end is None else song_end
     if not isfinite(cutoff) or not 0 < cutoff <= duration:
         raise ValueError("song end must lie inside the audio")
-    timing = TimedChart(ChartData(tempo, []), first, {})
+    timing = _LayoutTiming(ChartData(tempo, []), first, {})
     trimmed = 0
     states = [Layout()]
     requested = 0
