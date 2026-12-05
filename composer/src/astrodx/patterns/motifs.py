@@ -1,5 +1,6 @@
 """Read short, rotation- and mirror-invariant motifs from the chart IR."""
 
+import json
 from dataclasses import dataclass
 from itertools import groupby
 
@@ -8,6 +9,15 @@ from astrodx.chart.ir import GRID, Hold, Slide, Tap, Touch, valid_grand_v
 BAR_TICKS = 4 * GRID
 SIMPLE_SLIDES = {"-", "^", "v", "cw", "ccw", "V"}
 MIRROR = {"cw": "ccw", "ccw": "cw"}
+PATTERN_MEMORY_BARS = 10
+
+
+def movement_signature(groups) -> str:
+    """Compare normalized library movement independently of note flags."""
+    return json.dumps([
+        [{key: value for key, value in gesture.items() if key != "flags"} for gesture in group]
+        for group in groups
+    ], sort_keys=True, separators=(",", ":"))
 
 
 @dataclass(frozen=True, order=True)

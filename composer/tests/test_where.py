@@ -257,6 +257,27 @@ class ArrangementTests(unittest.TestCase):
         self.assertIsInstance(timed.chart.notes[0], Slide)
         self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "alternate_motif"}])
 
+    def test_fallback_prefers_a_playable_motif_without_recent_movement_reuse(self):
+        primary = [[tap(pad)] for pad in (0, 2, 3, 5)]
+        repeated = [[{**tap(0), "flags": "b"}], *primary[1:]]
+        fresh = [[tap(pad)] for pad in (0, 3, 2, 6)]
+        impossible = [[{"kind": "hold", "ring_offset": 0, "duration_ticks": 1536}], *primary[1:]]
+        initial = window(0, [(i * 48, i * 0.5) for i in range(4)], primary)
+        for bar, options, expect_repeat in ((1, [repeated, fresh], False),
+                                            (1, [repeated], True),
+                                            (11, [repeated, fresh], True)):
+            with self.subTest(bar=bar, alternatives=len(options)):
+                anchors = [(bar * 192 + i * 48, bar * 2 + i * 0.5) for i in range(4)]
+                section = window(bar, anchors, impossible)
+                section["fallbacks"] = [{"gestures_by_anchor": groups} for groups in options]
+                timed, report = arrange(document(initial, section), [(Fraction(0), 120)], 0, 26)
+                first_fallback_note = next(note for note in timed.chart.notes if note.beat == 4 * bar)
+                self.assertEqual(bool(first_fallback_note.brk), expect_repeat)
+                self.assertEqual(report["recent_movement_reuses"], int(expect_repeat and bar == 1))
+                self.assertEqual(report["placed_anchors"], 8)
+                self.assertEqual(report["simplified_contacts"], 0)
+                self.assertEqual(report["adjustments"], [{"bar": bar, "reason": "alternate_motif"}])
+
     def test_leaves_both_hands_available_for_close_hits_in_the_next_bar(self):
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 192}
         previous = window(0, [(144, 1.5)], [[hold]])

@@ -1,12 +1,12 @@
 """Choose motifs across phrases with a bounded beam search."""
 
-import json
 import math
 from collections import Counter
 from dataclasses import dataclass, replace
 from random import Random
 from statistics import median
 
+from astrodx.patterns.motifs import PATTERN_MEMORY_BARS, movement_signature
 from astrodx.where.rules import CONTACT
 
 PHRASES = ("break", "pre-drop", "active")
@@ -14,7 +14,6 @@ BEAM_WIDTH = 8
 SLIDE_AUDIO_WEIGHT = 0.55
 MOTIF_ADAPTATION_COST = 1.25
 TURN_ACCENT_MIN_GAP = 0.15
-PATTERN_MEMORY_BARS = 10
 PATTERN_REUSE_COST = 0.17
 
 
@@ -147,10 +146,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     if active >= 4 and active == len(anchors):
         # Library gestures are already normalized for rotation and mirroring.
         # Source timing and note flags can differ while the movement is the same.
-        pattern = json.dumps([
-            [{key: value for key, value in gesture.items() if key != "flags"} for gesture in group]
-            for group in groups
-        ], sort_keys=True, separators=(",", ":"))
+        pattern = movement_signature(groups)
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts), pattern)
 
 

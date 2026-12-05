@@ -9,7 +9,7 @@ from math import dist, isfinite
 
 from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, valid_grand_v
 from astrodx.chart.maidata import TimedChart
-from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
+from astrodx.patterns.motifs import MIRROR, PATTERN_MEMORY_BARS, SIMPLE_SLIDES, movement_signature
 
 from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
                     slide_duration, slide_landing_gap)
@@ -811,6 +811,8 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     trimmed = 0
     states = [Layout()]
     requested = 0
+    recent_motifs = []
+    recent_movement_reuses = 0
     minimum_bar = 0
     last_technique = {name: -float("inf") for name in ("continuous", "umiyuri")}
     windows = plan["windows"]
@@ -843,6 +845,10 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         anchors = anchors[:count]
         if not anchors:
             continue
+        track_movement = not quiet and count >= 4
+        if track_movement:
+            recent_motifs = [(end, key) for end, key in recent_motifs if bar - end < PATTERN_MEMORY_BARS]
+            recent_uses = Counter(key for _, key in recent_motifs)
         option = window["selected"]
         boundary = min(cutoff, timing.audio_seconds(Fraction((bar + span) * 4)))
         if slide_patterns and not quiet and anchors[0][1] >= max(last_technique.values()) + 9:
@@ -895,6 +901,8 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
             short = {beat for beat in forced_short_anchors(anchors, groups, motif_scale)
                      if timing.chart.bpm_at(beat) >= 120}
             backups = [option["gestures_by_anchor"][:count] for option in window.get("fallbacks", ())]
+            if track_movement and recent_uses:
+                backups.sort(key=lambda groups: recent_uses[movement_signature(groups)])
             alternatives = ((backup, "alternate_motif") for backup in backups)
             selected_slides = _active_simple_slides(anchors, groups, quiet)
             if selected_slides:
@@ -921,6 +929,10 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 if choices:
                     accent_groups = alternate
                     break
+        if track_movement and accent_groups is not None:
+            key = movement_signature(accent_groups)
+            recent_movement_reuses += int(recent_uses[key] > 0)
+            recent_motifs.append((bar + span, key))
         if accent_groups is not None and slide_support is not None:
             accented = _place_accent_slide(states, anchors, accent_groups, timing, motif_scale, boundary, bar,
                                            quiet, slide_support, repeat_accents, next_anchors)
@@ -943,6 +955,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         "requested_anchors": requested, "placed_anchors": placed, "note_count": len(chart.notes),
         "trimmed_tail_anchors": trimmed, "audible_cutoff_seconds": round(cutoff, 6),
         "simplified_contacts": _simplified_contacts(windows, chart.notes, best.adjustments, scale),
+        "recent_movement_reuses": recent_movement_reuses,
         "note_types": dict(Counter(type(note).__name__.lower() for note in chart.notes)),
         "festival_slides": sum(isinstance(note, Slide) and len(note.paths[0].segments) == 2
                                  for note in chart.notes),
