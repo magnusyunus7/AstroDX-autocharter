@@ -78,21 +78,23 @@ def _candidate_modes(candidates, festival, slide_patterns):
 
 
 def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: float,
-            model: Path, library: Path, cache: Path, ffmpeg: str, seed: int = 0,
+            model: Path | None, library: Path, cache: Path, ffmpeg: str, seed: int = 0,
             candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(),
             phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=()) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
-    if not model.is_file() or not library.is_file():
-        raise ValueError("a WHEN model and motif library are required")
+    if not library.is_file():
+        raise ValueError("a motif library is required")
+    if model is not None and not model.is_file():
+        raise ValueError("the timing model file does not exist")
     if audio.suffix.lower() != ".mp3":
         raise ValueError("supply an MP3 for export")
     title = " ".join(title.split())
     if not title or not 1 <= slot <= 6:
         raise ValueError("provide a title and a difficulty slot from 1 to 6")
-    model_data = json.loads(model.read_text(encoding="utf-8"))
-    feature_level, density_multiplier = difficulty_settings(level, model_data)
+    model_data = json.loads(model.read_text(encoding="utf-8")) if model is not None else None
+    feature_level, density_multiplier = difficulty_settings(level, model_data) if model_data is not None else (level, 1.0)
     metadata, cache_hit = build_features(audio, cache, tempo, first, ffmpeg=ffmpeg)
     duration = metadata["duration_seconds"]
     with np.load(cache, allow_pickle=False) as arrays:
@@ -152,13 +154,14 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     if best is None:
         raise ValueError("no draft passed arrangement and Simai checks: " + results[0]["error"])
     _, number, preview, diagnostics, text, selected = best
-    minimum, maximum = model_data["training_level_range"]
+    training_range = model_data["training_level_range"] if model_data is not None else None
     report = {
-        "level_in_training_range": minimum <= level <= maximum,
-        "training_level_range": [minimum, maximum],
+        "timing_method": "audio_rules" if model_data is None else "trained",
+        "level_in_training_range": training_range[0] <= level <= training_range[1] if training_range else None,
+        "training_level_range": training_range,
         "active_density_multiplier": round(density_multiplier, 4), "tempo_map": [[str(beat), bpm] for beat, bpm in tempo],
         "first_seconds": first, "audio_duration_seconds": duration, "feature_cache_hit": cache_hit,
-        "timing_model_song_groups": len(model_data.get("training_song_groups", ())),
+        "timing_model_song_groups": len((model_data or {}).get("training_song_groups", ())),
         "seed": seed, "selected_candidate": number, "candidates": results,
         "simai_round_trip_passed": True, **diagnostics,
     }

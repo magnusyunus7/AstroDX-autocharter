@@ -18,7 +18,7 @@ from astrodx.when.model import fit, matching_metrics
 from .pipeline import compose
 
 
-def _partition(examples, titles):
+def _partition(examples, titles, *, minimum_training_songs=3):
     requested = {_title_key(title) for title in titles}
     eligible = [item for item in examples if _title_key(item.song) in requested]
     missing = requested - {_title_key(item.song) for item in eligible}
@@ -26,7 +26,7 @@ def _partition(examples, titles):
         raise ValueError("held-out songs missing from the paired corpus: " + ", ".join(sorted(missing)))
     held_groups = {item.group for item in eligible}
     training = [item for item in examples if item.group not in held_groups]
-    if len({item.group for item in training}) < 3:
+    if len({item.group for item in training}) < minimum_training_songs:
         raise ValueError("benchmark needs at least three other paired songs for training")
     excluded = sorted({item.song for item in examples if item.group in held_groups})
     return requested, training, excluded
@@ -90,17 +90,21 @@ def _profile(timed, duration):
                      "chords_per_five_seconds": {chord: [chords_by_bin[chord, i] for i in windows] for chord in chords}}
 
 
-def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="ffmpeg"):
+def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="ffmpeg", timing_method="trained"):
     if not corpus.is_dir():
         raise ValueError("paired corpus must be an existing directory")
+    if timing_method not in {"trained", "audio_rules"}:
+        raise ValueError("timing method must be trained or audio_rules")
     examples, _, skipped, unpaired = _examples(corpus, cache, tuple(sorted({4, 5, slot})), ffmpeg)
-    requested, training, excluded = _partition(examples, titles)
+    trained = timing_method == "trained"
+    requested, training, excluded = _partition(examples, titles, minimum_training_songs=3 if trained else 0)
     cases = _paired_charts(corpus, requested, slot)
-    model = fit(training)
+    model = fit(training) if trained else None
     songs = []
     with TemporaryDirectory() as directory:
-        model_path = Path(directory) / "model.json"
-        _write_json(model_path, model)
+        model_path = Path(directory) / "model.json" if trained else None
+        if model_path is not None:
+            _write_json(model_path, model)
         for title, audio, key, difficulty, reference in cases:
             draft = compose(
                 audio, title=title + " comparison draft", level=parse_level(difficulty.level), slot=slot,
@@ -120,7 +124,8 @@ def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="f
                 "trimmed_tail_anchors": draft.report["trimmed_tail_anchors"],
                 "simai_round_trip_passed": draft.report["simai_round_trip_passed"],
             })
-    return {"schema_version": 1, "slot": slot, "training_song_groups": model["training_song_groups"],
+    return {"schema_version": 1, "slot": slot, "timing_method": timing_method,
+            "training_song_groups": model["training_song_groups"] if model is not None else [],
             "excluded_sources": excluded, "skipped_pairs": skipped, "unpaired": unpaired, "songs": songs}
 
 
@@ -134,12 +139,13 @@ def main():
     parser.add_argument("--slot", type=int, choices=range(1, 7), default=5)
     parser.add_argument("--candidates", type=int, choices=range(1, 6), default=2)
     parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--timing-method", choices=("trained", "audio_rules"), default="trained")
     args = parser.parse_args()
     if args.out.resolve() == args.library.resolve():
         parser.error("report path must differ from the motif library")
     try:
         result = benchmark(args.corpus, args.library, args.cache, args.hold_out, slot=args.slot,
-                           candidates=args.candidates, ffmpeg=args.ffmpeg)
+                           candidates=args.candidates, ffmpeg=args.ffmpeg, timing_method=args.timing_method)
         _write_json(args.out, result)
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"Benchmark failed: {error}\n")

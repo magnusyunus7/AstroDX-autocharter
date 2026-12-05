@@ -48,6 +48,7 @@ export class GeneratePanel {
     $("g-pacing-form").reset();
     this._renderDensityRanges();
     this._info("");
+    $("g-timing-method").value = "trained";
     $("g-festival").checked = false;
     $("g-slide-patterns").checked = false;
     $("g-review-note").value = "";
@@ -61,6 +62,7 @@ export class GeneratePanel {
         this._renderDensityRanges();
         $("g-level").value = last.level;
         $("g-slot").value = String(last.slot);
+        $("g-timing-method").value = last.timing_method ?? "trained";
         $("g-festival").checked = !!last.festival;
         $("g-slide-patterns").checked = !!last.slide_patterns;
         this._summary();
@@ -137,6 +139,7 @@ export class GeneratePanel {
     const p = this.timing.project ?? this.project;
     this.project = p;
     const level = $("g-level").value, slot = +$("g-slot").value;
+    const timing_method = $("g-timing-method").value;
     const festival = $("g-festival").checked;
     const slide_patterns = $("g-slide-patterns").checked;
     const seed = reroll ? (this.seed ?? 0) + 1 : null;
@@ -144,7 +147,7 @@ export class GeneratePanel {
     this._info("Generating…");
     try {
       const density_ranges = this.densityRanges.slice();
-      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns, density_ranges });
+      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns, density_ranges, timing_method });
       if (this.project !== p) return;
       this.result = next;
       this.seed = next.seed;
@@ -197,7 +200,7 @@ export class GeneratePanel {
       const touches = report.note_types.touch ? ` · ${report.note_types.touch} touches` : "";
       const chains = this.result.festival ? " · " + (report.festival_slides || 0) + " festival slides" : "";
       const candidates = report.candidates.filter((candidate) => !candidate.error).length;
-      const warning = report.level_in_training_range ? "" : " · level outside the timing model’s training range";
+      const warning = report.level_in_training_range === false ? " · level outside the timing model’s training range" : "";
       this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${warning}`, "ok-text");
       return;
     }

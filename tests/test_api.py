@@ -162,7 +162,8 @@ def test_old_project_with_section_levels_still_loads(client, mp3):
     assert r.status_code == 200 and "section_levels" not in r.json()
 
 
-def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypatch):
+@pytest.mark.parametrize("timing_method", ["trained", "audio_rules"])
+def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypatch, timing_method):
     import io
     import zipfile
 
@@ -171,7 +172,8 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
 
     model = tmp_path / "model.json"
     library = tmp_path / "patterns.sqlite3"
-    model.touch()
+    if timing_method == "trained":
+        model.touch()
     library.touch()
     monkeypatch.setattr(config, "COMPOSER_MODEL", model)
     monkeypatch.setattr(config, "MOTIF_LIBRARY", library)
@@ -182,6 +184,7 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
         report, {"report": report, "when": {"moments": []}},
     )
     def compose_with_tempo(*args, **kwargs):
+        assert kwargs["model"] == (model if timing_method == "trained" else None)
         assert kwargs["tempo"] == [(Fraction(0), 120), (Fraction(3, 2), 90)]
         assert kwargs["density_ramps"] == [(0.5, 1.5, 0.0, 1.75)]
         return draft
@@ -196,11 +199,12 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     invalid = client.post(route, json={"density_ranges": [{**pacing, "start": 2.0}]})
     assert invalid.status_code == 422
     assert client.post(route, json={"density_ranges": [{**pacing, "finish": 2.01}]}).status_code == 422
-    generated = client.post(route, json={"level": "13+", "density_ranges": [pacing]})
+    generated = client.post(route, json={"level": "13+", "density_ranges": [pacing], "timing_method": timing_method})
     assert generated.status_code == 200, generated.text
     current = generated.json()
     assert current["notes"] == draft.preview
     assert current["density_ranges"] == [pacing]
+    assert current["timing_method"] == timing_method
     assert "trace" not in current and "maidata" not in current
     assert client.get(f"/api/projects/{pid}/generated").json() == current
     assert client.get(f"/api/projects/{pid}/generation-report").json() == draft.trace

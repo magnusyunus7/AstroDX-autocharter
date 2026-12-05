@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -33,6 +34,7 @@ class DensityRange(BaseModel):
 class GenerateIn(BaseModel):
     level: str = "13+"
     slot: int = 5
+    timing_method: Literal["trained", "audio_rules"] = "trained"
     festival: bool = False
     slide_patterns: bool = False
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
@@ -99,8 +101,11 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     library = config.FESTIVAL_LIBRARY if body.festival else config.MOTIF_LIBRARY
     if body.festival and not library.is_file():
         raise HTTPException(503, "build the festival slide motif library before enabling this option")
-    if not config.COMPOSER_MODEL.is_file() or not library.is_file():
-        raise HTTPException(503, "Phase 2 timing model and Phase 3 motif library are required")
+    if not library.is_file():
+        raise HTTPException(503, "build the motif library before generating")
+    model = config.COMPOSER_MODEL if body.timing_method == "trained" else None
+    if model is not None and not model.is_file():
+        raise HTTPException(503, "choose Audio rules or install the trained timing model")
     try:
         from astrodx.compose.pipeline import compose
         from astrodx.when.data import parse_level
@@ -111,7 +116,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     try:
         draft = compose(folder / "track.mp3", title=p.title, level=parse_level(body.level), slot=body.slot,
                         tempo=p.timing.chart_tempo(), first=p.timing.first,
-                        model=config.COMPOSER_MODEL, library=library,
+                        model=model, library=library,
                         cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0,
                         festival=body.festival, slide_patterns=body.slide_patterns,
                         density_ramps=[(item.start, item.end, item.begin, item.finish)
@@ -124,7 +129,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     stats = {"notes": draft.report["note_count"],
              "nps": draft.report["note_count"] / draft.report["audio_duration_seconds"]}
     result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level,
-              "slot": body.slot, "festival": body.festival, "slide_patterns": body.slide_patterns,
+              "slot": body.slot, "timing_method": body.timing_method, "festival": body.festival, "slide_patterns": body.slide_patterns,
               "seed": draft.report["seed"], "stats": stats,
               "density_ranges": [item.model_dump() for item in body.density_ranges],
               "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace,

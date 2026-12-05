@@ -17,6 +17,11 @@ The app listens on 127.0.0.1. Put FFmpeg and ffprobe on PATH, or set the FFMPEG
 environment variable to the FFmpeg executable used for audio processing.
 Drop in an MP3, confirm its BPM and offset, then choose a level and click
 Generate. The waveform can display the draft's timing and play hit sounds.
+Choose **Audio rules** under **Timing method** to generate with the motif library
+and a confirmed beat grid. This method uses audio attacks and musical
+subdivisions without a trained timing model. The CLI and chart benchmark
+accept the same mode with `--timing-method audio_rules`.
+
 Reroll evaluates another set of candidates. Use Export ADX to play the draft
 in AstroDX. You can save a playtest note at the current playback timestamp.
 

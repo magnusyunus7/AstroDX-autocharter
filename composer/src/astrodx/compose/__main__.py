@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--source-title", help="exclude an existing song from motif retrieval")
     parser.add_argument("--slot", type=int, choices=range(1, 7), default=5)
     parser.add_argument("--model", type=Path, default=Path("data/when-model.json"))
+    parser.add_argument("--timing-method", choices=("trained", "audio_rules"), default="trained")
     parser.add_argument("--library", type=Path)
     parser.add_argument("--slide-patterns", action="store_true", help="add continuous slides and umiyuri")
     parser.add_argument("--festival", action="store_true", help="allow occasional two-segment festival slides")
@@ -54,7 +55,7 @@ def main():
         title = args.title or args.audio.stem
         with tempfile.TemporaryDirectory() as folder:
             draft = compose(args.audio, title=title, level=parse_level(args.level), slot=args.slot, tempo=tempo,
-                            first=first, model=args.model, library=args.library,
+                            first=first, model=args.model if args.timing_method == "trained" else None, library=args.library,
                             cache=args.cache or Path(folder) / "features.npz", ffmpeg=args.ffmpeg,
                             seed=args.seed, candidates=args.candidates, source_title=args.source_title,
                             density_windows=args.density_window, density_ramps=args.density_ramp,

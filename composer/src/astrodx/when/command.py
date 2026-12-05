@@ -15,6 +15,7 @@ from .data import (GRID, TimingExample, candidate_grid, count_reference_bars, di
                    label_candidates, parse_level, read_reference)
 from .density import density_phrase, difficulty_settings, override_density
 from .model import bar_budget, evaluate, fit, keep_unedited_timing, probabilities, rank_slow_attacks, select
+from .rules import audio_rule_timing
 
 EXCLUDED = {"02.5. 舞萌中国", "25A. KALEIDXSCOPE Playlists", "legacy_maidata (DO NOT DOWNLOAD)"}
 
@@ -24,16 +25,23 @@ def _write_json(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _choose_timing(grid, model, scores, active_multiplier):
+def _timing_scores(grid, model, level):
+    if model is None:
+        return audio_rule_timing(grid, level)
+    scores = probabilities(grid, model)
+    priorities = scores if model.get("structure_only") else rank_slow_attacks(grid, scores)
+    return scores, priorities
+
+
+def _choose_timing(grid, scores, priorities, active_multiplier):
     _, offsets, budgets = bar_budget(grid, scores, active_multiplier=active_multiplier)
     reference = bar_budget(grid, scores)[2] if active_multiplier != 1.0 else None
-    priorities = scores if model.get("structure_only") else rank_slow_attacks(grid, scores)
     return select(grid, priorities, offsets, budgets, reference_budgets=reference)
 
 
 def plan_audio_timing(grid, model, level, feature_level, *, source, active_multiplier,
                       density_windows=(), density_ramps=()):
-    calibrated = "difficulty_step" in model
+    calibrated = model is not None and "difficulty_step" in model
     original = difficulty_grid(grid, feature_level) if calibrated else grid
     if not (density_windows or density_ramps):
         return _plan(original, model, level, source=source, active_multiplier=active_multiplier)
@@ -43,21 +51,21 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
     paced = replace(grid, density_scale=np.where(in_range, manual, grid.density_scale))
     if calibrated:
         paced = difficulty_grid(paced, feature_level)
-    baseline = _choose_timing(original, model, probabilities(original, model), active_multiplier)
-    selected = _choose_timing(paced, model, probabilities(paced, model), active_multiplier)
+    baseline = _choose_timing(original, *_timing_scores(original, model, level), active_multiplier)
+    selected = _choose_timing(paced, *_timing_scores(paced, model, level), active_multiplier)
     kept = keep_unedited_timing(grid.seconds, baseline, selected, in_range)
     return _plan(paced, model, level, source=source, selected=kept)
 
 
 def _plan(grid, model, level, *, source, ranking="learned", selected=None, active_multiplier=1.0) -> dict:
-    scores = probabilities(grid, model)
+    scores, priorities = _timing_scores(grid, model, level)
     bars, offsets = np.unique(grid.bars, return_index=True)
     if selected is None:
-        selected = _choose_timing(grid, model, scores, active_multiplier)
+        selected = _choose_timing(grid, scores, priorities, active_multiplier)
     budgets = np.diff(np.searchsorted(selected, np.r_[offsets, len(grid.seconds)]))
     return {
         "schema_version": 1, "source": source, "level": level,
-        "ranking": ranking, "ticks_per_beat": GRID,
+        "ranking": "audio_rules" if model is None else ranking, "ticks_per_beat": GRID,
         "bar_budgets": [{"bar": int(bar), "moments": int(count)} for bar, count in zip(bars, budgets)],
         "moments": [
             {"beat_tick": round(float(grid.beats[index]) * GRID),

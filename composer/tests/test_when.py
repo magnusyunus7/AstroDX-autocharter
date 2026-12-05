@@ -57,6 +57,21 @@ class WhenTests(unittest.TestCase):
         np.testing.assert_array_equal(rank_slow_attacks(replace(grid, density_scale=np.full(len(beats), 0.45)), scores),
                                       scores)
 
+    def test_audio_rules_scale_difficulty_and_preserve_manual_rests_without_a_model(self):
+        seconds = np.arange(128) / 16
+        grid = make_grid(seconds, bars=np.repeat(np.arange(4), 32),
+                         features=np.tile([1, 0.1, 0.6, 0.2], 32)[:, None])
+        grid = replace(grid, beats=seconds * 2, tempo_bpm=np.full(len(seconds), 120),
+                       density_scale=np.ones(len(seconds)))
+        easier = plan_audio_timing(grid, None, 10, 10, source="test", active_multiplier=1)
+        harder = plan_audio_timing(grid, None, 14, 14, source="test", active_multiplier=1)
+        rested = plan_audio_timing(grid, None, 14, 14, source="test", active_multiplier=1,
+                                  density_windows=((2.25, 4.5, 0),))
+        self.assertEqual(harder["ranking"], "audio_rules")
+        self.assertGreater(len(harder["moments"]), len(easier["moments"]))
+        self.assertFalse(any(2.25 <= moment["seconds"] < 4.5 for moment in rested["moments"]))
+        self.assertEqual([m for m in harder["moments"] if not 2.25 <= m["seconds"] < 4.5], rested["moments"])
+
     def test_reference_cannot_label_one_candidate_twice(self):
         grid = make_grid([0.1, 0.2, 0.3])
         truth = np.array([0.102, 0.105, 0.203, 0.36])
