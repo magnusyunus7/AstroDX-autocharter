@@ -574,7 +574,48 @@ def _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet):
                 yield alternative
 
 
-def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False, repeat_accents=frozenset()):
+def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                        slide_support, repeat_accents, next_anchor):
+    if len(anchors) < 3 or any(gesture["kind"] == "slide" for group in groups for gesture in group):
+        return []
+    last_slide = next((timing.audio_seconds(note.beat) for note in reversed(states[0].notes)
+                       if isinstance(note, Slide)), -float("inf"))
+    accents = []
+    for index, ((beat, seconds), group) in enumerate(zip(anchors, groups, strict=True)):
+        if beat in quiet or seconds - last_slide < 2.35 or len(group) != 1 or group[0]["kind"] != "tap":
+            continue
+        bpm = timing.chart.bpm_at(beat)
+        duration = slide_duration(QUICK_SLIDE, bpm)
+        wait = Fraction(1)
+        start = seconds + 60 / bpm
+        finish = start + float(duration) * 60 / bpm + SLIDE_HAND_RECOVERY
+        if finish > boundary or any(
+            start - HOLD_HAND_RECOVERY <= other_time < finish and (other_beat in quiet or len(other_group) == 2)
+            for (other_beat, other_time), other_group in zip(anchors, groups, strict=True)
+        ):
+            continue
+        strength = slide_support(beat, seconds, wait, duration)
+        if strength >= 0.63:
+            accents.append((strength, index, duration))
+    for _, index, duration in sorted(accents, reverse=True)[:2]:
+        tap = groups[index][0]
+        for offset in (3, -3, 2, -2):
+            variation = list(groups)
+            variation[index] = [{
+                **tap, "kind": "slide", "shape": "-", "end_ring_offset": (tap["ring_offset"] + offset) % 8,
+                "wait_ticks": motif_scale, "duration_ticks": int(duration * motif_scale),
+            }]
+            placements = _layout_candidates(
+                states, anchors, variation, timing, motif_scale, boundary, bar, quiet,
+                "accent_slide", repeat_accents=repeat_accents, next_anchor=next_anchor,
+            )
+            if placements:
+                return placements
+    return []
+
+
+def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
+            repeat_accents=frozenset(), slide_support=None):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -655,6 +696,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         groups = option["gestures_by_anchor"][:count]
         choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                                      repeat_accents=repeat_accents, next_anchor=next_anchor)
+        accent_groups = groups if choices else None
         if not choices:
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                                          "varied_repeated_taps", repeat_accents=repeat_accents, vary_repeats=True,
@@ -680,7 +722,13 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 choices = _layout_candidates(states, anchors, alternate, timing, motif_scale, boundary,
                                              bar, quiet, reason, repeat_accents=repeat_accents, next_anchor=next_anchor)
                 if choices:
+                    accent_groups = alternate
                     break
+        if accent_groups is not None and slide_support is not None:
+            accented = _place_accent_slide(states, anchors, accent_groups, timing, motif_scale, boundary, bar,
+                                           quiet, slide_support, repeat_accents, next_anchor)
+            if accented:
+                choices = accented
         if not choices:
             short = {beat for beat in forced_short_anchors(anchors, groups, motif_scale)
                      if timing.chart.bpm_at(beat) >= 120}

@@ -282,6 +282,27 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(report["placed_anchors"], 3)
         self.assertEqual(sum(isinstance(note, Slide) for note in timed.chart.notes), 2)
 
+    def test_accent_slide_keeps_timing_and_respects_quiet_cues_and_chords(self):
+        tempo = [(Fraction(0), 120)]
+        anchors = [(0, 0.0), (48, 0.5), (72, 0.75)]
+        for protected, expected in (("none", Slide), ("quiet", Tap), ("chord", Tap)):
+            with self.subTest(protected=protected):
+                tail = [tap(3), tap(5)] if protected == "chord" else [tap(3)]
+                section = window(0, anchors, [[tap(0)], [tap(2)], tail])
+                if protected == "quiet":
+                    section["phrase_by_anchor"] = ["active", "break", "active"]
+                timed, report = arrange(
+                    document(section), tempo, 0, 3,
+                    slide_support=lambda beat, *_: float(beat == 0),
+                )
+                notes = timed.chart.notes
+                self.assertIsInstance(notes[0], expected)
+                self.assertEqual({note.beat for note in notes}, {Fraction(0), Fraction(1), Fraction(3, 2)})
+                self.assertEqual(report["placed_anchors"], 3)
+                if isinstance(notes[0], Slide):
+                    self.assertEqual(notes[0].paths[0].travel_beats, Fraction(1, 2))
+                    self.assertEqual(notes[0].paths[0].segments[0].shape, "-")
+
     def test_a_slide_pair_cannot_leave_both_hands_unavailable_at_the_next_bar(self):
         left = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
                 "duration_ticks": 96, "wait_ticks": 192}

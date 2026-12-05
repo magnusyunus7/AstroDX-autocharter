@@ -130,7 +130,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                   "festival_enabled": allow_festival, "slide_patterns_enabled": allow_slide_patterns}
         try:
             timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end,
-                                         slide_patterns=allow_slide_patterns, repeat_accents=repeat_accents)
+                                         slide_patterns=allow_slide_patterns, repeat_accents=repeat_accents,
+                                         slide_support=slide_support if level >= 13 else None)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
             text = export_text(title, slot, level, timed)
