@@ -104,23 +104,26 @@ def _schedule(actions, initial_hands):
     states = [(0.0, initial_hands, ())]
     for action in actions:
         candidates = {}
+        group, opposite = action.affinity if action.affinity is not None else (None, 0)
+        replacement = Hand(action.end + action.recovery, action.destination, action.sensor)
         for total, hands, used in states:
-            assigned = {}
+            sides = (0, 1)
             if affinities:
                 assigned = {prior.affinity[0]: hand ^ prior.affinity[1] for prior, hand in used
                             if prior.affinity is not None}
-            group, opposite = action.affinity if action.affinity is not None else (None, 0)
-            sides = (assigned[group] ^ opposite,) if group in assigned else range(2)
+                if group in assigned:
+                    sides = (assigned[group] ^ opposite,)
+                assigned_key = tuple(assigned.items())
             for side in sides:
                 cost = _hand_cost(hands, action, side)
                 if cost is None:
                     continue
-                updated = _replace_hand(hands, side, action)
-                record = (total + cost, updated, used + ((action, side),))
-                key = (updated, tuple(assigned.items()), side if action.affinity is not None else None)
+                updated = (replacement, hands[1]) if side == 0 else (hands[0], replacement)
+                key = (updated, assigned_key, side if action.affinity is not None else None) if affinities else updated
+                score = total + cost
                 old = candidates.get(key)
-                if old is None or record[0] < old[0]:
-                    candidates[key] = record
+                if old is None or score < old[0]:
+                    candidates[key] = (score, updated, used + ((action, side),))
         states = sorted(candidates.values(), key=lambda item: item[0])[:HAND_BEAM]
         if not states:
             break
