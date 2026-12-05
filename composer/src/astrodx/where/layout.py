@@ -662,14 +662,20 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         if not choices:
             backups = [option["gestures_by_anchor"][:count] for option in window.get("fallbacks", ())]
             alternatives = ((backup, "alternate_motif") for backup in backups)
-            if _active_simple_slides(anchors, groups, quiet):
-                slide_backups, other_backups = [], []
+            selected_slides = _active_simple_slides(anchors, groups, quiet)
+            if selected_slides:
+                full_slide_backups, fewer_slide_backups, other_backups = [], [], []
                 for backup, reason in alternatives:
-                    bucket = slide_backups if _active_simple_slides(anchors, backup, quiet) else other_backups
-                    bucket.append((backup, reason))
+                    slides = _active_simple_slides(anchors, backup, quiet)
+                    if slides >= selected_slides:
+                        full_slide_backups.append((backup, reason))
+                    elif slides:
+                        fewer_slide_backups.append((backup, reason))
+                    else:
+                        other_backups.append((backup, reason))
                 repairs = _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet)
-                alternatives = chain(slide_backups, ((repair, "rerouted_slide") for repair in islice(repairs, 6)),
-                                     other_backups)
+                alternatives = chain(full_slide_backups, ((repair, "rerouted_slide") for repair in islice(repairs, 6)),
+                                     fewer_slide_backups, other_backups)
             for alternate, reason in alternatives:
                 choices = _layout_candidates(states, anchors, alternate, timing, motif_scale, boundary,
                                              bar, quiet, reason, repeat_accents=repeat_accents, next_anchor=next_anchor)

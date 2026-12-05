@@ -79,6 +79,8 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
             if min(before, after) >= CONTACT:
                 counts["active_chord_slots"] += 1
                 counts["active_chords"] += len(group) == 2
+            if index and index + 1 < len(anchors) and min(before, after) >= 0.24:
+                counts["spacious_slide_slots"] += 1
             counts["active_slides"] += sum(gesture["kind"] == "slide" for gesture in group)
         buttons = {(note.get("sensor_group"), note["ring_offset"]) for note in group}
         if seconds - previous_time < 0.16:
@@ -136,6 +138,9 @@ def _mix_cost(cost, level, active, counts):
     chord_target = min(counts["active_chord_slots"], chord_rate * active)
     chord_weight = max(0.15, 0.44 - 0.10 * (level - 10))
     slide_target = active * (0.18 if 12 <= level < 14 else 0.13)
+    if level >= 12:
+        # Give rhythmically spaced, audible slides room without setting a count for rests.
+        slide_target += min(0.35 * counts["spacious_slide_slots"], counts["slide_audio_support"])
     slides = counts["active_slides"]
     slide_weight = 0.43 if level >= 12 else 0.26
     cost -= chord_weight * min(counts["active_chords"], chord_target)

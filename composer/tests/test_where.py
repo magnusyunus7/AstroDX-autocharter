@@ -270,6 +270,18 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual((path.wait, path.travel_beats), (Fraction(1), Fraction(1)))
         self.assertNotEqual(path.segments[-1].end, following.button)
 
+    def test_repair_keeps_a_second_slide_before_trying_a_sparser_motif(self):
+        first = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
+                 "duration_ticks": 192, "wait_ticks": 192}
+        second = {**first, "ring_offset": 5, "end_ring_offset": 7, "duration_ticks": 96}
+        section = window(0, [(0, 0.0), (96, 1.0), (144, 1.5)],
+                         [[first], [tap(3)], [second]], span=2)
+        section["fallbacks"] = [{"gestures_by_anchor": [[tap(0)], [tap(3)], [second]]}]
+        timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 5)
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "rerouted_slide"}])
+        self.assertEqual(report["placed_anchors"], 3)
+        self.assertEqual(sum(isinstance(note, Slide) for note in timed.chart.notes), 2)
+
     def test_a_slide_pair_cannot_leave_both_hands_unavailable_at_the_next_bar(self):
         left = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
                 "duration_ticks": 96, "wait_ticks": 192}
