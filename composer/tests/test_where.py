@@ -10,8 +10,8 @@ import numpy as np
 from astrodx.chart.ir import Hold, Slide, Tap, Touch
 from astrodx.chart.maidata import read_maidata
 from astrodx.where.__main__ import export_text, pack
-from astrodx.where.layout import (Action, EMPTY_HANDS, _actions, _moment_actions, _place_extra_taps,
-                                 _schedule, arrange)
+from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _moment_actions, _place_extra_taps,
+                                 _schedule, _single_taps, arrange)
 from astrodx.where.techniques import Technique
 from astrodx.where.rules import (SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
                                  musical_end, slide_duration, slide_landing_gap)
@@ -244,6 +244,18 @@ class ArrangementTests(unittest.TestCase):
         self.assertIsInstance(timed.chart.notes[0], Slide)
         self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "alternate_motif"}])
 
+    def test_leaves_both_hands_available_for_close_hits_in_the_next_bar(self):
+        hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 192}
+        previous = window(0, [(144, 1.5)], [[hold]])
+        previous["fallbacks"] = [{"gestures_by_anchor": [[tap(0)]]}]
+        following = window(1, [(192, 2.0), (198, 2.0625)], [[tap(0)], [tap(4)]])
+
+        timed, report = arrange(document(previous, following), [(Fraction(0), 120)], 0, 4)
+
+        self.assertEqual([note.beat for note in timed.chart.notes], [3, 4, Fraction(33, 8)])
+        self.assertTrue(all(isinstance(note, Tap) for note in timed.chart.notes))
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "alternate_motif"}])
+
     def test_active_slide_fallback_preserves_the_slide_when_a_legal_route_exists(self):
         invalid = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 1, "shape": "-",
                    "duration_ticks": 192, "wait_ticks": 192}
@@ -281,6 +293,46 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "rerouted_slide"}])
         self.assertEqual(report["placed_anchors"], 3)
         self.assertEqual(sum(isinstance(note, Slide) for note in timed.chart.notes), 2)
+
+    def test_simplifying_one_slide_keeps_other_playable_gestures_and_anchors(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
+                 "duration_ticks": 96, "wait_ticks": 192}
+        blocked = {**slide, "end_ring_offset": 1, "flags": "bxB"}
+        hold = {"kind": "hold", "ring_offset": 5, "duration_ticks": 96}
+        anchors = [(0, 0), (72, 0.75), (168, 1.75)]
+        section = window(0, anchors, [[blocked], [slide], [hold]], span=2)
+        timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 4)
+        self.assertEqual([type(note) for note in timed.chart.notes], [Tap, Slide, Hold])
+        self.assertTrue(timed.chart.notes[0].brk)
+        self.assertTrue(timed.chart.notes[0].ex)
+        self.assertEqual(report["placed_anchors"], 3)
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "one_slide_to_tap"}])
+
+    def test_single_tap_fallback_searches_beyond_pads_covered_by_a_slide(self):
+        slide = Action(0.8, 1.3, 4, 6, "slide",
+                       sweep=tuple((pad, 0.94, 1.10) for pad in (4, 5, 6)))
+        incoming = Layout(hands=(Hand(0.88, 5), Hand(1.41, 6)), schedule=((slide, 1),))
+
+        placed = _single_taps(incoming, [(Fraction(2), 1.0)], 0, True, set(), frozenset())
+
+        self.assertEqual(placed.dropped, 0)
+        tap, = placed.notes
+        self.assertEqual(tap.beat, 2)
+        self.assertNotIn(tap.button, (5, 6, 7))
+        self.assertFalse(has_pad_conflict([action for action, _ in placed.schedule]))
+
+    def test_slide_fallback_prefers_the_option_that_keeps_more_playable_slides(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
+                 "duration_ticks": 96, "wait_ticks": 192}
+        blocked = {**slide, "end_ring_offset": 1}
+        anchors = [(0, 0), (72, 0.75), (168, 1.75)]
+        section = window(0, anchors, [[blocked], [blocked], [slide]], span=2)
+        section["fallbacks"] = [{"gestures_by_anchor": [[tap(2)], [tap(6)], [slide]]},
+                                {"gestures_by_anchor": [[slide], [slide], [tap(6)]]}]
+        timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 4)
+        self.assertEqual(sum(isinstance(note, Slide) for note in timed.chart.notes), 2)
+        self.assertEqual(report["placed_anchors"], 3)
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "alternate_motif"}])
 
     def test_accent_slide_keeps_timing_and_respects_quiet_cues_and_chords(self):
         tempo = [(Fraction(0), 120)]
