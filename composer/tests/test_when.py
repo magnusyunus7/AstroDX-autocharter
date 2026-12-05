@@ -40,6 +40,23 @@ class WhenTests(unittest.TestCase):
         np.testing.assert_array_equal(ranked[2:], scores[2:])
         np.testing.assert_array_equal(scores, [0.45, 0.35, 0.2, 0.2])
 
+    def test_triplet_audio_strength_guides_only_the_slow_active_grid(self):
+        phases = np.tile([0, 1 / 3, 1 / 2, 2 / 3], 3)
+        beats = np.repeat(np.arange(3), 4) + phases
+        salience = np.tile([1.0, 0.9, 0.15, 0.9], 3)
+        grid = make_grid(beats, features=salience[:, None])
+        grid = replace(grid, tempo_bpm=np.full(len(beats), 60), density_scale=np.ones(len(beats)))
+        scores = np.full(len(beats), 0.5)
+        ordinary = 0.75 * scores + 0.25 * salience
+        boosted = rank_slow_attacks(grid, scores)
+        thirds = np.isin(phases, [1 / 3, 2 / 3])
+        self.assertTrue(np.all(boosted[thirds] > ordinary[thirds]))
+        np.testing.assert_allclose(boosted[~thirds], ordinary[~thirds])
+        np.testing.assert_array_equal(rank_slow_attacks(replace(grid, tempo_bpm=np.full(len(beats), 120)), scores),
+                                      scores)
+        np.testing.assert_array_equal(rank_slow_attacks(replace(grid, density_scale=np.full(len(beats), 0.45)), scores),
+                                      scores)
+
     def test_reference_cannot_label_one_candidate_twice(self):
         grid = make_grid([0.1, 0.2, 0.3])
         truth = np.array([0.102, 0.105, 0.203, 0.36])

@@ -8,8 +8,8 @@ import numpy as np
 
 from astrodx.where.rules import CONTACT, EPSILON
 
-from .data import ATTACK_COLUMN, difficulty_grid
-from .density import ACTIVE_DENSITY, difficulty_settings
+from .data import ATTACK_COLUMN, GRID, difficulty_grid
+from .density import ACTIVE_DENSITY, _moving_mean, difficulty_settings
 
 ITERATIONS = 180
 PENALTY = 0.015
@@ -94,10 +94,26 @@ def rank_slow_attacks(grid, scores):
         return scores
     attacks = grid.features[:, ATTACK_COLUMN]
     scale = max(0.01, float(np.quantile(attacks, 0.9)))
-    salience = np.clip(attacks[eligible] / scale, 0, 1.5)
+    salience = np.clip(attacks / scale, 0, 1.5)
     ranking = scores.copy()
-    ranking[eligible] = (1 - SLOW_ATTACK_WEIGHT) * scores[eligible] + SLOW_ATTACK_WEIGHT * salience
-    return ranking
+    ranking[eligible] = (1 - SLOW_ATTACK_WEIGHT) * scores[eligible] + SLOW_ATTACK_WEIGHT * salience[eligible]
+    return ranking + _triplet_attack_bonus(grid, salience, eligible)
+
+
+def _triplet_attack_bonus(grid, salience, eligible):
+    """Favor subdivisions in thirds where nearby audio supports them over half-beats."""
+    ticks = np.rint(grid.beats * GRID).astype(int)
+    beats, beat_index = np.unique(ticks // GRID, return_inverse=True)
+    phase = ticks % GRID
+    thirds = (GRID // 3, 2 * GRID // 3)
+    accents = np.zeros((len(beats), 4))
+    for column, position in enumerate((0, *thirds, GRID // 2)):
+        matching = phase == position
+        accents[beat_index[matching], column] = salience[matching]
+    contrast = _moving_mean(accents[:, 1:3].mean(axis=1) - accents[:, 3], 1)[beat_index]
+    triplet_strength = _moving_mean(accents[:, :3].mean(axis=1), 1)[beat_index]
+    supported = eligible & np.isin(phase, thirds) & (contrast > 0.04) & (triplet_strength > 0.68)
+    return np.where(supported, 0.28 * np.clip(2 * contrast, 0, 1), 0)
 
 
 def bar_budget(grid, scores: np.ndarray, *, active_multiplier=1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
