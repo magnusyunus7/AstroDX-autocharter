@@ -192,6 +192,18 @@ class WhenTests(unittest.TestCase):
         selected = select(grid, np.array([0.1, 0.9, 0.8, 0.2]), offsets, budgets)
         np.testing.assert_array_equal(selected, [0, 3])
 
+    def test_manual_boost_only_increases_the_selected_bar_budget(self):
+        grid = make_grid(np.arange(12) / 2, bars=np.repeat(np.arange(3), 4))
+        standard = np.ones(12)
+        boosted = override_density(grid.seconds, standard, windows=[(2, 4, 2)])
+        adjusted = replace(grid, density_scale=boosted, reference_density=standard)
+        scores = np.full(12, 0.25)
+        _, offsets, budgets = bar_budget(adjusted, scores)
+        np.testing.assert_array_equal(budgets, [1, 2, 1])
+        self.assertEqual(len(select(adjusted, scores, offsets, budgets)), 4)
+        with self.assertRaises(ValueError):
+            override_density(grid.seconds, standard, windows=[(2, 4, 2.01)])
+
     def test_density_ramp_preserves_the_break_and_reaches_the_requested_scale(self):
         seconds = np.array([74, 75, 88, 90, 92, 94, 96, 98], dtype=float)
         ramp = override_density(seconds, np.ones(len(seconds)), [(75, 88, 0.08)], [(88, 96, 0.2, 1)])

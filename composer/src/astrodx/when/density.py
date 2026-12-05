@@ -146,8 +146,8 @@ def override_density(seconds, automatic, windows=(), ramps=()) -> np.ndarray:
     flat = ((start, end, scale, scale) for start, end, scale in windows)
     for start, end, begin, finish in chain(flat, ramps):
         if (not np.isfinite([start, end, begin, finish]).all()
-                or not (0 <= start < end and 0 <= begin <= 1 and 0 <= finish <= 1)):
-            raise ValueError("density overrides require 0 <= start < end and scales from 0 to 1")
+                or not (0 <= start < end and 0 <= begin <= 2 and 0 <= finish <= 2)):
+            raise ValueError("density overrides require 0 <= start < end and scales from 0 to 2")
         within = (seconds >= start) & (seconds < end)
         progress = (seconds[within] - start) / (end - start)
         density[within] = begin + (finish - begin) * progress

@@ -183,7 +183,7 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     )
     def compose_with_tempo(*args, **kwargs):
         assert kwargs["tempo"] == [(Fraction(0), 120), (Fraction(3, 2), 90)]
-        assert kwargs["density_ramps"] == [(0.5, 1.5, 0.0, 0.5)]
+        assert kwargs["density_ramps"] == [(0.5, 1.5, 0.0, 1.75)]
         return draft
 
     monkeypatch.setattr(pipeline, "compose", compose_with_tempo)
@@ -192,9 +192,10 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     timing = {"bpm": 120, "first": 0, "tempo_map": [{"beat": "0", "bpm": 120}, {"beat": "3/2", "bpm": 90}]}
     assert client.put(f"/api/projects/{pid}/timing", json=timing).status_code == 200
     route = f"/api/projects/{pid}/generate"
-    pacing = {"start": 0.5, "end": 1.5, "begin": 0.0, "finish": 0.5}
+    pacing = {"start": 0.5, "end": 1.5, "begin": 0.0, "finish": 1.75}
     invalid = client.post(route, json={"density_ranges": [{**pacing, "start": 2.0}]})
     assert invalid.status_code == 422
+    assert client.post(route, json={"density_ranges": [{**pacing, "finish": 2.01}]}).status_code == 422
     generated = client.post(route, json={"level": "13+", "density_ranges": [pacing]})
     assert generated.status_code == 200, generated.text
     current = generated.json()

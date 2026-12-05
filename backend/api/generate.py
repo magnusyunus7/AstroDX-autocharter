@@ -26,8 +26,8 @@ LEVELS = ("10", "10+", "11", "11+", "12", "12+", "13", "13+", "14", "14+", "15")
 class DensityRange(BaseModel):
     start: float = Field(ge=0, allow_inf_nan=False)
     end: float = Field(gt=0, allow_inf_nan=False)
-    begin: float = Field(ge=0, le=1)
-    finish: float = Field(ge=0, le=1)
+    begin: float = Field(ge=0, le=2)
+    finish: float = Field(ge=0, le=2)
 
 
 class GenerateIn(BaseModel):
