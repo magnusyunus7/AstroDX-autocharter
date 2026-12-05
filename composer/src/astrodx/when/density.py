@@ -6,6 +6,7 @@ import numpy as np
 
 BREAK_FACTOR = 0.45
 DEEP_BREAK_FACTOR = 0.28
+SPARSE_REST_FACTOR = 0.18
 MIN_BREAK_SECONDS = 2.5
 ACTIVE_DENSITY = 0.95
 
@@ -112,10 +113,20 @@ def break_density(frames, rms, bass, onset=None) -> np.ndarray:
     quiet = (energy < 0.90) & (low < 0.70)
     for start, end in _quiet_runs(quiet, step, MIN_BREAK_SECONDS):
         quiet_seconds = (end - start) * step
+        bass_level = np.median(low[start:end])
         deep = (attacks is not None and frames[start] - frames[0] >= 24
-                and quiet_seconds >= 5 and np.median(low[start:end]) < 0.55)
+                and quiet_seconds >= 5 and bass_level < 0.55)
+        long_early_rest = (attacks is not None and not deep
+                           and quiet_seconds >= 8 and bass_level < 0.45)
         floor = DEEP_BREAK_FACTOR if deep else BREAK_FACTOR
-        density[start:end] = np.minimum(density[start:end], floor)
+        rest_floor = DEEP_BREAK_FACTOR if long_early_rest else floor
+        density[start:end] = np.minimum(density[start:end], rest_floor)
+        if deep or long_early_rest:
+            # A melody can remain audible while both the bass and sustained energy recede.
+            sparse = (low[start:end] < 0.50) & (energy[start:end] < 0.78)
+            for left, right in _quiet_runs(sparse, step, 3.0):
+                middle = slice(start + left, start + right)
+                density[middle] = np.minimum(density[middle], SPARSE_REST_FACTOR)
         if quiet_seconds < 4.0:
             continue
         # A melodic build can recover overall energy before its drop. Ease

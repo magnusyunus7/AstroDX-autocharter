@@ -5,7 +5,7 @@ from fractions import Fraction
 import numpy as np
 
 from astrodx.when.data import CandidateGrid, TimingExample, _timeline, count_reference_bars, difficulty_grid, label_candidates
-from astrodx.when.density import (BREAK_FACTOR, active_density_multiplier, break_density,
+from astrodx.when.density import (BREAK_FACTOR, SPARSE_REST_FACTOR, active_density_multiplier, break_density,
                                   difficulty_settings, override_density, timing_feature_level)
 from astrodx.when.command import plan_audio_timing
 from astrodx.when.model import (bar_budget, evaluate, fit, keep_unedited_timing, matching_metrics,
@@ -179,6 +179,20 @@ class WhenTests(unittest.TestCase):
         self.assertEqual(scale[500], 1)
         self.assertEqual(scale[1000], BREAK_FACTOR)
         self.assertEqual(scale[1450], 1)
+
+    def test_bass_light_early_rest_stays_sparse_under_an_audible_melody(self):
+        frames = np.arange(0, 40, 0.01)
+        intro = frames < 14
+        silent = frames < 1.5
+        rms = np.where(silent, 0.0, np.where(intro, 0.71, 1.0))
+        bass = np.where(silent, 0.0, np.where(intro, 0.35, 1.0))
+        onset = np.where(silent, 0.0, np.where(intro, 0.82, 1.0))
+
+        scale = break_density(frames, rms, bass, onset)
+
+        self.assertEqual(scale[50], 0.0)
+        self.assertEqual(scale[800], SPARSE_REST_FACTOR)
+        self.assertEqual(scale[1900], 1.0)
 
     def test_break_exit_rebuilds_gradually_and_allows_a_strong_drop(self):
         frames = np.arange(3000) / 100
