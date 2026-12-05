@@ -18,7 +18,7 @@ from astrodx.when.command import plan_audio_timing
 from astrodx.when.data import candidate_grid
 from astrodx.when.density import difficulty_settings
 from astrodx.where.__main__ import export_text
-from astrodx.where.layout import arrange, check_retrieved_motifs
+from astrodx.where.layout import arrange, motif_window_checker
 from astrodx.where.rules import musical_end
 
 from .accents import BreakAccents, SlideAccents
@@ -116,10 +116,12 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     )
     driving_ticks = frozenset(moment["beat_tick"] for moment in when["moments"] if accents.driving(moment["seconds"]))
     modes = _candidate_modes(candidates, festival, slide_patterns)
-    alternatives = {enabled: retrieve(library, when, excluded=excluded_sources, top=16, festival=enabled, tempo=tempo)
-                    for enabled in dict.fromkeys(mode[0] for mode in modes)}
-    for retrieval in alternatives.values():
-        check_retrieved_motifs(retrieval, tempo, first)
+    check_window = motif_window_checker(tempo, first)
+    alternatives = {
+        enabled: retrieve(library, when, excluded=excluded_sources, top=16, festival=enabled, tempo=tempo,
+                          check_window=check_window)
+        for enabled in dict.fromkeys(mode[0] for mode in modes)
+    }
     results = []
     best = None
     for number, (allow_festival, allow_slide_patterns) in enumerate(modes):

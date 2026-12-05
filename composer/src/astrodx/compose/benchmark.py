@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import math
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -65,20 +65,29 @@ def _profile(timed, duration):
     notes = [note for note in timed.chart.notes if 0 <= times[note.beat] < duration]
     kinds = Counter()
     by_kind_and_bin = Counter()
+    contacts_by_beat = defaultdict(list)
     for note in notes:
         kind = type(note).__name__.lower()
         kinds[kind] += 1
+        contacts_by_beat[note.beat].append(kind)
         by_kind_and_bin[kind, int(times[note.beat] // 5)] += 1
     shapes = Counter(segment.shape for note in notes if isinstance(note, Slide)
                      for path in note.paths for segment in path.segments)
-    beats = Counter(note.beat for note in notes)
-    anchors = sorted(times[beat] for beat in beats)
+    chords = Counter()
+    chords_by_bin = Counter()
+    for beat, contacts in contacts_by_beat.items():
+        if len(contacts) > 1:
+            chord = "+".join(sorted(contacts))
+            chords[chord] += 1
+            chords_by_bin[chord, int(times[beat] // 5)] += 1
+    anchors = sorted(times[beat] for beat in contacts_by_beat)
     bins = Counter(int(seconds // 5) for seconds in anchors)
     windows = range(math.ceil(duration / 5))
     return anchors, {"anchors": len(anchors), "notes": dict(kinds), "slide_shapes": dict(shapes),
-                     "chords": sum(count > 1 for count in beats.values()),
+                     "chords": sum(chords.values()), "chord_types": dict(chords),
                      "anchors_per_five_seconds": [bins[i] for i in windows],
-                     "notes_per_five_seconds": {kind: [by_kind_and_bin[kind, i] for i in windows] for kind in kinds}}
+                     "notes_per_five_seconds": {kind: [by_kind_and_bin[kind, i] for i in windows] for kind in kinds},
+                     "chords_per_five_seconds": {chord: [chords_by_bin[chord, i] for i in windows] for chord in chords}}
 
 
 def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="ffmpeg"):

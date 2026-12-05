@@ -7,7 +7,7 @@ from functools import cached_property, lru_cache
 from itertools import chain, groupby, islice
 from math import dist, isfinite
 
-from astrodx.chart.ir import ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, valid_grand_v
+from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, valid_grand_v
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.motifs import MIRROR, SIMPLE_SLIDES
 
@@ -373,16 +373,17 @@ def _slide_spans(note, timing):
     return not (path.segments[0].length is None and path.travel_beats == QUICK_SLIDE and total_span > 3)
 
 
-def check_retrieved_motifs(retrieval, tempo, first):
-    """Check whether each motif can be scheduled by itself at the destination tempo."""
+def motif_window_checker(tempo, first, motif_scale=GRID):
+    """Annotate supplied motifs and report whether any playable hold or slide fits."""
     timing = _LayoutTiming(ChartData(tempo, []), first, {})
-    anchor_scale = retrieval["when_ticks_per_beat"]
-    motif_scale = retrieval["motif_ticks_per_beat"]
-    for window in retrieval["windows"]:
-        anchors = [(Fraction(row["beat_tick"], anchor_scale), row["seconds"]) for row in window["anchors"]]
-        for motif in window["alternatives"]:
+
+    def check(motifs, anchors, anchor_scale):
+        moments = [(Fraction(row["beat_tick"], anchor_scale), row["seconds"]) for row in anchors]
+        has_playable_sustain = False
+        for motif in motifs:
             try:
-                notes = _make_notes(anchors, motif["gestures_by_anchor"], motif_scale, 0, 1, timing, False, frozenset())
+                notes = _make_notes(moments, motif["gestures_by_anchor"], motif_scale, 0, 1, timing,
+                                    False, frozenset())
             except ValueError:
                 motif["playable_on_its_own"] = False
                 continue
@@ -391,6 +392,16 @@ def check_retrieved_motifs(retrieval, tempo, first):
                 actions = _actions(notes, timing)
                 playable = not has_pad_conflict(actions) and bool(_schedule(actions, EMPTY_HANDS))
             motif["playable_on_its_own"] = playable
+            has_playable_sustain |= playable and any(isinstance(note, (Hold, Slide)) for note in notes)
+        return has_playable_sustain
+
+    return check
+
+
+def check_retrieved_motifs(retrieval, tempo, first):
+    check = motif_window_checker(tempo, first, retrieval["motif_ticks_per_beat"])
+    for window in retrieval["windows"]:
+        check(window["alternatives"], window["anchors"], retrieval["when_ticks_per_beat"])
 
 
 def _place_extra_taps(notes, technique, timing):

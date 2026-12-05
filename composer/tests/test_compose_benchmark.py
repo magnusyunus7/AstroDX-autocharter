@@ -2,7 +2,7 @@ import unittest
 from fractions import Fraction
 from types import SimpleNamespace
 
-from astrodx.chart.ir import ChartData, Hold, Tap, Touch
+from astrodx.chart.ir import ChartData, Hold, Path, Segment, Slide, Tap, Touch
 from astrodx.chart.maidata import TimedChart
 from astrodx.compose.benchmark import _partition, _profile
 
@@ -19,6 +19,17 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(profile["chords"], 1)
         self.assertEqual(profile["anchors_per_five_seconds"], [1, 1])
         self.assertEqual(profile["notes_per_five_seconds"], {"tap": [1, 0], "touch": [1, 0], "hold": [0, 1]})
+
+    def test_paired_slides_and_hold_slide_chords_keep_distinct_patterns(self):
+        route = Path((Segment("-", 4, length=Fraction(1, 2)),))
+        timed = TimedChart(ChartData([(Fraction(0), 120)], [
+            Slide(Fraction(0), 1, (route,)), Slide(Fraction(0), 6, (route,)),
+            Slide(Fraction(10), 1, (route,)), Hold(Fraction(10), 2, Fraction(1)),
+        ]), 0.0, {})
+        _, profile = _profile(timed, 10)
+
+        self.assertEqual(profile["chord_types"], {"slide+slide": 1, "hold+slide": 1})
+        self.assertEqual(profile["chords_per_five_seconds"], {"slide+slide": [1, 0], "hold+slide": [0, 1]})
 
     def test_holdout_excludes_all_versions_in_the_same_song_group(self):
         examples = [SimpleNamespace(song=title, group=group) for title, group in [

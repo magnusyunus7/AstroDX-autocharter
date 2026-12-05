@@ -200,7 +200,13 @@ def _half_time_motifs(lookup, offsets, top):
             }
 
 
-def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=()) -> dict:
+def _has_playable_touch_passage(motifs):
+    return any(motif["playable_on_its_own"] and sum(
+        gesture["kind"] == "touch" for group in motif["gestures_by_anchor"] for gesture in group
+    ) >= 4 for motif in motifs)
+
+
+def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=(), check_window=None) -> dict:
     level = float(plan["level"])
     if not math.isfinite(level) or level <= 0:
         raise ValueError("expected a positive finite WHEN difficulty")
@@ -226,6 +232,7 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
             anchors = bars[bar]
             picks = []
             span = 1
+            checked = False
             if anchors:
                 offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
                                 for x in anchors)
@@ -240,12 +247,21 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
                     next_anchors = anchors + bars[bar + 1]
                     combined_offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
                                              for x in next_anchors)
-                    picks = lookup.find(2, combined_offsets, top)
-                    if picks:
-                        anchors = next_anchors
-                        span = 2
+                    longer = lookup.find(2, combined_offsets, top)
+                    if longer:
+                        checked = check_window is not None
+                        if checked:
+                            has_sustain = check_window(longer, next_anchors, input_scale)
+                            if not has_sustain and not _has_playable_touch_passage(longer):
+                                shorter = lookup.find(1, offsets, top)
+                                if check_window(shorter, anchors, input_scale):
+                                    picks = shorter
+                        if not picks:
+                            picks, anchors, span = longer, next_anchors, 2
                 if not picks:
                     picks = lookup.find(1, offsets, top)
+            if check_window is not None and picks and not checked:
+                check_window(picks, anchors, input_scale)
             status = "matched" if picks else ("timing_only" if anchors else "rest")
             counts[f"{status}_windows"] += 1
             if picks:

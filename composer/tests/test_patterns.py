@@ -7,6 +7,7 @@ from astrodx.chart.ir import ChartData, Hold, Path as SlidePath, Segment, Slide,
 from astrodx.patterns.library import mine
 from astrodx.patterns.motifs import BAR_TICKS, Gesture, extract_motifs
 from astrodx.patterns.retrieve import fits_window, retrieve
+from astrodx.where.layout import motif_window_checker
 
 
 def chart(*notes):
@@ -120,6 +121,54 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(first["alternatives"][0]["family"], "hold")
             self.assertEqual(second["anchors"], plan["moments"][2:])
             self.assertEqual(second["status"], "timing_only")
+
+    def test_two_bar_clash_exposes_a_playable_single_bar_sustain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "maidata.txt").write_text(
+                "&title=Reference\n&lv_5=13+\n&inote_5=(120){4}1h[4:1],4,,,1-4[4:1],,4,,\nE\n",
+                encoding="utf-8",
+            )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Unseen song")
+            plan["bar_budgets"][1]["moments"] = 2
+            plan["moments"] += [{"beat_tick": 192, "seconds": 2.0}, {"beat_tick": 288, "seconds": 3.0}]
+            original = retrieve(library, plan)
+            self.assertEqual(original["windows"][0]["span_bars"], 2)
+            tempo = [(Fraction(0), 120)]
+            assess = motif_window_checker(tempo, 0)
+
+            long_window = original["windows"][0]
+            self.assertFalse(assess(long_window["alternatives"], long_window["anchors"], 48))
+            changed = retrieve(library, plan, tempo=tempo, check_window=assess)
+            first, second = changed["windows"]
+            self.assertEqual(first["span_bars"], 1)
+            self.assertEqual(first["alternatives"][0]["family"], "hold")
+            self.assertTrue(first["alternatives"][0]["playable_on_its_own"])
+            self.assertEqual(first["anchors"] + second["anchors"], plan["moments"])
+
+    def test_playable_two_bar_touch_passage_keeps_its_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for title, body in (
+                ("Short hold", "1h[4:1],4,,,"),
+                ("Touch passage", "E1/E5,E3/E7,,,E1/E5,E3/E7,,,"),
+            ):
+                folder = root / title
+                folder.mkdir()
+                (folder / "maidata.txt").write_text(
+                    f"&title={title}\n&lv_5=13+\n&inote_5=(120){{4}}{body}\nE\n", encoding="utf-8",
+                )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Unseen song")
+            plan["bar_budgets"][1]["moments"] = 2
+            plan["moments"] += [{"beat_tick": 192, "seconds": 2.0}, {"beat_tick": 240, "seconds": 2.5}]
+            tempo = [(Fraction(0), 120)]
+            window, = retrieve(library, plan, tempo=tempo, check_window=motif_window_checker(tempo, 0))["windows"]
+            self.assertEqual(window["span_bars"], 2)
+            self.assertTrue(window["alternatives"][0]["playable_on_its_own"])
 
     def test_festival_motifs_require_opt_in_and_keep_a_starter_alternative(self):
         with tempfile.TemporaryDirectory() as directory:
