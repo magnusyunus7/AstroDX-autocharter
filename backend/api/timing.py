@@ -27,8 +27,8 @@ def _checked_timing(body: TimingIn, duration: float) -> Timing:
     if body.first >= duration:
         raise ValueError(f"offset {body.first:.3f}s is past the end of the song")
     if body.tempo_map is None:
-        if body.bpm <= 10 or body.first < 0:
-            raise ValueError("constant timing requires BPM above 10 and a nonnegative offset")
+        if body.bpm <= 10:
+            raise ValueError("constant timing requires BPM above 10")
         return Timing(bpm=round(body.bpm, 4), first=round(body.first, 4), confirmed=body.confirmed)
 
     previous = None

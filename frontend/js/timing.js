@@ -163,8 +163,7 @@ export class TimingControls {
     if (this.tempoMap) {
       if (t >= dur) return;
     } else {
-      // With constant timing, keep the anchor inside the song by wrapping bars.
-      if (t < 0) t += Math.ceil(-t / this.bar) * this.bar;
+      // When dragging past the audio end, keep the equivalent downbeat in range.
       if (t >= dur) t -= Math.min(Math.floor(t / this.bar), 1 + Math.floor((t - dur) / this.bar)) * this.bar;
     }
     this.first = Math.round(t * 10000) / 10000;
@@ -264,7 +263,7 @@ export class TimingControls {
     this.importError = "";
     this._resetTempoForm();
     this.bpm = map[0].bpm;
-    this.tempoMap = map.length > 1 || this.first < 0 || this.bpm <= 10 ? map : null;
+    this.tempoMap = map.length > 1 || this.bpm <= 10 ? map : null;
     this._refresh();
   }
 
@@ -371,8 +370,6 @@ export class TimingControls {
     }
     this.grid = tempoGrid(this.bpm, this.first, this.tempoMap, BEATS_PER_BAR);
     const mapped = !!this.tempoMap;
-    if (mapped) first.removeAttribute("min");
-    else first.min = "0";
     for (const id of ["t-bpm", "t-x2", "t-half", "t-tap"]) $(id).disabled = mapped;
     $("t-detect").disabled = mapped || !!this.detecting;
     $("bpm-chips").hidden = mapped;
