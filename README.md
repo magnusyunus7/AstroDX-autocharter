@@ -100,7 +100,9 @@ Use scales from 0 to 2 and times in seconds from the song start.
 Use paired songs with `track.mp3` and `maidata.txt`. The benchmark excludes
 the named songs and any versions in their song groups from both timing
 training and motif retrieval. Its JSON report compares hit timing,
-five-second pacing by note and chord type, including paired slides, plus slide shapes.
+five-second pacing by note and chord type, and slide shapes. Paired-slide
+metrics count how many authored pair starts align within 50 ms with a
+generated pair, and how many align with any generated hit.
 
 ~~~text
 python -m astrodx.compose.benchmark path/to/paired-songs --library composer/data/maisquared-patterns.sqlite3 --cache composer/data/when-features --out chart-benchmark.json --hold-out "Last Samurai" --hold-out "Restricted Access"

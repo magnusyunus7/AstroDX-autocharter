@@ -30,6 +30,7 @@ class BenchmarkTests(unittest.TestCase):
 
         self.assertEqual(profile["chord_types"], {"slide+slide": 1, "hold+slide": 1})
         self.assertEqual(profile["chords_per_five_seconds"], {"slide+slide": [1, 0], "hold+slide": [0, 1]})
+        self.assertEqual(profile["paired_slide_head_seconds"], [0.0])
 
     def test_holdout_excludes_all_versions_in_the_same_song_group(self):
         examples = [SimpleNamespace(song=title, group=group) for title, group in [

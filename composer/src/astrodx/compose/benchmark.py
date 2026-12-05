@@ -81,10 +81,13 @@ def _profile(timed, duration):
             chords[chord] += 1
             chords_by_bin[chord, int(times[beat] // 5)] += 1
     anchors = sorted(times[beat] for beat in contacts_by_beat)
+    paired_slide_heads = sorted(times[beat] for beat, contacts in contacts_by_beat.items()
+                                if contacts == ["slide", "slide"])
     bins = Counter(int(seconds // 5) for seconds in anchors)
     windows = range(math.ceil(duration / 5))
     return anchors, {"anchors": len(anchors), "notes": dict(kinds), "slide_shapes": dict(shapes),
                      "chords": sum(chords.values()), "chord_types": dict(chords),
+                     "paired_slide_head_seconds": paired_slide_heads,
                      "anchors_per_five_seconds": [bins[i] for i in windows],
                      "notes_per_five_seconds": {kind: [by_kind_and_bin[kind, i] for i in windows] for kind in kinds},
                      "chords_per_five_seconds": {chord: [chords_by_bin[chord, i] for i in windows] for chord in chords}}
@@ -117,9 +120,15 @@ def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="f
             duration = draft.report["audio_duration_seconds"]
             ref_times, ref_profile = _profile(reference, duration)
             draft_times, draft_profile = _profile(generated, duration)
+            ref_pairs = ref_profile["paired_slide_head_seconds"]
+            draft_pairs = draft_profile["paired_slide_head_seconds"]
             songs.append({
                 "title": title, "level": difficulty.level, "reference": ref_profile, "draft": draft_profile,
                 "timing_at_50ms": matching_metrics(draft_times, ref_times),
+                "paired_slides_at_50ms": {
+                    **matching_metrics(draft_pairs, ref_pairs),
+                    "reference_with_any_draft_anchor": matching_metrics(draft_times, ref_pairs)["matches"],
+                },
                 "requested_anchors": draft.report["requested_anchors"],
                 "trimmed_tail_anchors": draft.report["trimmed_tail_anchors"],
                 "simai_round_trip_passed": draft.report["simai_round_trip_passed"],
