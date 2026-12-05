@@ -48,7 +48,7 @@ export class GeneratePanel {
     $("g-pacing-form").reset();
     this._renderDensityRanges();
     this._info("");
-    $("g-timing-method").value = "trained";
+    $("g-timing-method").value = "auto";
     $("g-festival").checked = false;
     $("g-slide-patterns").checked = false;
     $("g-review-note").value = "";
@@ -62,7 +62,7 @@ export class GeneratePanel {
         this._renderDensityRanges();
         $("g-level").value = last.level;
         $("g-slot").value = String(last.slot);
-        $("g-timing-method").value = last.timing_method ?? "trained";
+        $("g-timing-method").value = last.timing_method ?? "auto";
         $("g-festival").checked = !!last.festival;
         $("g-slide-patterns").checked = !!last.slide_patterns;
         this._summary();
@@ -201,7 +201,9 @@ export class GeneratePanel {
       const chains = this.result.festival ? " · " + (report.festival_slides || 0) + " festival slides" : "";
       const candidates = report.candidates.filter((candidate) => !candidate.error).length;
       const warning = report.level_in_training_range === false ? " · level outside the timing model’s training range" : "";
-      this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${warning}`, "ok-text");
+      const method = report.timing_method === "audio_rules" ? " · audio rules" :
+        report.timing_method === "trained" ? " · trained timing" : "";
+      this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${method}${warning}`, "ok-text");
       return;
     }
     const slotName = { 4: "Expert", 5: "Master", 6: "Re:Master" }[this.result.slot];

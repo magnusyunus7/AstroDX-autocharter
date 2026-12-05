@@ -17,22 +17,28 @@ The app listens on 127.0.0.1. Put FFmpeg and ffprobe on PATH, or set the FFMPEG
 environment variable to the FFmpeg executable used for audio processing.
 Drop in an MP3, confirm its BPM and offset, then choose a level and click
 Generate. The waveform can display the draft's timing and play hit sounds.
-Choose **Audio rules** under **Timing method** to generate with the motif library
-and a confirmed beat grid. This method uses audio attacks and musical
-subdivisions without a trained timing model. The CLI and chart benchmark
-accept the same mode with `--timing-method audio_rules`.
+Leave **Timing method** on **Automatic** to use a trained model when installed
+or fall back to audio rules. Choose **Audio rules** to use audio attacks and
+musical subdivisions every time. Both methods use the motif library and
+confirmed beat grid. The CLI and chart benchmark accept
+`--timing-method audio_rules`.
 
 Reroll evaluates another set of candidates. Use Export ADX to play the draft
 in AstroDX. You can save a playtest note at the current playback timestamp.
 
 ## Local models and pattern data
 
-The built artifacts belong outside Git. From the repo root, regenerate them
-from your own paired song samples and maidata corpus:
+The built artifacts belong outside Git. Build the motif library from your own
+maidata corpus. Run this from the repo root.
+
+~~~text
+python -m astrodx.patterns mine data/maisquared --library composer/data/maisquared-patterns.sqlite3
+~~~
+
+If you have paired audio and charts, you can also train a timing model.
 
 ~~~text
 python -m astrodx.when.command benchmark path/to/paired-songs --cache composer/data/when-features --out composer/data/when-benchmark.json --model composer/data/when-model.json --slot 4 --slot 5
-python -m astrodx.patterns mine data/maisquared --library composer/data/maisquared-patterns.sqlite3
 ~~~
 
 Set ASTRODX_WHEN_MODEL or ASTRODX_MOTIF_LIBRARY to override those paths.

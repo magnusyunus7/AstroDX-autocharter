@@ -34,7 +34,7 @@ class DensityRange(BaseModel):
 class GenerateIn(BaseModel):
     level: str = "13+"
     slot: int = 5
-    timing_method: Literal["trained", "audio_rules"] = "trained"
+    timing_method: Literal["auto", "trained", "audio_rules"] = "auto"
     festival: bool = False
     slide_patterns: bool = False
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
@@ -103,9 +103,12 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
         raise HTTPException(503, "build the festival slide motif library before enabling this option")
     if not library.is_file():
         raise HTTPException(503, "build the motif library before generating")
-    model = config.COMPOSER_MODEL if body.timing_method == "trained" else None
-    if model is not None and not model.is_file():
-        raise HTTPException(503, "choose Audio rules or install the trained timing model")
+    model = None
+    if body.timing_method != "audio_rules":
+        if config.COMPOSER_MODEL.is_file():
+            model = config.COMPOSER_MODEL
+        elif body.timing_method == "trained":
+            raise HTTPException(503, "choose Automatic or Audio rules, or install the trained timing model")
     try:
         from astrodx.compose.pipeline import compose
         from astrodx.when.data import parse_level
