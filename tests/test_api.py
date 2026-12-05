@@ -233,6 +233,13 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
         assert bundle.read("Preview test/maidata.txt").decode("utf-8") == draft.text
         assert bundle.read("Preview test/track.mp3") == mp3.read_bytes()
 
+    assert client.patch(f"/api/projects/{pid}", json={"artist": "音楽家 / Composer"}).status_code == 200
+    updated = client.get(f"/api/projects/{pid}/export.adx")
+    assert updated.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(updated.content)) as bundle:
+        expected = draft.text.replace("&title=Preview test\n", "&title=Preview test\n&artist=音楽家 / Composer\n")
+        assert bundle.read("Preview test/maidata.txt").decode("utf-8") == expected
+
     assert client.put(f"/api/projects/{pid}/timing", json={**timing, "first": 0.125}).status_code == 200
     assert client.get(f"/api/projects/{pid}/generated").json() is None
     stale = client.get(f"/api/projects/{pid}/export.adx")

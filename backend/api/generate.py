@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from backend import config, storage
 from backend.api.projects import get_project_or_404
-from backend.export.astrodx import export_level, safe_name
+from backend.export.astrodx import export_level, safe_name, with_artist
 
 router = APIRouter(tags=["generate"])
 SLOTS = {4: "Expert", 5: "Master", 6: "Re:Master"}
@@ -186,7 +186,7 @@ def _export(pid, extension):
         with tempfile.NamedTemporaryFile(suffix=extension, delete=False) as handle:
             path = Path(handle.name)
         try:
-            pack(path, title, folder / "track.mp3", result["maidata"],
+            pack(path, title, folder / "track.mp3", with_artist(result["maidata"], p.artist),
                  folder / p.jacket if p.jacket else None)
         except BaseException:
             path.unlink(missing_ok=True)
@@ -195,7 +195,8 @@ def _export(pid, extension):
                             background=BackgroundTask(path.unlink, missing_ok=True))
     if not (folder / "maidata.txt").is_file():
         raise HTTPException(404, "generate a chart first")
-    paths = export_level(config.EXPORTS_DIR, p.title, (folder / "maidata.txt").read_text(encoding="utf-8"),
+    text = with_artist((folder / "maidata.txt").read_text(encoding="utf-8"), p.artist)
+    paths = export_level(config.EXPORTS_DIR, p.title, text,
                          folder / "track.mp3", folder / p.jacket if p.jacket else None)
     return FileResponse(paths["zip"], media_type="application/zip", filename=safe_name(p.title) + extension)
 

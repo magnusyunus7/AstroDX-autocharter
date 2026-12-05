@@ -14,6 +14,23 @@ def safe_name(s: str, fallback: str = "untitled") -> str:
     return s[:80] or fallback
 
 
+def with_artist(maidata_text: str, artist: str) -> str:
+    """Apply the current project credit without rewriting the chart body."""
+    artist = " ".join(artist.splitlines()).strip()
+    if not artist:
+        return maidata_text
+    bom = "\ufeff" if maidata_text.startswith("\ufeff") else ""
+    chart = maidata_text[len(bom):]
+    field = f"&artist={artist}"
+    updated, replaced = re.subn(r"^&artist=[^\r\n]*", lambda _: field, chart, count=1, flags=re.MULTILINE)
+    if replaced:
+        return bom + updated
+    title = re.match(r"&title=[^\r\n]*(\r?\n)", chart)
+    if title:
+        return bom + title[0] + field + title[1] + chart[title.end():]
+    return bom + field + "\n" + chart
+
+
 def export_level(out_dir: Path | str, title: str, maidata_text: str,
                  track_mp3: Path | str, jacket: Path | str | None = None,
                  make_zip: bool = True) -> dict[str, Path]:
