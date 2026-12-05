@@ -1,5 +1,7 @@
 import unittest
+from fractions import Fraction
 
+from astrodx.where.layout import check_retrieved_motifs
 from astrodx.what.select import Directive, select_patterns
 
 
@@ -71,6 +73,24 @@ class WhatTests(unittest.TestCase):
         quiet = select_patterns(plan, [Directive(0, 2, "break")], slide_support=support)
         self.assertEqual(quiet["windows"][0]["selected"]["motif_id"], 1)
         self.assertEqual(calls, [])
+
+    def test_a_playable_touch_motif_outweighs_a_clashing_slide_before_layout(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
+                 "duration_ticks": 96, "wait_ticks": 192}
+        clashing = candidate(1, [[slide], [tap(3)]])
+        touch = {"kind": "touch", "ring_offset": 0, "sensor_group": "C"}
+        playable = candidate(2, [[tap(0)], [touch]], 0.05)
+        section = window(0, [(0, 0), (72, 0.75)], [clashing, playable])
+        plan = retrieval(section)
+        check_retrieved_motifs(plan, [(Fraction(0), 120)], 0)
+        self.assertFalse(clashing["playable_on_its_own"])
+        self.assertTrue(playable["playable_on_its_own"])
+
+        chosen = select_patterns(plan)["windows"][0]
+
+        self.assertEqual(chosen["selected"]["motif_id"], 2)
+        self.assertEqual(chosen["anchors"], section["anchors"])
+        self.assertEqual([option["motif_id"] for option in chosen["fallbacks"]], [1])
 
     def test_audible_hold_can_win_in_an_active_passage(self):
         basic = candidate(1, [[tap(0)], [tap(2)]])

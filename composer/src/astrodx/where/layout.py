@@ -360,6 +360,26 @@ def _slide_spans(note, timing):
     return not (path.segments[0].length is None and path.travel_beats == QUICK_SLIDE and total_span > 3)
 
 
+def check_retrieved_motifs(retrieval, tempo, first):
+    """Check whether each motif can be scheduled by itself at the destination tempo."""
+    timing = TimedChart(ChartData(tempo, []), first, {})
+    anchor_scale = retrieval["when_ticks_per_beat"]
+    motif_scale = retrieval["motif_ticks_per_beat"]
+    for window in retrieval["windows"]:
+        anchors = [(Fraction(row["beat_tick"], anchor_scale), row["seconds"]) for row in window["anchors"]]
+        for motif in window["alternatives"]:
+            try:
+                notes = _make_notes(anchors, motif["gestures_by_anchor"], motif_scale, 0, 1, timing, False, frozenset())
+            except ValueError:
+                motif["playable_on_its_own"] = False
+                continue
+            playable = all(_slide_spans(note, timing) for note in notes)
+            if playable:
+                actions = _actions(notes, timing)
+                playable = not has_pad_conflict(actions) and bool(_schedule(actions, EMPTY_HANDS))
+            motif["playable_on_its_own"] = playable
+
+
 def _place_extra_taps(notes, technique, timing):
     """Move optional taps to reachable pads away from the active slide route."""
     fixed = [note for note in notes if note.beat in technique.beats]

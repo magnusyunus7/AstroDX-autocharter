@@ -11,6 +11,7 @@ from astrodx.where.rules import CONTACT
 PHRASES = ("break", "pre-drop", "active")
 BEAM_WIDTH = 8
 SLIDE_AUDIO_WEIGHT = 0.55
+MOTIF_ADAPTATION_COST = 1.25
 TURN_ACCENT_MIN_GAP = 0.15
 
 
@@ -128,6 +129,8 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost -= 0.30 * min(1.0, counts["turning_audio_support"])
     cost -= 0.65 * min(1.6, counts["hold_audio_support"])
     cost = _mix_cost(cost, target_level, active, counts)
+    if motif.get("playable_on_its_own") is False:
+        cost += MOTIF_ADAPTATION_COST
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts))
 
 
