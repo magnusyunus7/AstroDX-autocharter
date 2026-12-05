@@ -270,13 +270,46 @@ class ArrangementTests(unittest.TestCase):
                 anchors = [(bar * 192 + i * 48, bar * 2 + i * 0.5) for i in range(4)]
                 section = window(bar, anchors, impossible)
                 section["fallbacks"] = [{"gestures_by_anchor": groups} for groups in options]
-                timed, report = arrange(document(initial, section), [(Fraction(0), 120)], 0, 26)
+                accents = frozenset(Fraction(4 * bar + i) for i in (1, 2))
+                timed, report = arrange(document(initial, section), [(Fraction(0), 120)], 0, 26,
+                                        repeat_accents=accents)
                 first_fallback_note = next(note for note in timed.chart.notes if note.beat == 4 * bar)
                 self.assertEqual(bool(first_fallback_note.brk), expect_repeat)
                 self.assertEqual(report["recent_movement_reuses"], int(expect_repeat and bar == 1))
                 self.assertEqual(report["placed_anchors"], 8)
                 self.assertEqual(report["simplified_contacts"], 0)
                 self.assertEqual(report["adjustments"], [{"bar": bar, "reason": "alternate_motif"}])
+
+    def test_recent_motif_varies_only_an_unprotected_interior_tap(self):
+        primary = [[tap(0)], [{**tap(2), "flags": "x"}], [tap(3)], [tap(5)]]
+        invalid = [[{"kind": "hold", "ring_offset": 0, "duration_ticks": 1536}], *primary[1:]]
+        initial = window(0, [(i * 48, i * 0.5) for i in range(4)], primary)
+        anchors = [(192 + i * 48, 2 + i * 0.5) for i in range(4)]
+
+        def direction(notes):
+            taps = [note.button for note in notes]
+            steps = tuple((b - a) % 8 for a, b in zip(taps, taps[1:]))
+            return min(steps, tuple(-step % 8 for step in steps))
+
+        for use_fallback in (False, True):
+            for protect_tap in (False, True):
+                with self.subTest(fallback=use_fallback, protected=protect_tap):
+                    section = window(1, anchors, invalid if use_fallback else primary)
+                    if use_fallback:
+                        section["fallbacks"] = [{"gestures_by_anchor": primary}]
+                    accents = frozenset({Fraction(6)}) if protect_tap else frozenset()
+                    timed, report = arrange(document(initial, section), [(Fraction(0), 120)], 0, 5,
+                                            repeat_accents=accents)
+                    notes = timed.chart.notes
+                    self.assertEqual([note.beat for note in notes], list(range(8)))
+                    self.assertEqual(report["note_types"], {"tap": 8})
+                    self.assertTrue(notes[5].ex)
+                    self.assertEqual(direction(notes[:4]) == direction(notes[4:]), protect_tap)
+                    self.assertEqual(report["varied_recent_motifs"], int(not protect_tap))
+                    self.assertEqual(report["recent_movement_reuses"], int(protect_tap))
+                    self.assertEqual(report["simplified_contacts"], 0)
+                    if use_fallback:
+                        self.assertEqual(report["adjustments"], [{"bar": 1, "reason": "alternate_motif"}])
 
     def test_leaves_both_hands_available_for_close_hits_in_the_next_bar(self):
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 192}

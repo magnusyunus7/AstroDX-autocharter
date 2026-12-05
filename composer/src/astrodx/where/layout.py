@@ -22,6 +22,8 @@ TRAVEL_PER_BUTTON = 0.012
 GRAND_V_MIN_TRAVEL_SECONDS = 0.27
 LAYOUT_BEAM = 4
 HAND_BEAM = 4
+MOTIF_VARIATION_LIMIT = 8
+MOTIF_VARIATION_EXTRA_COST = 0.25
 
 
 @dataclass(frozen=True)
@@ -718,6 +720,22 @@ def _simplified_contacts(windows, notes, adjustments, scale):
     return lost
 
 
+def _tap_variations(anchors, groups, repeat_accents):
+    """Move one plain interior tap, keeping chords, sustains and accents intact."""
+    for index, (beat, _) in enumerate(anchors[1:-1], 1):
+        group = groups[index]
+        if len(group) != 1 or group[0]["kind"] != "tap" or group[0].get("flags") or beat in repeat_accents:
+            continue
+        tap = group[0]
+        nearby = {note["ring_offset"] for row in (groups[index - 1], groups[index + 1]) for note in row}
+        for step in (1, -1, 2, -2):
+            lane = (tap["ring_offset"] + step) % 8
+            if lane not in nearby:
+                alternate = list(groups)
+                alternate[index] = [{**tap, "ring_offset": lane}]
+                yield alternate
+
+
 def _single_slide_to_tap_alternatives(anchors, groups, quiet):
     """Keep a motif's rhythm and other gestures when one slide has to go."""
     for index, ((beat, _), group) in enumerate(zip(anchors, groups, strict=True)):
@@ -813,6 +831,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     requested = 0
     recent_motifs = []
     recent_movement_reuses = 0
+    varied_recent_motifs = 0
     minimum_bar = 0
     last_technique = {name: -float("inf") for name in ("continuous", "umiyuri")}
     windows = plan["windows"]
@@ -892,6 +911,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                                      repeat_accents=repeat_accents, next_anchors=next_anchors)
         accent_groups = groups if choices else None
+        accent_adjustment = None
         short = set()
         if not choices:
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
@@ -927,10 +947,25 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 choices = _layout_candidates(states, anchors, alternate, timing, motif_scale, boundary,
                                              bar, quiet, reason, repeat_accents=repeat_accents, next_anchors=next_anchors)
                 if choices:
-                    accent_groups = alternate
+                    accent_groups, accent_adjustment = alternate, reason
                     break
         if track_movement and accent_groups is not None:
             key = movement_signature(accent_groups)
+            if recent_uses[key]:
+                variants = ((movement_signature(item), item)
+                            for item in _tap_variations(anchors, accent_groups, repeat_accents))
+                fresh = ((signature, item) for signature, item in variants if not recent_uses[signature])
+                for signature, alternate in islice(fresh, MOTIF_VARIATION_LIMIT):
+                    varied = _layout_candidates(
+                        states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,
+                        accent_adjustment or "varied_recent_motif", repeat_accents=repeat_accents,
+                        next_anchors=next_anchors,
+                    )
+                    if (varied and varied[0].dropped <= choices[0].dropped
+                            and varied[0].cost <= choices[0].cost + MOTIF_VARIATION_EXTRA_COST):
+                        key, accent_groups, choices = signature, alternate, varied
+                        varied_recent_motifs += 1
+                        break
             recent_movement_reuses += int(recent_uses[key] > 0)
             recent_motifs.append((bar + span, key))
         if accent_groups is not None and slide_support is not None:
@@ -955,7 +990,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         "requested_anchors": requested, "placed_anchors": placed, "note_count": len(chart.notes),
         "trimmed_tail_anchors": trimmed, "audible_cutoff_seconds": round(cutoff, 6),
         "simplified_contacts": _simplified_contacts(windows, chart.notes, best.adjustments, scale),
-        "recent_movement_reuses": recent_movement_reuses,
+        "recent_movement_reuses": recent_movement_reuses, "varied_recent_motifs": varied_recent_motifs,
         "note_types": dict(Counter(type(note).__name__.lower() for note in chart.notes)),
         "festival_slides": sum(isinstance(note, Slide) and len(note.paths[0].segments) == 2
                                  for note in chart.notes),
