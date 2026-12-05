@@ -1,5 +1,6 @@
 """Choose motifs across phrases with a bounded beam search."""
 
+import json
 import math
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -13,6 +14,8 @@ BEAM_WIDTH = 8
 SLIDE_AUDIO_WEIGHT = 0.55
 MOTIF_ADAPTATION_COST = 1.25
 TURN_ACCENT_MIN_GAP = 0.15
+PATTERN_MEMORY_BARS = 10
+PATTERN_REUSE_COST = 0.17
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,7 @@ class Choice:
     cost: float
     rate: float
     metrics: dict
+    pattern: str | None = None
 
     @property
     def festival(self):
@@ -47,6 +51,7 @@ class State:
     previous: Choice | None
     run: int
     next_festival_bar: int = 0
+    recent_patterns: tuple[tuple[int, str], ...] = ()
 
 
 def phrase_at(anchor, directives, fallback="active"):
@@ -138,7 +143,15 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
         cost += 0.33 * max(0, counts["driving_touches"] - 0.30 * driving)
     if motif.get("playable_on_its_own") is False:
         cost += MOTIF_ADAPTATION_COST
-    return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts))
+    pattern = None
+    if active >= 4 and active == len(anchors):
+        # Library gestures are already normalized for rotation and mirroring.
+        # Source timing and note flags can differ while the movement is the same.
+        pattern = json.dumps([
+            [{key: value for key, value in gesture.items() if key != "flags"} for gesture in group]
+            for group in groups
+        ], sort_keys=True, separators=(",", ":"))
+    return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts), pattern)
 
 
 def _mix_cost(cost, level, active, counts):
@@ -169,11 +182,12 @@ def _transition(previous, current, run, same_phrase):
     return repeat + 0.30 * max(0, abs(previous.rate - current.rate) - 0.18)
 
 
-def _metrics(sequence):
+def _metrics(sequence, windows):
     metrics = Counter()
     last = None
     run = 0
-    for choice in sequence:
+    last_pattern_end = {}
+    for choice, window in zip(sequence, windows, strict=True):
         if choice is None:
             last, run = None, 0
             continue
@@ -181,6 +195,11 @@ def _metrics(sequence):
         run = run + 1 if last == identifier else 1
         last = identifier
         metrics["repetitions_after_two"] += int(run > 2)
+        if choice.pattern is not None:
+            start = window["start_bar"]
+            last_end = last_pattern_end.get(choice.pattern)
+            metrics["recent_pattern_reuses"] += int(last_end is not None and start - last_end < PATTERN_MEMORY_BARS)
+            last_pattern_end[choice.pattern] = start + window["span_bars"]
         metrics.update(choice.metrics)
     return dict(metrics)
 
@@ -212,27 +231,34 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, 
     previous_context, previous_end = (), None
     for window, options, context in zip(windows, candidates, contexts, strict=True):
         if not options:
-            beam = [State(state.cost, state.indices + (-1,), None, 0, state.next_festival_bar)
+            beam = [replace(state, indices=state.indices + (-1,), previous=None, run=0)
                     for state in beam]
             previous_context, previous_end = (), None
             continue
         adjacent = previous_end == window["start_bar"]
         same_phrase = adjacent and previous_context[-1] == context[0]
         next_states = {}
+        end_bar = window["start_bar"] + window["span_bars"]
         for state in beam:
             previous = state.previous if adjacent else None
+            recent = tuple(entry for entry in state.recent_patterns if
+                           window["start_bar"] - entry[0] < PATTERN_MEMORY_BARS)
+            uses = Counter(pattern for _, pattern in recent)
             for index, option in enumerate(options):
                 if option.festival and window["start_bar"] < state.next_festival_bar:
                     continue
-                next_bar = (window["start_bar"] + window["span_bars"] + 2
-                            if option.festival else state.next_festival_bar)
+                next_bar = end_bar + 2 if option.festival else state.next_festival_bar
                 repeated = previous is not None and previous.motif["motif_id"] == option.motif["motif_id"]
                 run = state.run + 1 if repeated else 1
                 cost = state.cost + option.cost + _transition(previous, option, run, same_phrase)
-                key = (index, run, next_bar)
+                history = recent
+                if option.pattern is not None:
+                    cost += PATTERN_REUSE_COST * uses[option.pattern]
+                    history += ((end_bar, option.pattern),)
+                key = (index, run, next_bar, history)
                 old = next_states.get(key)
                 if old is None or cost < old.cost:
-                    next_states[key] = State(cost, state.indices + (index,), option, run, next_bar)
+                    next_states[key] = State(cost, state.indices + (index,), option, run, next_bar, history)
         beam = sorted(next_states.values(), key=lambda state: (state.cost, state.indices))[:BEAM_WIDTH]
         previous_context, previous_end = context, window["start_bar"] + window["span_bars"]
 
@@ -241,8 +267,8 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, 
     return {
         "schema_version": 1, "source": retrieval["source"], "level": level,
         "when_ticks_per_beat": when_scale, "motif_ticks_per_beat": motif_scale,
-        "metrics": {"retrieval_first": _metrics(options[0] if options else None for options in candidates),
-                    "selected": _metrics(choices)},
+        "metrics": {"retrieval_first": _metrics((options[0] if options else None for options in candidates), windows),
+                    "selected": _metrics(choices, windows)},
         "windows": [
             {"start_bar": window["start_bar"], "span_bars": window["span_bars"], "status": window["status"],
              "anchors": window["anchors"], "phrase_by_anchor": list(context),

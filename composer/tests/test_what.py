@@ -163,3 +163,20 @@ class WhatTests(unittest.TestCase):
         metrics = result["metrics"]
         self.assertEqual(metrics["retrieval_first"]["repetitions_after_two"], 3)
         self.assertEqual(metrics["selected"]["repetitions_after_two"], 0)
+
+    def test_recent_movement_is_varied_even_when_motif_ids_and_flags_differ(self):
+        first = candidate(1, [[tap(0)], [tap(2)], [tap(3)], [tap(5)]])
+        repeated = candidate(2, [[{**tap(0), "flags": "b"}], [tap(2)], [tap(3)], [tap(5)]])
+        different = candidate(3, [[tap(0)], [tap(3)], [tap(2)], [tap(5)]], 0.03)
+
+        def passage(bar, options):
+            anchors = [(bar * 192 + i * 48, bar * 2 + i * 0.5) for i in range(4)]
+            return window(bar, anchors, options)
+
+        windows = [passage(0, [first]), passage(2, [repeated, different]),
+                   passage(14, [repeated, different])]
+        report = select_patterns(retrieval(*windows))
+        self.assertEqual([w["selected"]["motif_id"] for w in report["windows"]], [1, 3, 2])
+        self.assertEqual(report["metrics"]["retrieval_first"]["recent_pattern_reuses"], 1)
+        self.assertEqual(report["metrics"]["selected"]["recent_pattern_reuses"], 0)
+        self.assertEqual([w["anchors"] for w in report["windows"]], [w["anchors"] for w in windows])
