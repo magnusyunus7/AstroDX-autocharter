@@ -408,6 +408,27 @@ class ArrangementTests(unittest.TestCase):
             self.assertEqual(has_pad_conflict((slide, Action(half_beat, half_beat + 0.1, 7, 7, "tap"))),
                              bpm > 160)
 
+    def test_crossing_tempo_change_uses_landing_clearance_and_head_duration(self):
+        source = (
+            "&first=0.125\n"
+            "&inote_5=(120){4}1-5[4:1]/7h[2:1],(180){4},,,,\nE\n"
+        )
+        document = read_maidata(source)
+        timed = document.parse(document.difficulties[0])
+        exported = read_maidata(export_text("Crossing a tempo change", 5, 13.5, timed))
+        decoded = exported.parse(exported.difficulties[0])
+        self.assertEqual(decoded.chart.tempo, timed.chart.tempo)
+        hold = next(note for note in decoded.chart.notes if isinstance(note, Hold))
+        slide = next(note for note in decoded.chart.notes if isinstance(note, Slide))
+        hold_action, = _moment_actions(hold, decoded)
+        _, slide_action = _moment_actions(slide, decoded)
+        self.assertAlmostEqual(hold_action.end, 1.125)
+        self.assertAlmostEqual(slide_action.start, 0.625)
+        self.assertAlmostEqual(slide_action.end, 1.125)
+        self.assertAlmostEqual(slide_action.pad_gap, 60 / 180)
+        self.assertTrue(has_pad_conflict((slide_action, Action(1.4, 1.5, 4, 4, "tap"))))
+        self.assertFalse(has_pad_conflict((slide_action, Action(1.5, 1.6, 4, 4, "tap"))))
+
     def test_a_pair_cannot_follow_a_slide_without_hand_recovery(self):
         slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
                  "duration_ticks": 96, "wait_ticks": 192}

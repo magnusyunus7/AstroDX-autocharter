@@ -1,7 +1,10 @@
 """Typed entry point for reading and verifying one maidata difficulty."""
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
+from itertools import pairwise
 from math import isfinite
 
 from .ir import ChartData, same_notes
@@ -47,6 +50,21 @@ class TimedChart:
     def audio_seconds(self, beat: Fraction) -> float:
         """Map chart beats to the audio timeline using &first and the tempo map."""
         return (self.first or 0.0) + self.chart.seconds(beat)
+
+    @cached_property
+    def _tempo_audio_times(self) -> tuple[float, ...]:
+        origin = self.first or 0.0
+        times = [origin]
+        elapsed = 0.0
+        for (beat, bpm), (next_beat, _) in pairwise(self.chart.tempo):
+            elapsed += float(next_beat - beat) * 60.0 / bpm
+            times.append(origin + elapsed)
+        return tuple(times)
+
+    def bpm_at_audio_time(self, seconds: float) -> float:
+        """Return the tempo in effect at this point on the audio timeline."""
+        index = max(0, bisect_right(self._tempo_audio_times, seconds) - 1)
+        return self.chart.tempo[index][1]
 
     def roundtrip(self) -> str:
         """Export the supported event semantics and verify the result."""

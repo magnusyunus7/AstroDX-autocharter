@@ -211,11 +211,14 @@ def _moment_actions(note, timing):
             turn = travel + float(first.length) * seconds_per_beat
             entry, exit = max(travel, turn - CONTACT / 2), min(finish, turn + CONTACT / 2)
         waypoint = (first.end - 1, entry, exit)
+    # The note's Simai duration uses its head BPM. Clearance applies on the
+    # chart grid at the landing, which can be in a different tempo segment.
+    landing_gap = slide_landing_gap(timing.bpm_at_audio_time(finish + EPSILON))
     if travel - start < CONTACT:
         return [Action(start, max(start + CONTACT, finish), source, destination, "slide", SLIDE_HAND_RECOVERY,
-                       slide_landing_gap(bpm), waypoint, sweep=sweep, touch_sweep=touch_sweep)]
+                       landing_gap, waypoint, sweep=sweep, touch_sweep=touch_sweep)]
     return [Action(start, start + CONTACT, source, source, "star"),
-            Action(travel, finish, source, destination, "slide", SLIDE_HAND_RECOVERY, slide_landing_gap(bpm),
+            Action(travel, finish, source, destination, "slide", SLIDE_HAND_RECOVERY, landing_gap,
                    waypoint, sweep=sweep, touch_sweep=touch_sweep)]
 
 
