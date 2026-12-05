@@ -3,7 +3,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from astrodx.chart.ir import ChartData, Tap
+from astrodx.chart.ir import ChartData, Path, Segment, Slide, Tap
 from astrodx.chart.maidata import TimedChart
 from astrodx.compose.accents import BreakAccents, SlideAccents
 from astrodx.when.density import break_density
@@ -68,3 +68,33 @@ class OpeningAndAccentTests(unittest.TestCase):
         self.assertTrue(result.chart.notes[0].brk)
         self.assertFalse(result.chart.notes[1].brk)
         self.assertTrue(result.chart.notes[1].ex)
+
+    def test_breaks_need_bass_and_onset_on_the_same_attack(self):
+        frames = np.arange(400) / 100
+        onset = np.full(400, 0.05)
+        onset[10:45] = 1.0
+        onset[97] = onset[149] = 0.8
+        mel = np.zeros((400, 80))
+        mel[103, :7] = mel[150, :7] = 1.0
+        accents = BreakAccents(frames, onset, mel)
+
+        self.assertTrue(accents.supports(1.0))
+        self.assertFalse(accents.supports_break(1.0))
+        self.assertTrue(accents.supports_break(1.5))
+
+    def test_break_filter_checks_each_slide_landing_and_keeps_each_path(self):
+        frames = np.arange(400) / 100
+        onset = np.full(400, 0.05)
+        onset[100] = 1.0
+        first = Path((Segment("-", 3, length=Fraction(1, 2)),), brk=True)
+        second = Path((Segment("-", 5, length=Fraction(1)),), brk=True)
+        slide = Slide(Fraction(0), 1, (first, second))
+        timed = TimedChart(ChartData([(Fraction(0), 120)], [slide]), 0, {})
+
+        result, removed = BreakAccents(frames, onset, np.zeros((400, 80))).filter(timed)
+
+        self.assertEqual(removed, 1)
+        kept, = result.chart.notes
+        self.assertEqual(kept.paths[0].segments, first.segments)
+        self.assertFalse(kept.paths[0].brk)
+        self.assertEqual(kept.paths[1], second)

@@ -11,6 +11,7 @@ from astrodx.chart.maidata import TimedChart
 from astrodx.when.density import _moving_mean
 
 ATTACK_SAMPLE_SECONDS = 0.12
+BREAK_PEAK_ALIGNMENT_SECONDS = 0.020
 
 
 def _local_peak(frames, signal, seconds):
@@ -93,27 +94,44 @@ class BreakAccents:
 
     def supports_repeat(self, seconds):
         """A repeated lane should sit on a distinct attack in the local phrase."""
+        peak = _local_peak(self.frames, self.onset, seconds)
+        return self.supports(seconds) and self._stands_out(seconds, peak)
+
+    def _stands_out(self, seconds, peak):
         left, right = np.searchsorted(self.frames, [seconds - 0.12, seconds + 0.12])
         local = self.frames[left:right]
         surroundings = self.onset[left:right][np.abs(local - seconds) >= 0.05]
-        peak = _local_peak(self.frames, self.onset, seconds)
-        return (len(surroundings) > 0 and self.supports(seconds)
-                and peak > 1.45 * float(np.quantile(surroundings, 0.65)))
+        return len(surroundings) > 0 and peak > 1.45 * float(np.quantile(surroundings, 0.65))
+
+    def supports_break(self, seconds):
+        """A BREAK follows a shared bass attack or an unusually clear accent."""
+        left, right = np.searchsorted(self.frames, [seconds - 0.035, seconds + 0.035])
+        frames = self.frames[left:right]
+        onset = self.onset[left:right]
+        broad = frames[onset > self.onset_floor]
+        bass = frames[self.bass[left:right] >= self.bass_floor]
+        if len(broad) and len(bass) and np.any(np.abs(broad[:, None] - bass) <= BREAK_PEAK_ALIGNMENT_SECONDS):
+            return True
+        peak = float(onset.max(initial=0))
+        return peak > self.strong_onset and self._stands_out(seconds, peak)
 
     def filter(self, timed):
         notes = []
         removed = 0
         for note in timed.chart.notes:
             start = timed.audio_seconds(note.beat)
-            if getattr(note, "brk", False) and not self.supports(start):
+            if getattr(note, "brk", False) and not self.supports_break(start):
                 note = replace(note, brk=False)
                 removed += 1
-            if isinstance(note, Slide) and note.paths[0].brk:
-                path = note.paths[0]
-                length = path.wait + path.travel_beats
-                landing = start + float(length) * 60 / timed.chart.bpm_at(note.beat)
-                if not self.supports(landing):
-                    note = replace(note, paths=(replace(path, brk=False),))
-                    removed += 1
+            if isinstance(note, Slide) and any(path.brk for path in note.paths):
+                seconds_per_beat = 60 / timed.chart.bpm_at(note.beat)
+                paths = []
+                for path in note.paths:
+                    landing = start + float(path.wait + path.travel_beats) * seconds_per_beat
+                    if path.brk and not self.supports_break(landing):
+                        path = replace(path, brk=False)
+                        removed += 1
+                    paths.append(path)
+                note = replace(note, paths=tuple(paths))
             notes.append(note)
         return TimedChart(ChartData(timed.chart.tempo, notes).canonical(), timed.first, timed.issues), removed
