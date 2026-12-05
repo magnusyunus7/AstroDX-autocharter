@@ -159,6 +159,26 @@ def select(grid, ranking: np.ndarray, offsets, budgets, *, reference_budgets=Non
     return indices
 
 
+def _fits_contacts(seconds, kept, position, index):
+    nearby = kept[max(0, position - 2):position] + [index] + kept[position:position + 2]
+    return all(seconds[c] - seconds[a] >= CONTACT - EPSILON for a, c in zip(nearby, nearby[2:]))
+
+
+def keep_unedited_timing(seconds, original, edited, in_range):
+    """Keep the original hits outside edited ranges, including at shared bar boundaries."""
+    protected = original[~in_range[original]]
+    changes = edited[in_range[edited]]
+    combined = np.sort(np.r_[protected, changes])
+    if not np.any(seconds[combined[2:]] - seconds[combined[:-2]] < CONTACT - EPSILON):
+        return combined
+    kept = protected.tolist()
+    for index in changes:
+        position = bisect_left(kept, index)
+        if _fits_contacts(seconds, kept, position, index):
+            kept.insert(position, index)
+    return np.asarray(kept, dtype=np.int64)
+
+
 def _repair_contact_clusters(grid, indices, ranking, active, offsets, ends):
     """Replace hits that would make both hands unavailable for a third hit."""
     kept = []
@@ -183,8 +203,7 @@ def _repair_contact_clusters(grid, indices, ranking, active, offsets, ends):
             position = bisect_left(kept, index)
             if position < len(kept) and kept[position] == index:
                 continue
-            nearby = kept[max(0, position - 2):position] + [index] + kept[position:position + 2]
-            if any(seconds[c] - seconds[a] < CONTACT - EPSILON for a, c in zip(nearby, nearby[2:])):
+            if not _fits_contacts(seconds, kept, position, index):
                 continue
             kept.insert(position, index)
             vacancies[key] -= 1

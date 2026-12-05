@@ -7,7 +7,9 @@ import numpy as np
 from astrodx.when.data import CandidateGrid, TimingExample, _timeline, count_reference_bars, difficulty_grid, label_candidates
 from astrodx.when.density import (BREAK_FACTOR, active_density_multiplier, break_density,
                                   difficulty_settings, override_density, timing_feature_level)
-from astrodx.when.model import bar_budget, evaluate, fit, matching_metrics, probabilities, rank_slow_attacks, select
+from astrodx.when.command import plan_audio_timing
+from astrodx.when.model import (bar_budget, evaluate, fit, keep_unedited_timing, matching_metrics,
+                                probabilities, rank_slow_attacks, select)
 
 
 def make_grid(times, bars=None, features=None):
@@ -191,6 +193,29 @@ class WhenTests(unittest.TestCase):
         _, offsets, budgets = bar_budget(grid, np.ones(4))
         selected = select(grid, np.array([0.1, 0.9, 0.8, 0.2]), offsets, budgets)
         np.testing.assert_array_equal(selected, [0, 3])
+
+    def test_edit_keeps_the_original_taps_outside_its_range_in_the_same_bar(self):
+        seconds = np.arange(6) * 0.25
+        grid = make_grid(seconds, features=[[0.75], [0.55], [0.45], [0.4], [0.65], [0.7]])
+        grid = replace(grid, density_scale=np.ones(len(seconds)))
+        model = {"version": 1, "mean": [0.5], "scale": [0.25], "weights": [1], "bias": 0}
+        baseline = plan_audio_timing(grid, model, 13.5, 13.5, source="test", active_multiplier=1)
+        paced = plan_audio_timing(
+            grid, model, 13.5, 13.5, source="test", active_multiplier=1, density_windows=((0.25, 0.75, 2),),
+        )
+        baseline_times = {moment["seconds"] for moment in baseline["moments"]}
+        paced_times = {moment["seconds"] for moment in paced["moments"]}
+        self.assertEqual({t for t in paced_times if not 0.25 <= t < 0.75},
+                         {t for t in baseline_times if not 0.25 <= t < 0.75})
+        self.assertIn(0.25, paced_times)
+        self.assertGreater(len(paced_times), len(baseline_times))
+
+    def test_edit_cannot_displace_outside_hits_to_resolve_a_three_hand_boundary(self):
+        seconds = np.array([0.0, 0.03, 0.06, 0.2])
+        original = np.array([0, 2])
+        edited = np.array([1, 3])
+        protected = keep_unedited_timing(seconds, original, edited, np.array([False, True, False, True]))
+        np.testing.assert_array_equal(protected, [0, 2, 3])
 
     def test_manual_boost_only_increases_the_selected_bar_budget(self):
         grid = make_grid(np.arange(12) / 2, bars=np.repeat(np.arange(3), 4))

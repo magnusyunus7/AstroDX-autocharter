@@ -76,7 +76,8 @@ python -m astrodx.compose track.mp3 --level 13+ --maidata maidata.txt --out repo
 
 In the browser, open **Phrase pacing** to keep a timed break sparse or ramp
 the density into a busier passage. Use up to 200% to ask for more hits in a
-range. Generate to apply the ranges.
+range. Generate to apply the ranges. The timing plan keeps its original hits
+outside those ranges.
 
 Use --bpm and --first for a manually verified constant tempo. Add
 --density-window START END SCALE to keep a passage sparse, or

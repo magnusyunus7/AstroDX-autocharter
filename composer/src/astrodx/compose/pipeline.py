@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
 from itertools import groupby
@@ -14,9 +14,9 @@ from astrodx.audio.command import build_features
 from astrodx.chart.ir import Hold, Slide, Touch
 from astrodx.patterns.retrieve import retrieve
 from astrodx.what.select import phrase_at, select_patterns
-from astrodx.when.command import _plan
-from astrodx.when.data import candidate_grid, difficulty_grid
-from astrodx.when.density import difficulty_settings, override_density
+from astrodx.when.command import plan_audio_timing
+from astrodx.when.data import candidate_grid
+from astrodx.when.density import difficulty_settings
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange
 from astrodx.where.rules import musical_end
@@ -105,12 +105,10 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
     slide_support = lru_cache(maxsize=8192)(slide_accents.score)
     hold_support = lru_cache(maxsize=8192)(slide_accents.hold_score)
-    if density_windows or density_ramps:
-        adjusted = override_density(grid.seconds, grid.density_scale, density_windows, density_ramps)
-        grid = replace(grid, density_scale=adjusted)
-    if "difficulty_step" in model_data:
-        grid = difficulty_grid(grid, feature_level)
-    when = _plan(grid, model_data, level, source=source_title or title, active_multiplier=density_multiplier)
+    when = plan_audio_timing(
+        grid, model_data, level, feature_level, source=source_title or title, active_multiplier=density_multiplier,
+        density_windows=density_windows, density_ramps=density_ramps,
+    )
     repeat_accents = frozenset(
         Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
         if phrase_at(moment, phrases) == "active"
