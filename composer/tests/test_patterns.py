@@ -101,6 +101,26 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(rest["anchors"], [])
             self.assertEqual(retrieve(library, plan, ["Another Song"])["windows"][0]["status"], "timing_only")
 
+    def test_failed_two_bar_match_still_searches_with_only_the_first_bar_anchors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "maidata.txt").write_text(
+                "&title=Reference\n&lv_5=13+\n&inote_5=(120){4}1h[4:1],4,,,\nE\n",
+                encoding="utf-8",
+            )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Unseen song")
+            plan["bar_budgets"][1]["moments"] = 1
+            plan["moments"].append({"beat_tick": 192, "seconds": 2.0})
+
+            first, second = retrieve(library, plan)["windows"]
+
+            self.assertEqual(first["anchors"], plan["moments"][:2])
+            self.assertEqual(first["alternatives"][0]["family"], "hold")
+            self.assertEqual(second["anchors"], plan["moments"][2:])
+            self.assertEqual(second["status"], "timing_only")
+
     def test_festival_motifs_require_opt_in_and_keep_a_starter_alternative(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

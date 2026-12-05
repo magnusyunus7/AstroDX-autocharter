@@ -238,9 +238,9 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
                         picks = (lookup.find(1, offsets, remaining) if remaining else []) + faster
                 if not picks and i + 1 < len(starts) and starts[i + 1] == bar + 1 and bars[bar + 1]:
                     next_anchors = anchors + bars[bar + 1]
-                    offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
-                                    for x in next_anchors)
-                    picks = lookup.find(2, offsets, top)
+                    combined_offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
+                                             for x in next_anchors)
+                    picks = lookup.find(2, combined_offsets, top)
                     if picks:
                         anchors = next_anchors
                         span = 2
