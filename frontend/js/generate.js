@@ -16,6 +16,7 @@ export class GeneratePanel {
     this.project = null;
     this.result = null;
     this.seed = null;
+    this.densityRanges = [];
     this.showNotes = true;
     this.hitSounds = false;
     this.hitVolume = 0.5;
@@ -28,6 +29,13 @@ export class GeneratePanel {
     $("g-generate").onclick = () => this.generate();
     $("g-reroll").onclick = () => this.generate({ reroll: true });
     $("g-review-save").onclick = () => this.saveFeedback();
+    $("g-pacing-form").onsubmit = (event) => { event.preventDefault(); this.addDensityRange(); };
+    for (const button of document.querySelectorAll("[data-pacing-playhead]")) {
+      button.onclick = () => {
+        const end = Math.floor((this.project?.duration ?? 0) * 1000) / 1000;
+        $(button.dataset.pacingPlayhead).value = Math.min(end, Math.max(0, this.player.time)).toFixed(3);
+      };
+    }
     $("show-notes").onchange = (e) => { this.showNotes = e.target.checked; this.tl.draw(); };
     $("hit-sounds").onchange = (e) => { this.hitSounds = e.target.checked; if (!this.hitSounds) this._cancel(); };
   }
@@ -36,6 +44,9 @@ export class GeneratePanel {
     this.project = project;
     this.result = null;
     this.seed = null;
+    this.densityRanges = [];
+    $("g-pacing-form").reset();
+    this._renderDensityRanges();
     this._info("");
     $("g-festival").checked = false;
     $("g-slide-patterns").checked = false;
@@ -46,6 +57,8 @@ export class GeneratePanel {
       if (last && this.project === project) {
         this.result = last;
         this.seed = last.seed;
+        this.densityRanges = last.density_ranges ?? [];
+        this._renderDensityRanges();
         $("g-level").value = last.level;
         $("g-slot").value = String(last.slot);
         $("g-festival").checked = !!last.festival;
@@ -85,6 +98,41 @@ export class GeneratePanel {
     if (!ok && !this.result) this._info("Confirm the timing to generate a chart.");
   }
 
+  addDensityRange() {
+    const value = (name) => $("g-pacing-" + name).valueAsNumber;
+    const start = value("start"), end = value("end");
+    const begin = value("begin") / 100, finish = value("finish") / 100;
+    if (!(0 <= start && start < end && end <= this.project.duration)) {
+      $("g-pacing-status").textContent = "Enter a start and a later end inside the song.";
+      return;
+    }
+    this.densityRanges.push({ start, end, begin, finish });
+    this._renderDensityRanges("Generate to apply the new range.");
+  }
+
+  _renderDensityRanges(status = "") {
+    const rows = this.densityRanges.map(({ start, end, begin, finish }, index) => {
+      const row = document.createElement("li");
+      const label = document.createElement("span");
+      const density = (x) => Math.round(100 * x) + "%";
+      label.textContent = fmtTime(start) + "–" + fmtTime(end) + " · " +
+        (begin === finish ? density(begin) : density(begin) + " → " + density(finish));
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "small-btn";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove density range starting at " + fmtTime(start));
+      remove.onclick = () => {
+        this.densityRanges.splice(index, 1);
+        this._renderDensityRanges("Generate to apply this change.");
+      };
+      row.append(label, remove);
+      return row;
+    });
+    $("g-pacing-list").replaceChildren(...rows);
+    $("g-pacing-status").textContent = status;
+  }
+
   async generate({ reroll = false } = {}) {
     const p = this.timing.project ?? this.project;
     this.project = p;
@@ -95,10 +143,12 @@ export class GeneratePanel {
     $("g-generate").disabled = $("g-reroll").disabled = true;
     this._info("Generating…");
     try {
-      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns });
+      const density_ranges = this.densityRanges.slice();
+      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns, density_ranges });
       if (this.project !== p) return;
       this.result = next;
       this.seed = next.seed;
+      if (JSON.stringify(this.densityRanges) === JSON.stringify(density_ranges)) this._renderDensityRanges();
       $("g-review-status").textContent = "";
       this._summary();
     } catch (e) {

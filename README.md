@@ -74,6 +74,9 @@ composer directory after preparing the local model and library.
 python -m astrodx.compose track.mp3 --level 13+ --maidata maidata.txt --out reports/Draft.adx --trace reports/Draft.json
 ~~~
 
+In the browser, open **Phrase pacing** to keep a timed break sparse or ramp
+the density into a busier passage. Generate to apply the ranges.
+
 Use --bpm and --first for a manually verified constant tempo. Add
 --density-window START END SCALE to keep a passage sparse, or
 --density-ramp START END START_SCALE END_SCALE for a gradual build.

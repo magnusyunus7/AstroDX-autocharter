@@ -94,6 +94,11 @@ button:disabled { opacity: .5; cursor: default; }
 .tempo-markers { display: grid; gap: 4px; max-height: 145px; overflow: auto; list-style: none; padding: 0; }
 .tempo-markers:empty, #t-marker-status:empty { display: none; }
 .tempo-markers li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pacing-editor { width: 100%; }
+.pacing-editor summary { cursor: pointer; }
+.pacing-editor ol { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; }
+.pacing-editor ol:empty, #g-pacing-status:empty { display: none; }
+.pacing-editor li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .timing-help { border-left: 1px solid var(--line); padding-left: 16px; font-size: 12.5px; color: var(--muted); }
 .timing-help h3 { margin: 0 0 4px; font-size: 13px; color: var(--text); }
 .timing-help .steps { margin: 0 0 6px; padding-left: 18px; }

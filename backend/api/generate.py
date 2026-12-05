@@ -23,12 +23,20 @@ SLOTS = {4: "Expert", 5: "Master", 6: "Re:Master"}
 LEVELS = ("10", "10+", "11", "11+", "12", "12+", "13", "13+", "14", "14+", "15")
 
 
+class DensityRange(BaseModel):
+    start: float = Field(ge=0, allow_inf_nan=False)
+    end: float = Field(gt=0, allow_inf_nan=False)
+    begin: float = Field(ge=0, le=1)
+    finish: float = Field(ge=0, le=1)
+
+
 class GenerateIn(BaseModel):
     level: str = "13+"
     slot: int = 5
     festival: bool = False
     slide_patterns: bool = False
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    density_ranges: list[DensityRange] = Field(default_factory=list)
 
 
 class FeedbackIn(BaseModel):
@@ -86,6 +94,8 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
         raise HTTPException(400, f"slot must be one of {list(SLOTS)}")
     if not p.timing or not p.timing.confirmed:
         raise HTTPException(400, "confirm the timing first")
+    if any(not (item.start < item.end <= p.duration) for item in body.density_ranges):
+        raise HTTPException(422, "density ranges must start and end inside the song, in that order")
     library = config.FESTIVAL_LIBRARY if body.festival else config.MOTIF_LIBRARY
     if body.festival and not library.is_file():
         raise HTTPException(503, "build the festival slide motif library before enabling this option")
@@ -103,7 +113,9 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
                         tempo=p.timing.chart_tempo(), first=p.timing.first,
                         model=config.COMPOSER_MODEL, library=library,
                         cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0,
-                        festival=body.festival, slide_patterns=body.slide_patterns)
+                        festival=body.festival, slide_patterns=body.slide_patterns,
+                        density_ramps=[(item.start, item.end, item.begin, item.finish)
+                                       for item in body.density_ranges])
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
         raise HTTPException(422, str(error)) from error
     latest = get_project_or_404(pid)
@@ -114,6 +126,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level,
               "slot": body.slot, "festival": body.festival, "slide_patterns": body.slide_patterns,
               "seed": draft.report["seed"], "stats": stats,
+              "density_ranges": [item.model_dump() for item in body.density_ranges],
               "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace,
               "timing_snapshot": p.timing.model_dump(mode="json")}
     _save(pid, result)

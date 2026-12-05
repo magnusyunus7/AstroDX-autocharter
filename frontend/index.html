@@ -70,6 +70,21 @@
         <a id="g-export" class="button disabled" download title="Chart, audio, and jacket for AstroDX">Export ADX</a>
         <span id="g-info" class="small hint" aria-live="polite"></span>
       </div>
+      <details class="pacing-editor" id="g-pacing">
+        <summary>Phrase pacing</summary>
+        <form class="row" id="g-pacing-form">
+          <label>Start (s) <input id="g-pacing-start" type="number" min="0" step="0.001" class="num wide" required></label>
+          <button type="button" data-pacing-playhead="g-pacing-start" aria-label="Set start to playhead">Start here</button>
+          <label>End (s) <input id="g-pacing-end" type="number" min="0" step="0.001" class="num wide" required></label>
+          <button type="button" data-pacing-playhead="g-pacing-end" aria-label="Set end to playhead">End here</button>
+          <label>Start density (%) <input id="g-pacing-begin" type="number" min="0" max="100" step="1" value="25" class="num" required></label>
+          <label>End density (%) <input id="g-pacing-finish" type="number" min="0" max="100" step="1" value="25" class="num" required></label>
+          <button type="submit">Add range</button>
+        </form>
+        <p class="hint small">Use 0% to skip new notes or 100% for full density. Later ranges take precedence.</p>
+        <ol id="g-pacing-list" aria-label="Phrase pacing ranges"></ol>
+        <p class="hint small" id="g-pacing-status" aria-live="polite"></p>
+      </details>
       <div class="gen-row" id="g-review-tools" hidden>
         <a id="g-report" class="button" target="_blank" rel="noopener">Generation report</a>
         <label>Playtest note <input id="g-review-note" type="text" maxlength="1000" autocomplete="off"></label>
