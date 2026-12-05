@@ -52,6 +52,7 @@ export class TimingControls {
     $("t-scan-tempo").disabled = false;
     $("t-scan-status").textContent = "";
     $("t-scan-results").replaceChildren();
+    this.clearTempoReview();
     this.passageRequest = null;
     $("t-passage-form").reset();
     $("t-passage-status").textContent = "";
@@ -166,6 +167,8 @@ export class TimingControls {
     button.disabled = true;
     status.textContent = "Scanning the song…";
     results.replaceChildren();
+    this.clearTempoReview();
+    this.tl.draw();
     try {
       const { suggestions } = await api.suggestTempoChanges(this.project.id);
       if (this.scanRequest !== request) return;
@@ -176,11 +179,17 @@ export class TimingControls {
         const review = document.createElement("button");
         review.type = "button";
         review.className = "chip";
+        review.setAttribute("aria-pressed", "false");
         const span = fmtTime(change.start).slice(0, -2) + "–" + fmtTime(change.end).slice(0, -2);
         review.textContent = `Review ${span} · ${change.before_bpm} → ${change.after_bpm} BPM`;
         review.onclick = () => {
-          this.tl.centerOn(change.start);
-          this.player.seek(change.start);
+          this.clearTempoReview();
+          this.reviewButton = review;
+          review.classList.add("active");
+          review.setAttribute("aria-pressed", "true");
+          this.tl.highlightedRange = change;
+          $("t-scan-review").hidden = false;
+          this.seekTempoReview(change.start);
           const field = $("t-marker-bpm");
           field.value = change.after_bpm;
           field.focus();
@@ -192,6 +201,20 @@ export class TimingControls {
     } finally {
       if (this.scanRequest === request) button.disabled = false;
     }
+  }
+
+  seekTempoReview(time) {
+    const { start, end } = this.tl.highlightedRange;
+    this.tl.fitRange(start, end);
+    this.player.seek(time);
+  }
+
+  clearTempoReview() {
+    this.reviewButton?.classList.remove("active");
+    this.reviewButton?.setAttribute("aria-pressed", "false");
+    this.reviewButton = null;
+    this.tl.highlightedRange = null;
+    $("t-scan-review").hidden = true;
   }
 
   async measurePassage() {
@@ -404,6 +427,13 @@ export class TimingControls {
       this.setTempoMarker($("t-marker-beat").value, Number($("t-marker-bpm").value));
     };
     $("t-scan-tempo").onclick = () => this.scanTempoChanges();
+    $("t-scan-start").onclick = () => this.seekTempoReview(this.tl.highlightedRange.start);
+    $("t-scan-end").onclick = () => this.seekTempoReview(this.tl.highlightedRange.end);
+    $("t-scan-clear").onclick = () => {
+      this.reviewButton?.focus();
+      this.clearTempoReview();
+      this.tl.draw();
+    };
     $("t-passage-form").onsubmit = (event) => {
       event.preventDefault();
       this.measurePassage();
@@ -416,7 +446,11 @@ export class TimingControls {
     }
     $("t-marker-here").onclick = () => {
       const current = this.grid.position(this.player.time);
-      $("t-marker-beat").value = Math.max(0, Math.round(current.beat));
+      const subdivision = Number($("t-marker-snap").value);
+      const steps = Math.max(0, Math.round(current.beat * subdivision));
+      $("t-marker-beat").value = steps % subdivision === 0
+        ? String(steps / subdivision)
+        : `${steps}/${subdivision}`;
       if (!$("t-marker-bpm").value) $("t-marker-bpm").value = current.bpm;
       $("t-marker-bpm").focus();
     };

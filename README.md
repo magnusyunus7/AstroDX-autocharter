@@ -74,15 +74,17 @@ notes in each local project folder.
 ## Tempo changes and custom density
 
 For a song with BPM changes, open **Edit tempo changes** and enter the chart
-beat and BPM for each change. **Use playhead beat** fills in the nearest chart
-beat. Enter fractions such as `13/2` for changes between beats. You can also
-choose **Import maidata timing** from an existing chart. Auto prefers slot 5
+beat and BPM for each change. Set the beat division in **Snap to**, then select
+**Use playhead beat**. You can also enter fractions such as `13/2` directly.
+Choose **Import maidata timing** to use an existing chart. Auto prefers slot 5
 when available. The waveform and metronome use the tempo map. Review the
 alignment and click **Confirm timing** before generating.
 
 Use **Find tempo changes** to look for sustained changes in beat rate across
-the song. Pick a result to seek to its review range and fill the BPM field.
-Listen for the transition, enter its chart beat, and choose **Set tempo**.
+the song. Pick a result to highlight its review range in the waveform and
+overview and fill the BPM field. **Range start** and **Range end** jump to
+either edge. Listen for the transition, enter its chart beat, and choose
+**Set tempo**.
 Brief changes and changes between equivalent beat rates can be missed.
 
 In **Edit tempo changes**, open **Measure passage BPM** to estimate the tempo

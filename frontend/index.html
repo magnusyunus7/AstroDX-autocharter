@@ -122,6 +122,15 @@
               placeholder="6 or 13/2" autocomplete="off" required></label>
             <label>BPM <input id="t-marker-bpm" type="number" step="any" min="0" max="1000"
               class="num wide" autocomplete="off" required></label>
+            <label>Snap to
+              <select id="t-marker-snap">
+                <option value="1">Beat</option>
+                <option value="2">½ beat</option>
+                <option value="3">⅓ beat</option>
+                <option value="4">¼ beat</option>
+                <option value="8">⅛ beat</option>
+              </select>
+            </label>
             <button type="button" id="t-marker-here">Use playhead beat</button>
             <button type="submit">Set tempo</button>
           </form>
@@ -132,6 +141,11 @@
             <span id="t-scan-status" class="hint small" aria-live="polite"></span>
           </div>
           <div id="t-scan-results" class="row" aria-label="Possible tempo changes"></div>
+          <div id="t-scan-review" class="row" hidden>
+            <button type="button" id="t-scan-start">Range start</button>
+            <button type="button" id="t-scan-end">Range end</button>
+            <button type="button" id="t-scan-clear">Clear highlight</button>
+          </div>
           <details class="tempo-editor">
             <summary>Measure passage BPM</summary>
             <form class="row" id="t-passage-form">

@@ -23,6 +23,7 @@ export class Timeline {
     this.pxPerSec = 100;
     this.follow = true;
     this.playing = false;
+    this.highlightedRange = null;
     this.markers = [];           // [{t, color, label}]
     this.overlays = [];          // [(g, view) => void]
     this.ovOverlays = [];        // [(g, {w, h, k}) => void]  drawn on the overview strip
@@ -64,6 +65,25 @@ export class Timeline {
   scrollBy(sec) { this.start += sec; this._clamp(); this.draw(); }
 
   centerOn(t) { this.start = t - this.viewSec * 0.3; this._clamp(); }
+
+  fitRange(start, end) {
+    const padding = (end - start) * 0.1;
+    const span = end - start + 2 * padding;
+    this.pxPerSec = Math.min(MAX_PX_PER_SEC, Math.max(MIN_PX_PER_SEC, this.width / span));
+    this.start = start - padding;
+    this._clamp();
+  }
+
+  _drawHighlightedRange(g, toX, top, bottom) {
+    if (!this.highlightedRange) return;
+    const { start, end } = this.highlightedRange;
+    const left = Math.round(toX(start)), right = Math.round(toX(end));
+    g.fillStyle = "#b899ff30";
+    g.fillRect(left, top, right - left, bottom - top);
+    g.fillStyle = "#b899ff";
+    g.fillRect(left, top, 1, bottom - top);
+    g.fillRect(right, top, 1, bottom - top);
+  }
 
   _clamp() {
     const maxStart = Math.max(0, this.duration - this.viewSec * 0.5);
@@ -150,6 +170,7 @@ export class Timeline {
     }
 
     for (const fn of this.overlays) fn(g, { w, h, rulerH, tl: this });
+    this._drawHighlightedRange(g, t => this.timeToX(t), rulerH, h);
 
     for (const m of this.markers) {
       const x = Math.round(this.timeToX(m.t)) + 0.5;
@@ -199,6 +220,7 @@ export class Timeline {
     g.fillStyle = "#ffffff18"; g.strokeStyle = "#ffffff55";
     g.fillRect(this.start * k, 0, this.viewSec * k, h);
     g.strokeRect(this.start * k + 0.5, 0.5, this.viewSec * k, h - 1);
+    this._drawHighlightedRange(g, t => t * k, 0, h);
     g.fillStyle = "#ffd54f";
     g.fillRect(this.getTime() * k - 1, 0, 2, h);
   }
