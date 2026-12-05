@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from fractions import Fraction
+from statistics import median_low
 
 import numpy as np
 
@@ -146,6 +147,25 @@ def detect(y: np.ndarray, sr: int, start_sec: float = 0.0, separate: bool = True
     body = body.copy()
     body[:s0] = 0
 
+    low_c = low.copy()
+    low_c[:s0] = 0
+    chosen, candidates, tempo_conf = _tempo_candidates(env, body, low_c, fps, passage=passage)
+
+    # --- 3. beat phase (sub-ms): fold at the chosen period with fine bins
+    period = 60 / chosen
+    phase = _beat_phase(env, fps, period) - ONSET_BIAS_SEC
+    phase %= period
+
+    # --- 4. downbeat: which beat of 4
+    db_off, db_conf = _downbeat(low, chroma, fps, period, phase, start_sec)
+    first = (phase + db_off * period) % (4 * period)
+
+    return TimingResult(
+        bpm=chosen, first=round(first, 4), beat_phase=round(phase, 4), candidates=candidates,
+        confidence={"tempo": tempo_conf, "downbeat": round(db_conf, 3)})
+
+
+def _tempo_candidates(env, body, low, fps, *, passage):
     # --- 1. exact BPM: fold sharpness over all allowed BPMs on a coarse curve,
     #        then re-score the best few at full resolution
     bpms = allowed_bpms()
@@ -160,18 +180,16 @@ def detect(y: np.ndarray, sr: int, start_sec: float = 0.0, separate: bool = True
     def score_of(b):
         return _sharpness(fold(env, 60 / b * fps, 48))
 
-    low_c = low.copy()
-    low_c[:s0] = 0
     family = {}
     for num, den, rel in [(1, 4, "/4"), (1, 3, "/3"), (1, 2, "/2"), (2, 3, "x2/3"), (1, 1, "x1"),
                           (3, 2, "x1.5"), (2, 1, "x2"), (3, 1, "x3"), (4, 1, "x4")]:
         target = best * num / den
-        b = (_refine_passage_bpm(target, bpms, body, low_c, fps) if passage
+        b = (_refine_passage_bpm(target, bpms, body, low, fps) if passage
              else snap_bpm(target))
         if b is not None and BPM_MIN <= b <= BPM_MAX:
             family[b] = rel
 
-    ratios = octave_ratios({"body": body, "low": low_c}, fps, family)
+    ratios = octave_ratios({"body": body, "low": low}, fps, family)
     chosen = _choose_octave(ratios)
 
     # always offer exactly half and double of the chosen BPM (e.g. a chart
@@ -185,21 +203,67 @@ def detect(y: np.ndarray, sr: int, start_sec: float = 0.0, separate: bool = True
                    ratios[b]) for b in family),
         key=lambda c: (c.relation != "chosen", -c.score))
 
-    # --- 3. beat phase (sub-ms): fold at the chosen period with fine bins
-    period = 60 / chosen
-    phase = _beat_phase(env, fps, period) - ONSET_BIAS_SEC
-    phase %= period
-
-    # --- 4. downbeat: which beat of 4
-    db_off, db_conf = _downbeat(low, chroma, fps, period, phase, start_sec)
-    first = (phase + db_off * period) % (4 * period)
-
     # confidences
     srt = np.sort(scores)[::-1]
     tempo_conf = float(np.clip((srt[0] - np.median(scores)) / (srt[0] + 1e-9), 0, 1))
-    return TimingResult(
-        bpm=chosen, first=round(first, 4), beat_phase=round(phase, 4), candidates=candidates,
-        confidence={"tempo": round(tempo_conf, 3), "downbeat": round(db_conf, 3)})
+    return chosen, candidates, round(tempo_conf, 3)
+
+
+@dataclass(frozen=True)
+class TempoChangeSuggestion:
+    start: float
+    end: float
+    before_bpm: float
+    after_bpm: float
+
+
+def suggest_changes(y: np.ndarray, sr: int) -> list[TempoChangeSuggestion]:
+    """Find review ranges with sustained evidence for different beat rates on either side."""
+    window, step, min_windows = 14, 5, 3
+    starts = range(0, len(y) // sr - window + 1, step)
+    if len(starts) < 2 * min_windows:
+        return []
+    attack, body, low, _, fps = onset_curves(y, sr, separate=False)
+
+    runs = []
+    current = []
+    for start in starts:
+        frames = slice(round(start * fps), round((start + window) * fps))
+        bpm, _, confidence = _tempo_candidates(attack[frames], body[frames], low[frames], fps, passage=True)
+        if current and (confidence < 0.45 or abs(bpm - current[0][1]) > 0.7):
+            if len(current) >= min_windows:
+                runs.append(current)
+            current = []
+        if confidence >= 0.45:
+            current.append((start, bpm))
+    if len(current) >= min_windows:
+        runs.append(current)
+
+    def favors(start, expected, alternative):
+        frames = slice(round(start * fps), round((start + window) * fps))
+        present = _passage_grid_strength(body[frames], low[frames], fps, expected)
+        other = _passage_grid_strength(body[frames], low[frames], fps, alternative)
+        return present > 1.5 * other
+
+    suggestions = []
+    for before, after in zip(runs, runs[1:]):
+        left_end, right_start = before[-1][0], after[0][0]
+        if right_start - left_end > 3 * step:
+            continue
+        left_bpm = median_low(bpm for _, bpm in before)
+        right_bpm = median_low(bpm for _, bpm in after)
+        ratio = max(left_bpm, right_bpm) / min(left_bpm, right_bpm)
+        # Half-time, double-time and common subdivisions can describe the same
+        # pulse. Flag a change only when the two windows prefer different grids.
+        if any(abs(ratio / equivalent - 1) < 0.008 for equivalent in (1, 4 / 3, 3 / 2, 2, 8 / 3, 3, 4)):
+            continue
+        if favors(before[-2][0], left_bpm, right_bpm) and favors(after[1][0], right_bpm, left_bpm):
+            suggestions.append(TempoChangeSuggestion(
+                left_end + window / 2 - step / 2,
+                right_start + window / 2 + step / 2,
+                left_bpm, right_bpm,
+            ))
+    return suggestions
 
 
 def _rel(b, chosen) -> str:
@@ -218,10 +282,14 @@ def _refine_passage_bpm(target, bpms, body, low, fps) -> float | None:
     if not len(nearby):
         return None
     refined = max(nearby, key=lambda bpm: (
-        _grid_hit_strength(body, fps, bpm) * _grid_hit_strength(low, fps, bpm),
+        _passage_grid_strength(body, low, fps, bpm),
         -abs(bpm - target),
     ))
     return round(float(refined), 4)
+
+
+def _passage_grid_strength(body, low, fps, bpm) -> float:
+    return _grid_hit_strength(body, fps, bpm) * _grid_hit_strength(low, fps, bpm)
 
 
 def _grid_hit_strength(env, fps, bpm) -> float:

@@ -27,6 +27,8 @@ export const api = {
     (await req("POST", `/api/projects/${id}/detect-timing${force ? "?force=true" : ""}`)).json(),
   detectPassageTempo: async (id, start, end) =>
     (await req("POST", `/api/projects/${id}/detect-passage-tempo?${new URLSearchParams({ start, end })}`)).json(),
+  suggestTempoChanges: async (id) =>
+    (await req("POST", `/api/projects/${id}/suggest-tempo-changes`)).json(),
   generate: async (id, body) => (await req("POST", `/api/projects/${id}/generate`, body)).json(),
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
   exportUrl: (id) => `/api/projects/${id}/export.adx`,

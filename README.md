@@ -80,6 +80,11 @@ choose **Import maidata timing** from an existing chart. Auto prefers slot 5
 when available. The waveform and metronome use the tempo map. Review the
 alignment and click **Confirm timing** before generating.
 
+Use **Find tempo changes** to look for sustained changes in beat rate across
+the song. Pick a result to seek to its review range and fill the BPM field.
+Listen for the transition, enter its chart beat, and choose **Set tempo**.
+Brief changes and changes between equivalent beat rates can be missed.
+
 In **Edit tempo changes**, open **Measure passage BPM** to estimate the tempo
 of a steady section at least five seconds long. Pick a result to fill the BPM
 field, then enter the chart beat where that tempo starts and choose **Set tempo**.

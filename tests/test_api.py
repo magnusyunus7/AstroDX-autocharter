@@ -173,6 +173,21 @@ def test_detect_passage_tempo_only_reads_the_requested_section(client, tmp_path,
     assert analysis.load_analysis(project["id"]) == cached
 
 
+def test_suggest_tempo_changes_preserves_saved_timing(client, mp3, monkeypatch):
+    from backend.api import analysis
+
+    project = upload(client, mp3).json()
+    route = f"/api/projects/{project['id']}"
+    saved = client.put(route + "/timing", json={"bpm": 120, "first": 0}).json()["timing"]
+    monkeypatch.setattr(analysis.tempo, "suggest_changes",
+                        lambda y, sr: [analysis.tempo.TempoChangeSuggestion(0.5, 1.5, 120, 157)])
+
+    response = client.post(route + "/suggest-tempo-changes")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"suggestions": [{"start": 0.5, "end": 1.5, "before_bpm": 120, "after_bpm": 157}]}
+    assert client.get(route).json()["timing"] == saved
+
+
 def test_generate_trained_without_model(client, tmp_path, monkeypatch):
     """An explicit trained request needs a model even when other modes are available."""
     monkeypatch.setattr(config, "COMPOSER_MODEL", tmp_path / "missing-model.json")

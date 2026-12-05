@@ -1,4 +1,4 @@
-"""Analysis routes: automatic BPM + offset detection (nothing else)."""
+"""Audio timing analysis and review suggestions."""
 from __future__ import annotations
 
 import json
@@ -57,3 +57,10 @@ def detect_passage_tempo(pid: str, start: Annotated[float, Query(ge=0, allow_inf
     return {"start": start, "end": end, "bpm": result.bpm, "confidence": result.confidence["tempo"],
             "candidates": [{"bpm": item.bpm, "relation": item.relation} for item in result.candidates]}
 
+
+@router.post("/projects/{pid}/suggest-tempo-changes")
+def suggest_tempo_changes(pid: str) -> dict[str, list[tempo.TempoChangeSuggestion]]:
+    """Find likely BPM change ranges without editing the project's timing map."""
+    get_project_or_404(pid)
+    samples, sr = loader.read_wav(storage.ensure_analysis_wav(pid))
+    return {"suggestions": tempo.suggest_changes(samples, sr)}

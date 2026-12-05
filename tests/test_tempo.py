@@ -50,6 +50,24 @@ def test_detect_passages_on_both_sides_of_a_tempo_change():
         assert any(abs(candidate.bpm - expected * 2) <= 0.668 for candidate in result.candidates)
 
 
+def test_suggest_sustained_tempo_changes():
+    import numpy as np
+
+    from tools.make_test_song import SR, make
+
+    sr = SR // 2
+    section_seconds = 31
+    speeds = (120, 157, 168)
+    song = np.concatenate([
+        make(bpm, 0.3, 42, seed=2 + index)[::2][:section_seconds * sr]
+        for index, bpm in enumerate(speeds)
+    ])
+    changes = tempo.suggest_changes(song, sr)
+    assert [(change.before_bpm, change.after_bpm) for change in changes] == [(120, 157), (157, 168)]
+    for index, change in enumerate(changes, 1):
+        assert change.start <= index * section_seconds <= change.end
+
+
 def test_octave_chain_rule():
     # numbers from a real chart (7 Wonders): 336 is fully hit too, but 168 is the chart BPM
     ratios = {84.0: {"body": .73, "low": .85}, 112.0: {"body": .83, "low": .98},

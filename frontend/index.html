@@ -127,6 +127,11 @@
           </form>
           <ol id="t-marker-list" class="tempo-markers" aria-label="Tempo changes"></ol>
           <p class="hint small" id="t-marker-status" aria-live="polite"></p>
+          <div class="row">
+            <button type="button" id="t-scan-tempo">Find tempo changes</button>
+            <span id="t-scan-status" class="hint small" aria-live="polite"></span>
+          </div>
+          <div id="t-scan-results" class="row" aria-label="Possible tempo changes"></div>
           <details class="tempo-editor">
             <summary>Measure passage BPM</summary>
             <form class="row" id="t-passage-form">

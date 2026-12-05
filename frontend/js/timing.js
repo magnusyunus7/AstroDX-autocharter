@@ -48,6 +48,10 @@ export class TimingControls {
     this.importError = "";
     this.markerError = "";
     this._resetTempoForm();
+    this.scanRequest = null;
+    $("t-scan-tempo").disabled = false;
+    $("t-scan-status").textContent = "";
+    $("t-scan-results").replaceChildren();
     this.passageRequest = null;
     $("t-passage-form").reset();
     $("t-passage-status").textContent = "";
@@ -151,6 +155,43 @@ export class TimingControls {
       this._refresh();
     };
     box.replaceChildren(label, ...chips, reset);
+  }
+
+  async scanTempoChanges() {
+    const status = $("t-scan-status");
+    const results = $("t-scan-results");
+    const button = $("t-scan-tempo");
+    const request = {};
+    this.scanRequest = request;
+    button.disabled = true;
+    status.textContent = "Scanning the song…";
+    results.replaceChildren();
+    try {
+      const { suggestions } = await api.suggestTempoChanges(this.project.id);
+      if (this.scanRequest !== request) return;
+      status.textContent = suggestions.length
+        ? "Review a range by ear and choose the chart beat where the new BPM begins."
+        : "No sustained tempo changes found.";
+      for (const change of suggestions) {
+        const review = document.createElement("button");
+        review.type = "button";
+        review.className = "chip";
+        const span = fmtTime(change.start).slice(0, -2) + "–" + fmtTime(change.end).slice(0, -2);
+        review.textContent = `Review ${span} · ${change.before_bpm} → ${change.after_bpm} BPM`;
+        review.onclick = () => {
+          this.tl.centerOn(change.start);
+          this.player.seek(change.start);
+          const field = $("t-marker-bpm");
+          field.value = change.after_bpm;
+          field.focus();
+        };
+        results.append(review);
+      }
+    } catch (error) {
+      if (this.scanRequest === request) status.textContent = error.message;
+    } finally {
+      if (this.scanRequest === request) button.disabled = false;
+    }
   }
 
   async measurePassage() {
@@ -362,6 +403,7 @@ export class TimingControls {
       event.preventDefault();
       this.setTempoMarker($("t-marker-beat").value, Number($("t-marker-bpm").value));
     };
+    $("t-scan-tempo").onclick = () => this.scanTempoChanges();
     $("t-passage-form").onsubmit = (event) => {
       event.preventDefault();
       this.measurePassage();
