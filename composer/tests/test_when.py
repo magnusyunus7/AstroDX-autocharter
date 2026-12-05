@@ -7,7 +7,7 @@ import numpy as np
 from astrodx.when.data import CandidateGrid, TimingExample, _timeline, count_reference_bars, difficulty_grid, label_candidates
 from astrodx.when.density import (BREAK_FACTOR, active_density_multiplier, break_density,
                                   difficulty_settings, override_density, timing_feature_level)
-from astrodx.when.model import bar_budget, evaluate, fit, matching_metrics, probabilities, select
+from astrodx.when.model import bar_budget, evaluate, fit, matching_metrics, probabilities, rank_slow_attacks, select
 
 
 def make_grid(times, bars=None, features=None):
@@ -23,9 +23,20 @@ def make_grid(times, bars=None, features=None):
 class WhenTests(unittest.TestCase):
     def test_subbeat_candidates_preserve_fractional_tempo_change(self):
         tempo = [(Fraction(0), 120), (Fraction(3, 2), 60)]
-        ticks, seconds = _timeline(tempo, -0.25, 4)
+        ticks, seconds, bpm = _timeline(tempo, -0.25, 4)
+        np.testing.assert_array_equal(bpm[ticks < 72], 120)
+        np.testing.assert_array_equal(bpm[ticks >= 72], 60)
         for tick, expected in ((48, 0.25), (72, 0.5), (96, 1.0), (112, 4 / 3)):
             self.assertAlmostEqual(seconds[np.flatnonzero(ticks == tick)[0]], expected)
+
+    def test_attack_ranking_only_changes_active_slow_sections(self):
+        grid = make_grid([0.0, 0.25, 0.5, 0.75], features=[[0.1], [0.9], [0.9], [0.9]])
+        grid = replace(grid, tempo_bpm=np.array([60, 60, 60, 120]), density_scale=np.array([1, 1, 0.5, 1]))
+        scores = np.array([0.45, 0.35, 0.2, 0.2])
+        ranked = rank_slow_attacks(grid, scores)
+        self.assertGreater(ranked[1], ranked[0])
+        np.testing.assert_array_equal(ranked[2:], scores[2:])
+        np.testing.assert_array_equal(scores, [0.45, 0.35, 0.2, 0.2])
 
     def test_reference_cannot_label_one_candidate_twice(self):
         grid = make_grid([0.1, 0.2, 0.3])

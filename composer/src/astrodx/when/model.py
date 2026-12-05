@@ -8,12 +8,14 @@ import numpy as np
 
 from astrodx.where.rules import CONTACT, EPSILON
 
-from .data import difficulty_grid
-from .density import difficulty_settings
+from .data import ATTACK_COLUMN, difficulty_grid
+from .density import ACTIVE_DENSITY, difficulty_settings
 
 ITERATIONS = 180
 PENALTY = 0.015
 MODEL_VERSION = 1
+SLOW_TEMPO_BPM = 90
+SLOW_ATTACK_WEIGHT = 0.25
 
 
 def _sigmoid(value):
@@ -81,6 +83,21 @@ def probabilities(grid, model: dict) -> np.ndarray:
     mean, scale, weights = (np.asarray(model[name], dtype=np.float32) for name in ("mean", "scale", "weights"))
     features = grid.structure if model.get("structure_only") else grid.features
     return _sigmoid(((features - mean) / scale) @ weights + model["bias"])
+
+
+def rank_slow_attacks(grid, scores):
+    """Give attacks more influence where a slow beat leaves room between its subdivisions."""
+    if grid.tempo_bpm is None or grid.density_scale is None:
+        return scores
+    eligible = (grid.tempo_bpm < SLOW_TEMPO_BPM) & (grid.density_scale >= ACTIVE_DENSITY)
+    if not eligible.any():
+        return scores
+    attacks = grid.features[:, ATTACK_COLUMN]
+    scale = max(0.01, float(np.quantile(attacks, 0.9)))
+    salience = np.clip(attacks[eligible] / scale, 0, 1.5)
+    ranking = scores.copy()
+    ranking[eligible] = (1 - SLOW_ATTACK_WEIGHT) * scores[eligible] + SLOW_ATTACK_WEIGHT * salience
+    return ranking
 
 
 def bar_budget(grid, scores: np.ndarray, *, active_multiplier=1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -219,7 +236,8 @@ def evaluate(examples, folds: int) -> tuple[dict, list]:
             scores = probabilities(grid, model)
             _, offsets, budgets = bar_budget(grid, scores, active_multiplier=multiplier)
             reference = bar_budget(grid, scores)[2] if multiplier != 1.0 else None
-            selected = select(grid, scores, offsets, budgets, reference_budgets=reference)
+            ranking = rank_slow_attacks(grid, scores)
+            selected = select(grid, ranking, offsets, budgets, reference_budgets=reference)
             actual_budgets = np.diff(np.searchsorted(selected, np.r_[offsets, len(grid.seconds)]))
             baseline = select(grid, grid.onset, offsets, actual_budgets)
             structure = select(grid, probabilities(grid, structure_model), offsets, actual_budgets)

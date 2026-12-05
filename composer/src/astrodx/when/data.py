@@ -15,6 +15,7 @@ DIVISIONS = (4, 6, 8, 12, 16, 24)
 GRID_TICKS = np.array(sorted({n * (GRID // d) for d in DIVISIONS for n in range(d)}))
 LABEL_TOLERANCE = 0.025
 LEVEL_COLUMN = -2
+ATTACK_COLUMN = -1
 SPECTRAL_BANDS = ((0, 12), (12, 28), (28, 48), (48, 80))
 FEATURE_LAGS = (-0.12, -0.04, 0, 0.04, 0.12)
 
@@ -29,6 +30,7 @@ class CandidateGrid:
     structure: np.ndarray
     density_scale: np.ndarray | None = None
     reference_density: np.ndarray | None = None
+    tempo_bpm: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -67,10 +69,11 @@ def read_reference(path: Path, slot: int) -> tuple[str, float, float, list, np.n
     ])
 
 
-def _timeline(tempo, first: float, duration: float) -> tuple[np.ndarray, np.ndarray]:
+def _timeline(tempo, first: float, duration: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Project sub-beat candidates through the original tempo segments."""
     changes = np.array([float(beat) for beat, _ in tempo])
-    rates = np.array([bpm for _, bpm in tempo]) / 60
+    bpm = np.array([rate for _, rate in tempo])
+    rates = bpm / 60
     marks = np.r_[first, first + np.cumsum(np.diff(changes) / rates[:-1])]
     segment = np.maximum(0, np.searchsorted(marks, [0.0, duration], side="right") - 1)
     first_beat, last_beat = changes[segment] + (np.array([0.0, duration]) - marks[segment]) * rates[segment]
@@ -80,7 +83,7 @@ def _timeline(tempo, first: float, duration: float) -> tuple[np.ndarray, np.ndar
     segment = np.searchsorted(changes, beats, side="right") - 1
     times = marks[segment] + (beats - changes[segment]) / rates[segment]
     valid = (times >= 0) & (times < duration)
-    return ticks[valid], times[valid]
+    return ticks[valid], times[valid], bpm[segment[valid]]
 
 
 def _interpolate(times, frames, matrix) -> np.ndarray:
@@ -92,7 +95,7 @@ def candidate_grid(arrays, metadata: dict, level: float) -> CandidateGrid:
     identity = metadata["identity"]
     duration = metadata["duration_seconds"]
     tempo = [(Fraction(beat), bpm) for beat, bpm in identity["tempo_map"]]
-    ticks, seconds = _timeline(tempo, identity["first_seconds"], duration)
+    ticks, seconds, bpm = _timeline(tempo, identity["first_seconds"], duration)
     frames = arrays["frame_seconds"]
     onset = arrays["onset_strength"]
     onset = np.maximum.reduce([
@@ -121,7 +124,7 @@ def candidate_grid(arrays, metadata: dict, level: float) -> CandidateGrid:
     frame_density = break_density(frames, arrays["rms"], bass, arrays["onset_strength"])
     frame_at = np.clip(np.searchsorted(frames, seconds, side="right") - 1, 0, len(frames) - 1)
     return CandidateGrid(ticks / GRID, seconds, ticks // (4 * GRID), onset, features, structure,
-                         frame_density[frame_at], reference[frame_at])
+                         frame_density[frame_at], reference[frame_at], bpm)
 
 
 def difficulty_grid(grid: CandidateGrid, level: float) -> CandidateGrid:

@@ -7,6 +7,7 @@ import numpy as np
 BREAK_FACTOR = 0.45
 DEEP_BREAK_FACTOR = 0.28
 MIN_BREAK_SECONDS = 2.5
+ACTIVE_DENSITY = 0.95
 
 
 REFERENCE_LEVEL = 13.5
@@ -79,7 +80,7 @@ def _drums_return(energy, low, attacks, recovery, earlier, step):
 def density_phrase(scale: float) -> str:
     if scale <= 0.55:
         return "break"
-    return "pre-drop" if scale < 0.95 else "active"
+    return "pre-drop" if scale < ACTIVE_DENSITY else "active"
 
 
 def break_density(frames, rms, bass, onset=None) -> np.ndarray:

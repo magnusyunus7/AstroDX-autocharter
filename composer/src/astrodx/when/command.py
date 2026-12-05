@@ -14,7 +14,7 @@ from astrodx.dataset.audit import assign_splits
 from .data import (GRID, TimingExample, candidate_grid, count_reference_bars, difficulty_grid,
                    label_candidates, parse_level, read_reference)
 from .density import density_phrase, difficulty_settings, override_density
-from .model import bar_budget, evaluate, fit, probabilities, select
+from .model import bar_budget, evaluate, fit, probabilities, rank_slow_attacks, select
 
 EXCLUDED = {"02.5. 舞萌中国", "25A. KALEIDXSCOPE Playlists", "legacy_maidata (DO NOT DOWNLOAD)"}
 
@@ -29,7 +29,8 @@ def _plan(grid, model, level, *, source, ranking="learned", selected=None, activ
     bars, offsets, budgets = bar_budget(grid, scores, active_multiplier=active_multiplier)
     if selected is None:
         reference = bar_budget(grid, scores)[2] if active_multiplier != 1.0 else None
-        selected = select(grid, scores, offsets, budgets, reference_budgets=reference)
+        priorities = scores if model.get("structure_only") else rank_slow_attacks(grid, scores)
+        selected = select(grid, priorities, offsets, budgets, reference_budgets=reference)
     budgets = np.diff(np.searchsorted(selected, np.r_[offsets, len(grid.seconds)]))
     return {
         "schema_version": 1, "source": source, "level": level,
