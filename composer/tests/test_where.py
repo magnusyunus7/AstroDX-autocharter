@@ -171,6 +171,19 @@ class ArrangementTests(unittest.TestCase):
         self.assertFalse(_schedule(sorted([*actions, tap], key=lambda a: a.start), EMPTY_HANDS))
         self.assertEqual(report["slide_patterns"][0]["stars"], 3)
 
+    def test_continuous_keeps_a_playable_hold_after_its_slide_body_finishes(self):
+        hold = {"kind": "hold", "ring_offset": 5, "duration_ticks": 192}
+        moments = [(0, 0.0), (48, 0.4), (96, 0.8), (288, 2.4)]
+        section = window(0, moments, [[tap(0)], [tap(4)], [tap(1)], [hold]], span=2)
+
+        timed, report = arrange(document(section), [(Fraction(0), 150)], 0, 3.2, slide_patterns=True)
+
+        self.assertEqual(report["slide_patterns"], [{"name": "continuous", "seconds": 0.0, "stars": 3}])
+        self.assertEqual(report["placed_anchors"], 4)
+        self.assertEqual([type(note) for note in timed.chart.notes], [Slide, Slide, Slide, Hold])
+        self.assertEqual(timed.chart.notes[-1].length, 1)
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "preserved_technique_surroundings"}])
+
     def test_continuous_arcs_keep_extra_taps_off_the_swept_pads(self):
         text = "&inote_5=(175){8}3<5[4:1],6,5<8[4:1],4,6,7,4,6,\nE\n"
         doc = read_maidata(text)
@@ -307,6 +320,7 @@ class ArrangementTests(unittest.TestCase):
         self.assertTrue(timed.chart.notes[0].ex)
         self.assertEqual(report["placed_anchors"], 3)
         self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "one_slide_to_tap"}])
+        self.assertEqual(report["simplified_contacts"], 1)
 
     def test_single_tap_fallback_searches_beyond_pads_covered_by_a_slide(self):
         slide = Action(0.8, 1.3, 4, 6, "slide",

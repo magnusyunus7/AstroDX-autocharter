@@ -61,7 +61,7 @@ def _preview(timed):
 def _rank(diagnostics, preview):
     reasons = Counter(entry["reason"] for entry in diagnostics["adjustments"])
     missing = diagnostics["requested_anchors"] - diagnostics["trimmed_tail_anchors"] - diagnostics["placed_anchors"]
-    simplified = reasons["sustains_to_taps"] + reasons["single_tap_fallback"]
+    simplified = diagnostics.get("simplified_contacts", reasons["sustains_to_taps"] + reasons["single_tap_fallback"])
     repeats = sum(len(set(previous["buttons"]).intersection(current["buttons"]))
                   for previous, current in zip(preview, preview[1:])
                   if current["t"] - previous["t"] < 0.16)
@@ -147,6 +147,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         rank = _rank(diagnostics, preview)
         results.append({**result, "rank": list(rank), "note_count": diagnostics["note_count"],
                         "placed_anchors": diagnostics["placed_anchors"],
+                        "simplified_contacts": diagnostics["simplified_contacts"],
                         "festival_slides": diagnostics["festival_slides"],
                         "slide_patterns": diagnostics["slide_patterns"]})
         if best is None or rank < best[0]:

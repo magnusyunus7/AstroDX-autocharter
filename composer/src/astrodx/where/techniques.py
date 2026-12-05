@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import islice
 
-from .rules import EPSILON
+from .rules import CONTACT, EPSILON, SLIDE_HAND_RECOVERY
 
 
 @dataclass(frozen=True)
@@ -92,3 +92,31 @@ def _umiyuri(anchors, timing, boundary, scale):
 def technique_options(name, anchors, timing, boundary, scale):
     variants = _continuous if name == "continuous" else _umiyuri
     return islice(variants(anchors, timing, boundary, scale), 18)
+
+
+def preserve_surroundings(technique, anchors, filler, original, timing, scale):
+    """Keep existing gestures outside the technique's active time."""
+    technique_beats = set(technique.beats)
+    first = next(i for i, (beat, _) in enumerate(anchors) if beat == technique.beats[0])
+    shift = original[first][0]["ring_offset"] - filler[first][0]["ring_offset"]
+    start = anchors[first][1]
+    last_hit = max(seconds for beat, seconds in anchors if beat in technique_beats)
+    last_slide = max(
+        seconds + (slide["wait_ticks"] + slide["duration_ticks"]) * 60 / (scale * timing.chart.bpm_at(beat))
+        for (beat, seconds), group in zip(anchors, filler, strict=True)
+        if beat in technique_beats for slide in group if slide["kind"] == "slide"
+    )
+    end = max(last_hit + CONTACT, last_slide + SLIDE_HAND_RECOVERY)
+    groups = []
+    kept = False
+    for (_, seconds), original_group, filler_group in zip(anchors, original, filler, strict=True):
+        if seconds + CONTACT <= start or seconds >= end:
+            groups.append(original_group)
+            kept = True
+        else:
+            groups.append([
+                {key: (value + shift) % 8 if key in {"ring_offset", "end_ring_offset"} else value
+                 for key, value in gesture.items()}
+                for gesture in filler_group
+            ])
+    return groups if kept else filler

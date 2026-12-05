@@ -29,3 +29,13 @@ class DraftRankingTests(unittest.TestCase):
         preview = [{"t": 0.0, "buttons": [1]}]
         self.assertEqual(_rank(diagnostics, preview), _rank(alternate, preview))
         self.assertLess(_rank(alternate, preview), _rank(simplified, preview))
+
+    def test_ranks_by_contacts_lost_before_considering_repetition(self):
+        diagnostics = {"requested_anchors": 2, "placed_anchors": 2, "trimmed_tail_anchors": 0,
+                       "adjustments": [{"reason": "single_tap_fallback"}]}
+        one_lost = {**diagnostics, "simplified_contacts": 1}
+        three_lost = {**diagnostics, "simplified_contacts": 3}
+        clean = [{"t": 0.0, "buttons": [1]}, {"t": 0.12, "buttons": [8]}]
+        repeated = [{"t": 0.0, "buttons": [1]}, {"t": 0.12, "buttons": [1]}]
+        self.assertLess(_rank(one_lost, repeated), _rank(three_lost, clean))
+        self.assertLess(_rank(three_lost, clean), _rank({**one_lost, "placed_anchors": 1}, clean))

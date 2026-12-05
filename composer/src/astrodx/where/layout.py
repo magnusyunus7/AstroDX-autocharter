@@ -1,6 +1,6 @@
 """Assign relative motifs to the ring and construct a two-hand schedule."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import cached_property, lru_cache
@@ -15,7 +15,7 @@ from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAN
                     slide_duration, slide_landing_gap)
 
 from .repeats import repeat_allowed, tap_history, tap_groups
-from .techniques import technique_options
+from .techniques import preserve_surroundings, technique_options
 from .touch import point, slide_touch_ranges, turn_fraction
 
 TRAVEL_PER_BUTTON = 0.012
@@ -532,7 +532,7 @@ def _place_extra_taps(notes, technique, timing):
 
 def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                        adjustment=None, short=frozenset(), technique=None, repeat_accents=frozenset(),
-                       vary_repeats=False, next_anchors=()):
+                       vary_repeats=False, next_anchors=(), relocate_technique_taps=True):
     next_first = next_anchors[0] + EPSILON if next_anchors else float("inf")
     next_second = float("inf")
     if len(next_anchors) == 2 and next_anchors[1] - next_anchors[0] < CONTACT - EPSILON:
@@ -545,7 +545,7 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
                                 adjustment == "sustains_to_taps", short)
             if not all(_slide_spans(note, timing) for note in notes):
                 continue
-            if technique is not None:
+            if technique is not None and relocate_technique_taps:
                 notes = _place_extra_taps(notes, technique, timing)
                 if notes is None:
                     continue
@@ -695,6 +695,26 @@ def _active_simple_slides(anchors, groups, quiet):
                for gesture in group)
 
 
+def _simplified_contacts(windows, notes, adjustments, scale):
+    """Count planned contacts removed at hits that survived explicit simplification."""
+    reasons = {"single_tap_fallback", "sustains_to_taps", "one_slide_to_tap"}
+    affected = {bar for bar, reason in adjustments if reason in reasons}
+    if not affected:
+        return 0
+    actual = defaultdict(Counter)
+    for note in notes:
+        actual[note.beat][type(note).__name__.lower()] += 1
+    lost = 0
+    for window in windows:
+        if window["start_bar"] not in affected or not window["selected"]:
+            continue
+        for anchor, group in zip(window["anchors"], window["selected"]["gestures_by_anchor"], strict=True):
+            contacts = actual.get(Fraction(anchor["beat_tick"], scale))
+            if contacts:
+                lost += sum((Counter(gesture["kind"] for gesture in group) - contacts).values())
+    return lost
+
+
 def _single_slide_to_tap_alternatives(anchors, groups, quiet):
     """Keep a motif's rhythm and other gestures when one slide has to go."""
     for index, ((beat, _), group) in enumerate(zip(anchors, groups, strict=True)):
@@ -833,12 +853,23 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                                                  bar, quiet, technique=technique, repeat_accents=repeat_accents,
                                                  next_anchors=next_anchors)
                     if choices:
-                        viable.append((choices, technique))
+                        kept = []
+                        if option is not None:
+                            original = option["gestures_by_anchor"][:count]
+                            retained = preserve_surroundings(technique, anchors, variation, original, timing, motif_scale)
+                            if retained != variation:
+                                kept = _layout_candidates(
+                                    states, anchors, retained, timing, motif_scale, boundary, bar, quiet,
+                                    "preserved_technique_surroundings", technique=technique,
+                                    repeat_accents=repeat_accents, next_anchors=next_anchors,
+                                    relocate_technique_taps=False,
+                                )
+                        viable.append((kept or choices, technique, bool(kept)))
                     if len(viable) == 3:
                         break
                 if viable:
-                    technical, technique = min(
-                        viable, key=lambda item: (item[0][0].dropped, -len(item[1].beats), item[0][0].cost)
+                    technical, technique, _ = min(
+                        viable, key=lambda item: (item[0][0].dropped, -len(item[1].beats), not item[2], item[0][0].cost)
                     )
                     last_technique[name] = timing.audio_seconds(technique.beats[0])
                     break
@@ -908,6 +939,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     return TimedChart(chart, first, {}), {
         "requested_anchors": requested, "placed_anchors": placed, "note_count": len(chart.notes),
         "trimmed_tail_anchors": trimmed, "audible_cutoff_seconds": round(cutoff, 6),
+        "simplified_contacts": _simplified_contacts(windows, chart.notes, best.adjustments, scale),
         "note_types": dict(Counter(type(note).__name__.lower() for note in chart.notes)),
         "festival_slides": sum(isinstance(note, Slide) and len(note.paths[0].segments) == 2
                                  for note in chart.notes),
