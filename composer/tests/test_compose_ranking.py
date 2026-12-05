@@ -20,6 +20,17 @@ class DraftRankingTests(unittest.TestCase):
         self.assertLess(_rank(diagnostics, clean), _rank(advanced, repeated))
         self.assertLess(_rank(advanced, clean), _rank(diagnostics, repeated))
 
+    def test_motif_reuse_breaks_a_tie_after_coverage_contact_loss_and_rapid_repeats(self):
+        fresh = {"requested_anchors": 2, "placed_anchors": 2, "trimmed_tail_anchors": 0,
+                 "adjustments": [], "simplified_contacts": 0, "recent_movement_reuses": 0}
+        reused = {**fresh, "recent_movement_reuses": 4}
+        spread = [{"t": 0.0, "buttons": [1]}, {"t": 0.12, "buttons": [8]}]
+        rapid = [{"t": 0.0, "buttons": [1]}, {"t": 0.12, "buttons": [1]}]
+        self.assertEqual(_rank(reused, spread), (0, 0, 0, 4))
+        self.assertLess(_rank(fresh, spread), _rank(reused, spread))
+        self.assertLess(_rank(reused, spread), _rank(fresh, rapid))
+        self.assertLess(_rank(reused, spread), _rank({**fresh, "simplified_contacts": 1}, spread))
+        self.assertLess(_rank(reused, spread), _rank({**fresh, "placed_anchors": 1}, spread))
 
     def test_an_alternate_that_preserves_the_pattern_is_not_a_simplification(self):
         diagnostics = {"requested_anchors": 1, "placed_anchors": 1, "trimmed_tail_anchors": 0,

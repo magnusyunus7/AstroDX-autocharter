@@ -61,9 +61,10 @@ same-pad slide handoffs and delayed slide patterns. This option uses the
 normal motif library and fits the patterns to active passages of the song.
 The arranger keeps nearby motif gestures when they fit around the technique.
 With either slide option enabled, generation compares drafts against one
-without the extra techniques. The winner depends on timing coverage,
-how many planned contacts were lost to simplification, and rapid same-pad repeats
-in the finished draft.
+without the extra techniques. Drafts rank by timing coverage, contacts lost to
+simplification, then rapid same-pad repeats. If those measures tie, the draft
+with fewer recent motif reuses wins. The generation report shows each
+candidate's counts.
 Difficulty changes the pacing in active sections. Training on paired Expert
 and Master charts calibrates how much the pacing changes between levels.
 Lower-density breaks and manual density overrides keep their reference pacing.

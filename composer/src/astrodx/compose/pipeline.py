@@ -65,7 +65,7 @@ def _rank(diagnostics, preview):
     repeats = sum(len(set(previous["buttons"]).intersection(current["buttons"]))
                   for previous, current in zip(preview, preview[1:])
                   if current["t"] - previous["t"] < 0.16)
-    return (missing, simplified, repeats)
+    return (missing, simplified, repeats, diagnostics.get("recent_movement_reuses", 0))
 
 
 def _candidate_modes(candidates, festival, slide_patterns):
@@ -145,9 +145,12 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             continue
         preview = _preview(timed)
         rank = _rank(diagnostics, preview)
+        missing, simplified, rapid_repeats, motif_reuses = rank
         results.append({**result, "rank": list(rank), "note_count": diagnostics["note_count"],
                         "placed_anchors": diagnostics["placed_anchors"],
-                        "simplified_contacts": diagnostics["simplified_contacts"],
+                        "missing_anchors": missing, "simplified_contacts": simplified,
+                        "rapid_same_pad_repeats": rapid_repeats, "recent_movement_reuses": motif_reuses,
+                        "varied_recent_motifs": diagnostics["varied_recent_motifs"],
                         "festival_slides": diagnostics["festival_slides"],
                         "slide_patterns": diagnostics["slide_patterns"]})
         if best is None or rank < best[0]:
