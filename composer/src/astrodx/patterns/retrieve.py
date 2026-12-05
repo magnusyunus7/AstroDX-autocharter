@@ -137,7 +137,9 @@ def fits_window(gestures, ticks, span: int) -> bool:
             contact = (gesture.get("sensor_group"), gesture["ring_offset"])
             duration = gesture.get("duration_ticks", 0)
             wait = gesture.get("wait_ticks", 0)
-            if tick < holds.get(contact, 0) or tick + duration + wait > span * BAR_TICKS:
+            previous_release = holds.get(contact)
+            if (tick < 0 or (previous_release is not None and tick <= previous_release)
+                    or tick + duration + wait > span * BAR_TICKS):
                 return False
             if gesture["kind"] == "hold":
                 holds[contact] = tick + duration

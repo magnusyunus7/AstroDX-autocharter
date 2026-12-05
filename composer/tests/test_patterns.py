@@ -69,7 +69,10 @@ class MotifTests(unittest.TestCase):
     def test_adaptation_keeps_durations_and_stationary_holds_valid(self):
         hold = Gesture("hold", 0, duration=192).record()
         tap = Gesture("tap", 0).record()
-        self.assertTrue(fits_window([[hold], [tap]], [0, 192], 1))
+        self.assertTrue(fits_window([[hold], [tap]], [0, 193], 1))
+        self.assertTrue(fits_window([[hold], [Gesture("tap", 1).record()]], [0, 192], 1))
+        self.assertFalse(fits_window([[hold], [tap]], [0, 192], 1))
+        self.assertFalse(fits_window([[hold], [hold]], [0, 192], 1))
         self.assertFalse(fits_window([[hold], [tap]], [0, 191], 1))
         self.assertFalse(fits_window([[hold]], [BAR_TICKS - 191], 1))
 
