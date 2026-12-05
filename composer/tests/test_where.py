@@ -417,6 +417,36 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(report["placed_anchors"], 2)
         self.assertIsInstance(timed.chart.notes[0], Slide)
 
+    def test_checked_motif_can_move_both_paired_slide_landings(self):
+        from astrodx.where.layout import motif_window_checker
+
+        tempo = [(Fraction(0), 120)]
+        slide = {"kind": "slide", "shape": "-", "duration_ticks": 96, "wait_ticks": 192}
+        pair = [{**slide, "ring_offset": 0, "end_ring_offset": 2},
+                {**slide, "ring_offset": 4, "end_ring_offset": 1}]
+        follow_up = [[tap(2)], [tap(1)]]
+        section = window(0, [(0, 0), (84, 0.875), (90, 0.9375)], [pair, *follow_up])
+        option = section["selected"]
+        check = motif_window_checker(tempo, 0)
+        quiet = [{**row, "phrase": "break"} for row in section["anchors"]]
+        self.assertFalse(check([option], quiet, 48))
+        self.assertEqual(option["gestures_by_anchor"][0], pair)
+
+        self.assertTrue(check([option], section["anchors"], 48))
+        self.assertTrue(option["paired_route_adapted"])
+        pair_repaired, *other_groups = option["gestures_by_anchor"]
+        self.assertEqual(other_groups, follow_up)
+        for old, repaired in zip(pair, pair_repaired, strict=True):
+            self.assertNotEqual(old["end_ring_offset"], repaired["end_ring_offset"])
+            self.assertEqual({**repaired, "end_ring_offset": old["end_ring_offset"]}, old)
+
+        timed, report = arrange(document(section), tempo, 0, 2)
+        self.assertEqual(report["placed_anchors"], 3)
+        self.assertEqual([type(note) for note in timed.chart.notes], [Slide, Slide, Tap, Tap])
+        text = export_text("Paired route repair", 5, 13.5, timed)
+        exported = read_maidata(text)
+        self.assertEqual(exported.parse(exported.difficulties[0]).chart.notes, timed.chart.notes)
+
     def test_forced_16th_eligibility_requires_three_consecutive_3_16_starts(self):
         group = [{"kind": "slide", "duration_ticks": 96}]
         times = [(Fraction(0), 0), (Fraction(3, 4), 0.23), (Fraction(3, 2), 0.46)]

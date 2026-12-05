@@ -423,12 +423,36 @@ def _repair_slow_quick_routes(notes, groups, anchors, motif_scale, timing):
     return None
 
 
+def _paired_slide_route_alternatives(notes, groups, anchors, timing, quiet):
+    """Keep both heads and durations while looking for nearby paired landings."""
+    notes_by_gesture = iter(notes)
+    for index, ((beat, _), group) in enumerate(zip(anchors, groups, strict=True)):
+        hits = tuple(islice(notes_by_gesture, len(group)))
+        if beat in quiet or len(group) != 2:
+            continue
+        left, right = hits
+        if not all(isinstance(note, Slide) and len(note.paths[0].segments) == 1
+                   and _slide_spans(note, timing) for note in (left, right)):
+            continue
+        left_ends = _nearby_slide_endings(left, timing, (-1, 1, -2, 2))
+        right_ends = _nearby_slide_endings(right, timing, (-1, 1, -2, 2))
+        for left_end, right_end in product(left_ends, right_ends):
+            alternative = list(groups)
+            alternative[index] = [
+                {**group[0], "end_ring_offset": left_end - 1},
+                {**group[1], "end_ring_offset": right_end - 1},
+            ]
+            yield alternative
+
+
 def motif_window_checker(tempo, first, motif_scale=GRID):
     """Annotate supplied motifs and report whether any playable hold or slide fits."""
     timing = _LayoutTiming(ChartData(tempo, []), first, {})
 
     def check(motifs, anchors, anchor_scale):
         moments = [(Fraction(row["beat_tick"], anchor_scale), row["seconds"]) for row in anchors]
+        quiet = {beat for (beat, _), row in zip(moments, anchors, strict=True)
+                 if row.get("phrase") in {"break", "pre-drop"}}
         has_playable_sustain = False
         for motif in motifs:
             try:
@@ -444,6 +468,17 @@ def motif_window_checker(tempo, first, motif_scale=GRID):
                     motif["gestures_by_anchor"] = repaired
                     motif["quick_route_adapted"] = True
                     playable = True
+            if not playable:
+                repairs = _paired_slide_route_alternatives(
+                    notes, motif["gestures_by_anchor"], moments, timing, quiet,
+                )
+                for repaired in islice(repairs, 8):
+                    placed = _make_notes(moments, repaired, motif_scale, 0, 1, timing, False, frozenset())
+                    if _notes_fit_two_hands(placed, timing):
+                        motif["gestures_by_anchor"] = repaired
+                        motif["paired_route_adapted"] = True
+                        playable = True
+                        break
             motif["playable_on_its_own"] = playable
             has_playable_sustain |= playable and any(isinstance(note, (Hold, Slide)) for note in notes)
         return has_playable_sustain
