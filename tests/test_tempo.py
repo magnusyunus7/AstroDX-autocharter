@@ -35,6 +35,21 @@ def test_detect_synthetic(tmp_path, bpm, first):
     assert ("/2" in rels or bpm / 2 < tempo.BPM_MIN) and ("x2" in rels or bpm * 2 > tempo.BPM_MAX)
 
 
+def test_detect_passages_on_both_sides_of_a_tempo_change():
+    import numpy as np
+
+    from tools.make_test_song import SR, make
+
+    sr = SR // 2
+    section_frames = 16 * sr
+    song = np.concatenate([make(bpm, 1.0, 28, seed=2)[::2][:section_frames]
+                           for bpm in (120, 157)])
+    for start, expected in [(3, 120), (19, 157)]:
+        result = tempo.detect(song[start * sr:(start + 10) * sr], sr, separate=False, passage=True)
+        assert result.bpm == pytest.approx(expected, abs=0.334)
+        assert any(abs(candidate.bpm - expected * 2) <= 0.668 for candidate in result.candidates)
+
+
 def test_octave_chain_rule():
     # numbers from a real chart (7 Wonders): 336 is fully hit too, but 168 is the chart BPM
     ratios = {84.0: {"body": .73, "low": .85}, 112.0: {"body": .83, "low": .98},

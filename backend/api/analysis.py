@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query
 
 from backend import storage
 from backend.api.projects import get_project_or_404
@@ -42,4 +43,17 @@ def detect_timing(pid: str, force: bool = False, separate: bool = True) -> dict:
     data["timing"] = result
     save_analysis(pid, data)
     return result
+
+
+@router.post("/projects/{pid}/detect-passage-tempo")
+def detect_passage_tempo(pid: str, start: Annotated[float, Query(ge=0, allow_inf_nan=False)],
+                         end: Annotated[float, Query(gt=0, allow_inf_nan=False)]) -> dict:
+    """Estimate BPM inside an audio range without saving project timing."""
+    project = get_project_or_404(pid)
+    if end > project.duration or end - start < 5:
+        raise HTTPException(422, "choose a passage of at least 5 seconds inside the song")
+    samples, sr = loader.read_wav(storage.ensure_analysis_wav(pid))
+    result = tempo.detect(samples[round(start * sr):round(end * sr)], sr, separate=False, passage=True)
+    return {"start": start, "end": end, "bpm": result.bpm, "confidence": result.confidence["tempo"],
+            "candidates": [{"bpm": item.bpm, "relation": item.relation} for item in result.candidates]}
 

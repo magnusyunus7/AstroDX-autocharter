@@ -135,6 +135,44 @@ def test_detect_timing_route(client, tmp_path):
     assert client.get(f"/api/projects/{pid}").json()["timing"] is None
 
 
+def test_detect_passage_tempo_only_reads_the_requested_section(client, tmp_path, monkeypatch):
+    import numpy as np
+
+    from backend.api import analysis
+
+    audio = tmp_path / "passage.mp3"
+    subprocess.run([config.FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", "sine=frequency=440:duration=12", str(audio)], check=True)
+    project = upload(client, audio).json()
+    route = f"/api/projects/{project['id']}"
+    timing = client.put(route + "/timing", json={"bpm": 120, "first": 0}).json()["timing"]
+    cached = {"timing": {"bpm": 120, "version": analysis.tempo.VERSION}}
+    analysis.save_analysis(project["id"], cached)
+    samples = np.arange(1200, dtype=np.float32)
+    monkeypatch.setattr(analysis.loader, "read_wav", lambda _: (samples, 100))
+
+    def detect(selected, sample_rate, *, separate, passage):
+        assert passage and not separate
+        np.testing.assert_array_equal(selected, samples[250:1000])
+        assert sample_rate == 100
+        return analysis.tempo.TimingResult(
+            bpm=157, first=0.1, beat_phase=0.1,
+            candidates=[analysis.tempo.Candidate(157, 3.9, "chosen")],
+            confidence={"tempo": 0.7},
+        )
+
+    monkeypatch.setattr(analysis.tempo, "detect", detect)
+    measure = route + "/detect-passage-tempo"
+    assert client.post(measure, params={"start": 2.5, "end": 4}).status_code == 422
+    assert client.post(measure, params={"start": 2.5, "end": 14}).status_code == 422
+    measured = client.post(measure, params={"start": 2.5, "end": 10})
+    assert measured.status_code == 200, measured.text
+    assert measured.json() == {"start": 2.5, "end": 10, "bpm": 157, "confidence": 0.7,
+                               "candidates": [{"bpm": 157, "relation": "chosen"}]}
+    assert client.get(route).json()["timing"] == timing
+    assert analysis.load_analysis(project["id"]) == cached
+
+
 def test_generate_trained_without_model(client, tmp_path, monkeypatch):
     """An explicit trained request needs a model even when other modes are available."""
     monkeypatch.setattr(config, "COMPOSER_MODEL", tmp_path / "missing-model.json")

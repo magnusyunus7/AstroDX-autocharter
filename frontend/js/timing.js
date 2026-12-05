@@ -48,6 +48,11 @@ export class TimingControls {
     this.importError = "";
     this.markerError = "";
     this._resetTempoForm();
+    this.passageRequest = null;
+    $("t-passage-form").reset();
+    $("t-passage-status").textContent = "";
+    $("t-passage-candidates").replaceChildren();
+    $("t-passage-run").disabled = false;
     this.detected = null;
     $("t-import-slot").value = "";
     this._renderDetected();
@@ -146,6 +151,46 @@ export class TimingControls {
       this._refresh();
     };
     box.replaceChildren(label, ...chips, reset);
+  }
+
+  async measurePassage() {
+    const start = $("t-passage-start").valueAsNumber;
+    const end = $("t-passage-end").valueAsNumber;
+    const status = $("t-passage-status");
+    const results = $("t-passage-candidates");
+    const button = $("t-passage-run");
+    results.replaceChildren();
+    if (!(start >= 0 && end - start >= 5 && end <= this.project.duration)) {
+      status.textContent = "Choose a passage of at least 5 seconds inside the song.";
+      return;
+    }
+    const request = {};
+    this.passageRequest = request;
+    button.disabled = true;
+    status.textContent = "Measuring BPM…";
+    try {
+      const measured = await api.detectPassageTempo(this.project.id, start, end);
+      if (this.passageRequest !== request) return;
+      const usedRange = fmtTime(measured.start) + "–" + fmtTime(measured.end);
+      const estimate = measured.confidence < 0.4 ? "Weak estimate" : "Suggested tempo";
+      status.textContent = `${usedRange} · ${estimate} ${measured.bpm} BPM`;
+      results.replaceChildren(...measured.candidates.map((candidate) => {
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.className = "chip";
+        pick.textContent = candidate.bpm + " BPM";
+        pick.onclick = () => {
+          const field = $("t-marker-bpm");
+          field.value = candidate.bpm;
+          field.focus();
+        };
+        return pick;
+      }));
+    } catch (error) {
+      if (this.passageRequest === request) status.textContent = error.message;
+    } finally {
+      if (this.passageRequest === request) button.disabled = false;
+    }
   }
 
   // ------------------------------------------------------------ setters
@@ -317,6 +362,16 @@ export class TimingControls {
       event.preventDefault();
       this.setTempoMarker($("t-marker-beat").value, Number($("t-marker-bpm").value));
     };
+    $("t-passage-form").onsubmit = (event) => {
+      event.preventDefault();
+      this.measurePassage();
+    };
+    for (const button of document.querySelectorAll("[data-tempo-playhead]")) {
+      button.onclick = () => {
+        const at = Math.max(0, Math.min(this.player.time, this.project.duration));
+        $("t-passage-" + button.dataset.tempoPlayhead).value = at.toFixed(3);
+      };
+    }
     $("t-marker-here").onclick = () => {
       const current = this.grid.position(this.player.time);
       $("t-marker-beat").value = Math.max(0, Math.round(current.beat));

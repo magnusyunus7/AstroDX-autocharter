@@ -127,6 +127,18 @@
           </form>
           <ol id="t-marker-list" class="tempo-markers" aria-label="Tempo changes"></ol>
           <p class="hint small" id="t-marker-status" aria-live="polite"></p>
+          <details class="tempo-editor">
+            <summary>Measure passage BPM</summary>
+            <form class="row" id="t-passage-form">
+              <label>Start (s) <input id="t-passage-start" type="number" min="0" step="0.001" class="num wide" required></label>
+              <button type="button" data-tempo-playhead="start">Start here</button>
+              <label>End (s) <input id="t-passage-end" type="number" min="0" step="0.001" class="num wide" required></label>
+              <button type="button" data-tempo-playhead="end">End here</button>
+              <button type="submit" id="t-passage-run">Measure BPM</button>
+            </form>
+            <p id="t-passage-status" class="hint small" aria-live="polite"></p>
+            <div class="row" id="t-passage-candidates" aria-label="Passage BPM candidates"></div>
+          </details>
         </details>
         <p class="hint small" id="t-map-status" aria-live="polite"></p>
         <p class="mono hint small" id="decoder-check">Decoder check: waiting for audio…</p>

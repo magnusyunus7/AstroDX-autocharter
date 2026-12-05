@@ -137,7 +137,8 @@ def _sharpness(h: np.ndarray) -> float:
 
 # ------------------------------------------------------------------ detection
 
-def detect(y: np.ndarray, sr: int, start_sec: float = 0.0, separate: bool = True) -> TimingResult:
+def detect(y: np.ndarray, sr: int, start_sec: float = 0.0, separate: bool = True, *,
+           passage: bool = False) -> TimingResult:
     attack, body, low, chroma, fps = onset_curves(y, sr, separate)
     s0 = int(max(0.0, start_sec) * fps)
     env = attack.copy()
@@ -159,15 +160,17 @@ def detect(y: np.ndarray, sr: int, start_sec: float = 0.0, separate: bool = True
     def score_of(b):
         return _sharpness(fold(env, 60 / b * fps, 48))
 
+    low_c = low.copy()
+    low_c[:s0] = 0
     family = {}
     for num, den, rel in [(1, 4, "/4"), (1, 3, "/3"), (1, 2, "/2"), (2, 3, "x2/3"), (1, 1, "x1"),
                           (3, 2, "x1.5"), (2, 1, "x2"), (3, 1, "x3"), (4, 1, "x4")]:
-        b = snap_bpm(best * num / den)
+        target = best * num / den
+        b = (_refine_passage_bpm(target, bpms, body, low_c, fps) if passage
+             else snap_bpm(target))
         if b is not None and BPM_MIN <= b <= BPM_MAX:
             family[b] = rel
 
-    low_c = low.copy()
-    low_c[:s0] = 0
     ratios = octave_ratios({"body": body, "low": low_c}, fps, family)
     chosen = _choose_octave(ratios)
 
@@ -206,6 +209,19 @@ def _rel(b, chosen) -> str:
         if abs(r - v) < 1e-3:
             return name
     return f"x{r:.2f}"
+
+
+def _refine_passage_bpm(target, bpms, body, low, fps) -> float | None:
+    # A short fold can favor a slightly detuned subdivision. Compare nearby
+    # supported BPMs against both onset curves before deciding on the beat rate.
+    nearby = bpms[np.abs(bpms - target) <= 1 / 3 + 1e-6]
+    if not len(nearby):
+        return None
+    refined = max(nearby, key=lambda bpm: (
+        _grid_hit_strength(body, fps, bpm) * _grid_hit_strength(low, fps, bpm),
+        -abs(bpm - target),
+    ))
+    return round(float(refined), 4)
 
 
 def _grid_hit_strength(env, fps, bpm) -> float:

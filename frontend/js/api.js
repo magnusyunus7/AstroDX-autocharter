@@ -25,6 +25,8 @@ export const api = {
   deleteProject: async (id) => (await req("DELETE", `/api/projects/${id}`)).json(),
   detectTiming: async (id, force = false) =>
     (await req("POST", `/api/projects/${id}/detect-timing${force ? "?force=true" : ""}`)).json(),
+  detectPassageTempo: async (id, start, end) =>
+    (await req("POST", `/api/projects/${id}/detect-passage-tempo?${new URLSearchParams({ start, end })}`)).json(),
   generate: async (id, body) => (await req("POST", `/api/projects/${id}/generate`, body)).json(),
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
   exportUrl: (id) => `/api/projects/${id}/export.adx`,

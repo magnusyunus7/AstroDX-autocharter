@@ -80,6 +80,10 @@ choose **Import maidata timing** from an existing chart. Auto prefers slot 5
 when available. The waveform and metronome use the tempo map. Review the
 alignment and click **Confirm timing** before generating.
 
+In **Edit tempo changes**, open **Measure passage BPM** to estimate the tempo
+of a steady section at least five seconds long. Pick a result to fill the BPM
+field, then enter the chart beat where that tempo starts and choose **Set tempo**.
+
 The command-line pipeline also accepts a Simai tempo map. Run this from the
 composer directory after preparing the local model and library.
 
