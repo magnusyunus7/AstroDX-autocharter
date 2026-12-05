@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import cached_property, lru_cache
-from itertools import chain, groupby, islice
+from itertools import chain, groupby, islice, product
 from math import dist, isfinite
 
 from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, valid_grand_v
@@ -348,6 +348,12 @@ def _make_notes(anchors, groups, motif_scale, rotation, mirror, timing, simplify
     return tuple(notes)
 
 
+def _ordinary_slide_span(start, segment):
+    clockwise = (segment.end - start) % 8
+    counterclockwise = (start - segment.end) % 8
+    return {"cw": clockwise, "ccw": counterclockwise}.get(segment.shape, min(clockwise, counterclockwise))
+
+
 def _slide_spans(note, timing):
     if not isinstance(note, Slide):
         return True
@@ -362,15 +368,59 @@ def _slide_spans(note, timing):
                 return False
             span = 2 + _distance(segment.mid, segment.end)
         else:
-            clockwise = (segment.end - start) % 8
-            counterclockwise = (start - segment.end) % 8
-            span = {"cw": clockwise, "ccw": counterclockwise}.get(segment.shape, min(clockwise, counterclockwise))
-            if span < 2 or ((segment.shape == "^" or segment.length == QUICK_SLIDE) and span > 3):
+            span = _ordinary_slide_span(start, segment)
+            quick = segment.length is not None and segment.length <= QUICK_SLIDE
+            if span < 2 or ((segment.shape == "^" or quick) and span > 3):
                 return False
         total_span += span
         start = segment.end
     # A Festival path with one shared duration must fit both segments into it.
-    return not (path.segments[0].length is None and path.travel_beats == QUICK_SLIDE and total_span > 3)
+    return not (path.segments[0].length is None and path.travel_beats <= QUICK_SLIDE and total_span > 3)
+
+
+def _nearby_slide_endings(note, timing, shifts):
+    path = note.paths[0]
+    segment = path.segments[0]
+    for shift in shifts:
+        end = (segment.end - 1 + shift) % 8 + 1
+        adjusted = replace(path, segments=(replace(segment, end=end),))
+        if _slide_spans(replace(note, paths=(adjusted,)), timing):
+            yield end
+
+
+def _notes_fit_two_hands(notes, timing):
+    if any(not _slide_spans(note, timing) for note in notes):
+        return False
+    actions = _actions(notes, timing)
+    return not has_pad_conflict(actions) and bool(_schedule(actions, EMPTY_HANDS))
+
+
+def _repair_slow_quick_routes(notes, groups, anchors, motif_scale, timing):
+    fixes = []
+    notes_by_gesture = iter(notes)
+    for row, group in enumerate(groups):
+        for column, gesture in enumerate(group):
+            note = next(notes_by_gesture)
+            if not isinstance(note, Slide) or timing.chart.bpm_at(note.beat) >= 120:
+                continue
+            path = note.paths[0]
+            segment = path.segments[0]
+            if (len(path.segments) != 1 or segment.shape == "V" or path.travel_beats > QUICK_SLIDE
+                    or _ordinary_slide_span(note.start, segment) <= 3):
+                continue
+            endings = _nearby_slide_endings(note, timing, (-1, 1, -2, 2, -3, 3))
+            choices = [(row, column, {**gesture, "end_ring_offset": end - 1}) for end in islice(endings, 2)]
+            if choices:
+                fixes.append(choices)
+    if fixes:
+        for combination in islice(product(*fixes), 6):
+            adjusted = [list(group) for group in groups]
+            for row, column, gesture in combination:
+                adjusted[row][column] = gesture
+            placed = _make_notes(anchors, adjusted, motif_scale, 0, 1, timing, False, frozenset())
+            if _notes_fit_two_hands(placed, timing):
+                return adjusted
+    return None
 
 
 def motif_window_checker(tempo, first, motif_scale=GRID):
@@ -387,10 +437,13 @@ def motif_window_checker(tempo, first, motif_scale=GRID):
             except ValueError:
                 motif["playable_on_its_own"] = False
                 continue
-            playable = all(_slide_spans(note, timing) for note in notes)
-            if playable:
-                actions = _actions(notes, timing)
-                playable = not has_pad_conflict(actions) and bool(_schedule(actions, EMPTY_HANDS))
+            playable = _notes_fit_two_hands(notes, timing)
+            if not playable:
+                repaired = _repair_slow_quick_routes(notes, motif["gestures_by_anchor"], moments, motif_scale, timing)
+                if repaired is not None:
+                    motif["gestures_by_anchor"] = repaired
+                    motif["quick_route_adapted"] = True
+                    playable = True
             motif["playable_on_its_own"] = playable
             has_playable_sustain |= playable and any(isinstance(note, (Hold, Slide)) for note in notes)
         return has_playable_sustain
@@ -606,12 +659,7 @@ def _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet):
             path = note.paths[0]
             if len(path.segments) != 1:
                 continue
-            segment = path.segments[0]
-            for shift in (-1, 1, -2, 2):
-                end = (segment.end - 1 + shift) % 8 + 1
-                adjusted = replace(path, segments=(replace(segment, end=end),))
-                if not _slide_spans(replace(note, paths=(adjusted,)), timing):
-                    continue
+            for end in _nearby_slide_endings(note, timing, (-1, 1, -2, 2)):
                 row = list(group)
                 row[position] = {**gesture, "end_ring_offset": end - 1}
                 alternative = list(groups)

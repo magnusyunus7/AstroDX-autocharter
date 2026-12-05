@@ -388,6 +388,35 @@ class ArrangementTests(unittest.TestCase):
             self.assertEqual(timed.chart.notes[0].paths[0].segments[0].length, duration)
         self.assertEqual(slide_duration(Fraction(3, 4), 185), Fraction(3, 4))
 
+    def test_shortening_does_not_legalize_a_four_pad_quick_slide(self):
+        for bpm in (119, 185):
+            with self.subTest(bpm=bpm):
+                gesture = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 4, "shape": "-",
+                           "duration_ticks": 48, "wait_ticks": 192}
+                timed, report = arrange(document(window(0, [(0, 0)], [[gesture]])),
+                                        [(Fraction(0), bpm)], 0, 4)
+                self.assertIsInstance(timed.chart.notes[0], Tap)
+                self.assertEqual(report["placed_anchors"], 1)
+
+    def test_checked_quick_motif_can_reroute_around_its_first_landing_conflict(self):
+        from astrodx.where.layout import motif_window_checker
+
+        tempo = [(Fraction(0), 60)]
+        wide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 4, "shape": "-",
+                "duration_ticks": 48, "wait_ticks": 192}
+        anchors = [(0, 0), (60, 1.25)]
+        section = window(0, anchors, [[wide], [tap(3)]])
+        option = section["selected"]
+        check = motif_window_checker(tempo, 0)
+
+        self.assertTrue(check([option], section["anchors"], 48))
+        self.assertTrue(option["quick_route_adapted"])
+        self.assertTrue(option["playable_on_its_own"])
+        self.assertEqual(option["gestures_by_anchor"][0][0]["end_ring_offset"], 5)
+        timed, report = arrange(document(section), tempo, 0, 5)
+        self.assertEqual(report["placed_anchors"], 2)
+        self.assertIsInstance(timed.chart.notes[0], Slide)
+
     def test_forced_16th_eligibility_requires_three_consecutive_3_16_starts(self):
         group = [{"kind": "slide", "duration_ticks": 96}]
         times = [(Fraction(0), 0), (Fraction(3, 4), 0.23), (Fraction(3, 2), 0.46)]
@@ -437,12 +466,12 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(report["trimmed_tail_anchors"], 1)
 
     def test_forced_three_sixteenth_slides_shorten_only_when_the_normal_schedule_fails(self):
-        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 4, "shape": "-",
-                 "duration_ticks": 96, "wait_ticks": 168}
-        second = {**slide, "ring_offset": 1, "end_ring_offset": 5, "wait_ticks": 240}
-        third = {**slide, "ring_offset": 2, "end_ring_offset": 6, "wait_ticks": 192}
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
+                 "duration_ticks": 96, "wait_ticks": 336}
+        second = {**slide, "ring_offset": 4, "end_ring_offset": 6, "wait_ticks": 204}
+        third = {**slide, "ring_offset": 1, "end_ring_offset": 3, "wait_ticks": 156}
         plan = document(window(0, [(0, 0), (36, 0.3), (72, 0.6)],
-                               [[slide], [second], [third, tap(7)]]))
+                               [[slide], [second], [third]]))
         timed, report = arrange(plan, [(Fraction(0), 150)], 0, 2)
         durations = [note.paths[0].segments[0].length for note in timed.chart.notes if isinstance(note, Slide)]
         self.assertEqual(durations, [Fraction(1, 4)] * 3)
