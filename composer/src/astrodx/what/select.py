@@ -61,7 +61,7 @@ def _contexts(window, directives, typical_density):
     return tuple(phrase_at(anchor, directives, automatic) for anchor in anchors)
 
 
-def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support, hold_support):
+def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support, hold_support, driving_ticks):
     occupied = []
     pending_heads = {}
     previous_buttons = set()
@@ -74,6 +74,9 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     for index, (anchor, group, phrase) in enumerate(zip(anchors, groups, phrases, strict=True)):
         beat = anchor["beat_tick"] / when_scale
         seconds = anchor["seconds"]
+        driving = phrase == "active" and anchor["beat_tick"] in driving_ticks
+        if driving:
+            counts["driving_anchors"] += 1
         if phrase == "active":
             before = seconds - anchors[index - 1]["seconds"] if index else CONTACT
             after = anchors[index + 1]["seconds"] - seconds if index + 1 < len(anchors) else CONTACT
@@ -94,6 +97,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
             if gesture["kind"] in {"tap", "touch"}:
                 if gesture["kind"] == "touch":
                     counts["touches"] += 1
+                    counts["driving_touches"] += driving
                 continue
             techniques += 1
             if gesture.get("segments"):
@@ -129,6 +133,9 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost -= 0.30 * min(1.0, counts["turning_audio_support"])
     cost -= 0.65 * min(1.6, counts["hold_audio_support"])
     cost = _mix_cost(cost, target_level, active, counts)
+    driving = counts["driving_anchors"]
+    if driving >= max(3, 0.65 * active):
+        cost += 0.33 * max(0, counts["driving_touches"] - 0.30 * driving)
     if motif.get("playable_on_its_own") is False:
         cost += MOTIF_ADAPTATION_COST
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts))
@@ -178,7 +185,8 @@ def _metrics(sequence):
     return dict(metrics)
 
 
-def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, slide_support=None, hold_support=None) -> dict:
+def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, slide_support=None,
+                    hold_support=None, driving_ticks=frozenset()) -> dict:
     """Select a pattern per matched window and preserve each WHEN anchor."""
     if retrieval.get("schema_version") != 1:
         raise ValueError("expected a version 1 retrieval")
@@ -193,7 +201,7 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, 
     candidates = [
         [choice for motif in window["alternatives"]
          if (choice := _choice(motif, window["anchors"], context, level, when_scale, motif_scale,
-                               slide_support, hold_support)) is not None]
+                               slide_support, hold_support, driving_ticks)) is not None]
         for window, context in zip(windows, contexts, strict=True)
     ]
     if seed is not None:

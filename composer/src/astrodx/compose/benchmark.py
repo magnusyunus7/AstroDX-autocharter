@@ -61,16 +61,24 @@ def _paired_charts(root, requested, slot):
 
 
 def _profile(timed, duration):
-    notes = [note for note in timed.chart.notes if 0 <= timed.audio_seconds(note.beat) < duration]
-    kinds = Counter(type(note).__name__.lower() for note in notes)
+    times = {beat: timed.audio_seconds(beat) for beat in {note.beat for note in timed.chart.notes}}
+    notes = [note for note in timed.chart.notes if 0 <= times[note.beat] < duration]
+    kinds = Counter()
+    by_kind_and_bin = Counter()
+    for note in notes:
+        kind = type(note).__name__.lower()
+        kinds[kind] += 1
+        by_kind_and_bin[kind, int(times[note.beat] // 5)] += 1
     shapes = Counter(segment.shape for note in notes if isinstance(note, Slide)
                      for path in note.paths for segment in path.segments)
     beats = Counter(note.beat for note in notes)
-    anchors = sorted(timed.audio_seconds(beat) for beat in beats)
+    anchors = sorted(times[beat] for beat in beats)
     bins = Counter(int(seconds // 5) for seconds in anchors)
+    windows = range(math.ceil(duration / 5))
     return anchors, {"anchors": len(anchors), "notes": dict(kinds), "slide_shapes": dict(shapes),
                      "chords": sum(count > 1 for count in beats.values()),
-                     "anchors_per_five_seconds": [bins[i] for i in range(math.ceil(duration / 5))]}
+                     "anchors_per_five_seconds": [bins[i] for i in windows],
+                     "notes_per_five_seconds": {kind: [by_kind_and_bin[kind, i] for i in windows] for kind in kinds}}
 
 
 def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="ffmpeg"):

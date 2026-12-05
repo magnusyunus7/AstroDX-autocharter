@@ -92,6 +92,19 @@ class WhatTests(unittest.TestCase):
         self.assertEqual(chosen["anchors"], section["anchors"])
         self.assertEqual([option["motif_id"] for option in chosen["fallbacks"]], [1])
 
+    def test_touch_gesture_mix_tracks_a_percussive_phrase(self):
+        anchors = [(0, 0.0), (48, 0.5), (96, 1.0), (144, 1.5)]
+        touch = {"kind": "touch", "ring_offset": 0, "sensor_group": "C"}
+        touches = candidate(1, [[touch] for _ in anchors])
+        mixed = candidate(2, [[touch], [tap(1)], [tap(3)], [tap(5)]], 0.05)
+        plan = retrieval(window(0, anchors, [touches, mixed]))
+        unaccented = select_patterns(plan)["windows"][0]
+        driving = select_patterns(plan, driving_ticks={tick for tick, _ in anchors})["windows"][0]
+
+        self.assertEqual(unaccented["selected"]["motif_id"], 1)
+        self.assertEqual(driving["selected"]["motif_id"], 2)
+        self.assertEqual(driving["anchors"], unaccented["anchors"])
+
     def test_audible_hold_can_win_in_an_active_passage(self):
         basic = candidate(1, [[tap(0)], [tap(2)]])
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 96}

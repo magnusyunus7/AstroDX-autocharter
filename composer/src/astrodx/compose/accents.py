@@ -2,11 +2,15 @@
 
 from bisect import bisect_right
 from dataclasses import replace
+from functools import cached_property
 
 import numpy as np
 
 from astrodx.chart.ir import ChartData, Slide
 from astrodx.chart.maidata import TimedChart
+from astrodx.when.density import _moving_mean
+
+ATTACK_SAMPLE_SECONDS = 0.12
 
 
 def _local_peak(frames, signal, seconds):
@@ -73,6 +77,19 @@ class BreakAccents:
         onset = _local_peak(self.frames, self.onset, seconds)
         bass = _local_peak(self.frames, self.bass, seconds)
         return onset > self.strong_onset or (onset >= self.onset_floor and bass >= self.bass_floor)
+
+    @cached_property
+    def _driving_passages(self):
+        samples = np.arange(0.0, self.frames[-1], ATTACK_SAMPLE_SECONDS)
+        detected = np.fromiter((self.supports(time) for time in samples), dtype=float, count=len(samples))
+        return _moving_mean(detected, 12) >= 0.65
+
+    def driving(self, seconds):
+        """Detect sustained rhythmic attacks around a chart moment."""
+        if not len(self._driving_passages):
+            return False
+        index = min(len(self._driving_passages) - 1, max(0, round(seconds / ATTACK_SAMPLE_SECONDS)))
+        return bool(self._driving_passages[index])
 
     def supports_repeat(self, seconds):
         """A repeated lane should sit on a distinct attack in the local phrase."""

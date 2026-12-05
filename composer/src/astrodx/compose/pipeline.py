@@ -114,6 +114,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         if phrase_at(moment, phrases) == "active"
         and accents.supports_repeat(moment["seconds"])
     )
+    driving_ticks = frozenset(moment["beat_tick"] for moment in when["moments"] if accents.driving(moment["seconds"]))
     modes = _candidate_modes(candidates, festival, slide_patterns)
     alternatives = {enabled: retrieve(library, when, excluded=excluded_sources, top=16, festival=enabled, tempo=tempo)
                     for enabled in dict.fromkeys(mode[0] for mode in modes)}
@@ -125,7 +126,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         index = max(0, number - 1) if festival or slide_patterns else number
         variant_seed = None if seed == 0 and index == 0 else seed * 8 + index
         selected = select_patterns(alternatives[allow_festival], phrases, seed=variant_seed,
-                                   slide_support=slide_support, hold_support=hold_support)
+                                   slide_support=slide_support, hold_support=hold_support, driving_ticks=driving_ticks)
         result = {"candidate": number, "seed": variant_seed,
                   "festival_enabled": allow_festival, "slide_patterns_enabled": allow_slide_patterns}
         try:
