@@ -117,7 +117,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         and accents.supports_repeat(moment["seconds"])
     )
     modes = _candidate_modes(candidates, festival, slide_patterns)
-    alternatives = {enabled: retrieve(library, when, top=16, festival=enabled)
+    alternatives = {enabled: retrieve(library, when, top=16, festival=enabled, tempo=tempo)
                     for enabled in dict.fromkeys(mode[0] for mode in modes)}
     results = []
     best = None

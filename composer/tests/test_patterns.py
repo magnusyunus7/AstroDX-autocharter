@@ -158,6 +158,30 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(choices[-1]["family"], "turn-slide")
             self.assertIn("mid_ring_offset", choices[-1]["gestures_by_anchor"][0][0])
 
+    def test_slow_bar_can_borrow_two_donor_bars_without_moving_anchors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "maidata.txt").write_text(
+                "&title=Reference\n&lv_5=13+\n&inote_5=(120){2}1-4[4:1],5,3h[4:1],6,\nE\n",
+                encoding="utf-8",
+            )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Unseen song")
+            plan["moments"] = [{"beat_tick": i * 48, "seconds": float(i)} for i in range(4)]
+            plan["bar_budgets"][0]["moments"] = 4
+            slow = retrieve(library, plan, tempo=[(0, 60)])["windows"][0]
+            self.assertEqual(slow["anchors"], plan["moments"])
+            self.assertEqual(slow["span_bars"], 1)
+            motif, = slow["alternatives"]
+            self.assertEqual(motif["source_bars_per_target_bar"], 2)
+            groups = motif["gestures_by_anchor"]
+            self.assertEqual(groups[0][0]["wait_ticks"], 96)
+            self.assertEqual(groups[0][0]["duration_ticks"], 96)
+            self.assertEqual(groups[2][0]["duration_ticks"], 96)
+            changes = retrieve(library, plan, tempo=[(0, 60), (3, 120)])["windows"][0]
+            self.assertEqual(changes["status"], "timing_only")
+
     def test_failed_build_leaves_existing_library_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -3,6 +3,7 @@
 import json
 import math
 import sqlite3
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from fractions import Fraction
 from pathlib import Path
@@ -18,6 +19,7 @@ from .motifs import BAR_TICKS
 LEVEL_RADIUS = 1.0
 MAX_MEAN_SHIFT = 0.20
 MAX_SINGLE_SHIFT = 0.60
+HALF_TIME_BPM = 90
 
 
 class Retrieval:
@@ -169,7 +171,36 @@ def _group_plan(plan):
     return scale, bars
 
 
-def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=False) -> dict:
+def _half_time_motifs(lookup, offsets, top):
+    """Fit two donor bars into a slow chart bar without moving the chart's hits."""
+    for motif in lookup.find(2, tuple(2 * tick for tick in offsets), top):
+        groups = []
+        for group in motif["gestures_by_anchor"]:
+            scaled = []
+            for gesture in group:
+                item = gesture.copy()
+                if "wait_ticks" in item:
+                    item["wait_ticks"] = item["wait_ticks"] // 2
+                if "duration_ticks" in item:
+                    item["duration_ticks"] = max(1, item["duration_ticks"] // 2)
+                if item.get("segments"):
+                    item["segments"] = [
+                        {**part, "duration_ticks": max(1, part["duration_ticks"] // 2)}
+                        if part["duration_ticks"] is not None else part.copy() for part in item["segments"]
+                    ]
+                    item["duration_ticks"] = sum(part["duration_ticks"] or 0 for part in item["segments"])
+                scaled.append(item)
+            groups.append(scaled)
+        if fits_window(groups, offsets, 1):
+            yield {
+                **motif, "gestures_by_anchor": groups, "source_bars_per_target_bar": 2,
+                "source_pattern_ticks": [tick / 2 for tick in motif["source_pattern_ticks"]],
+                "mean_shift_beats": motif["mean_shift_beats"] / 2,
+                "max_shift_beats": motif["max_shift_beats"] / 2,
+            }
+
+
+def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=()) -> dict:
     level = float(plan["level"])
     if not math.isfinite(level) or level <= 0:
         raise ValueError("expected a positive finite WHEN difficulty")
@@ -180,6 +211,7 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
         raise ValueError("WHEN plan has no bars")
     windows, counts, selected_families = [], Counter(), Counter()
     starts = sorted(bars)
+    tempo_beats = [beat for beat, _ in tempo]
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -195,7 +227,16 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
             picks = []
             span = 1
             if anchors:
-                if i + 1 < len(starts) and starts[i + 1] == bar + 1 and bars[bar + 1]:
+                offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
+                                for x in anchors)
+                tempo_index = bisect_right(tempo_beats, bar * 4) - 1
+                if (tempo_index >= 0 and tempo[tempo_index][1] < HALF_TIME_BPM
+                        and (tempo_index + 1 == len(tempo) or tempo_beats[tempo_index + 1] >= (bar + 1) * 4)):
+                    faster = list(_half_time_motifs(lookup, offsets, (top + 1) // 2))
+                    if faster:
+                        remaining = top - len(faster)
+                        picks = (lookup.find(1, offsets, remaining) if remaining else []) + faster
+                if not picks and i + 1 < len(starts) and starts[i + 1] == bar + 1 and bars[bar + 1]:
                     next_anchors = anchors + bars[bar + 1]
                     offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
                                     for x in next_anchors)
@@ -204,8 +245,6 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
                         anchors = next_anchors
                         span = 2
                 if not picks:
-                    offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
-                                    for x in anchors)
                     picks = lookup.find(1, offsets, top)
             status = "matched" if picks else ("timing_only" if anchors else "rest")
             counts[f"{status}_windows"] += 1
