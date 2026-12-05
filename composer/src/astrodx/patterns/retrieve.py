@@ -74,6 +74,8 @@ class Retrieval:
         reserved = {"slide": min(4, top // 4)}
         if top >= 8 and self.level >= 12 and any(candidates[i][1] == "turn-slide" for i in order):
             reserved["turn-slide"] = 1
+        if top >= 8 and any(candidates[i][1] == "hold" for i in order):
+            reserved["hold"] = 1
         by_family = {family: [] for family in reserved}
         for index in order:
             identifier, family, _, supporting_songs = candidates[index]

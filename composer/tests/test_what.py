@@ -72,6 +72,19 @@ class WhatTests(unittest.TestCase):
         self.assertEqual(quiet["windows"][0]["selected"]["motif_id"], 1)
         self.assertEqual(calls, [])
 
+    def test_audible_hold_can_win_in_an_active_passage(self):
+        basic = candidate(1, [[tap(0)], [tap(2)]])
+        hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 96}
+        held = candidate(2, [[hold], [tap(2)]], 0.10)
+        section = window(0, [(0, 1.0), (48, 1.5)], [basic, held])
+        plan = retrieval(section)
+        self.assertEqual(select_patterns(plan)["windows"][0]["selected"]["motif_id"], 1)
+        active = select_patterns(plan, hold_support=lambda *_: 1.0)
+        self.assertEqual(active["windows"][0]["selected"]["motif_id"], 2)
+        self.assertEqual(active["windows"][0]["anchors"], section["anchors"])
+        quiet = select_patterns(plan, [Directive(0, 2, "break")], hold_support=lambda *_: 1.0)
+        self.assertEqual(quiet["windows"][0]["selected"]["motif_id"], 1)
+
     def test_chord_preference_requires_time_to_free_both_hands(self):
         pair = candidate(1, [[tap(0), tap(4)]])
         single = candidate(2, [[tap(0)]])

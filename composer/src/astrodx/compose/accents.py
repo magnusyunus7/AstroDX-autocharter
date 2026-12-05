@@ -25,6 +25,21 @@ class SlideAccents:
         self.onset_reference = max(1e-6, float(np.quantile(onset, 0.8)))
         self.energy_reference = max(1e-6, float(np.quantile(rms, 0.75)))
 
+    def hold_score(self, beat, seconds, length):
+        """Prefer an audible attack with sound that persists through the hold."""
+        attack = _local_peak(self.frames, self.onset, seconds) / self.onset_reference
+        if attack <= 0.65:
+            return 0.0
+        bpm = self.tempo_bpms[max(0, bisect_right(self.tempo_beats, beat) - 1)]
+        end = seconds + length * 60 / bpm
+        if end > self.frames[-1] or end - seconds < 0.16:
+            return 0.0
+        left, right = np.searchsorted(self.frames, [seconds + 0.04, end])
+        if right - left < 2:
+            return 0.0
+        sustain = float(np.quantile(self.rms[left:right], 0.25)) / self.energy_reference
+        return min(1.0, (attack - 0.65) / 0.75) * min(1.0, max(0.0, sustain - 0.45) / 0.4)
+
     def score(self, beat, seconds, wait_beats, travel_beats):
         """Prefer a clear attack followed by an audible body at this tempo."""
         attack = _local_peak(self.frames, self.onset, seconds) / self.onset_reference

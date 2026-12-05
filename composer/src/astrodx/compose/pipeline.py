@@ -104,6 +104,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         accents = BreakAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["log_mel"])
         slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
     slide_support = lru_cache(maxsize=8192)(slide_accents.score)
+    hold_support = lru_cache(maxsize=8192)(slide_accents.hold_score)
     if density_windows or density_ramps:
         adjusted = override_density(grid.seconds, grid.density_scale, density_windows, density_ramps)
         grid = replace(grid, density_scale=adjusted)
@@ -124,7 +125,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         index = max(0, number - 1) if festival or slide_patterns else number
         variant_seed = None if seed == 0 and index == 0 else seed * 8 + index
         selected = select_patterns(alternatives[allow_festival], phrases, seed=variant_seed,
-                                   slide_support=slide_support)
+                                   slide_support=slide_support, hold_support=hold_support)
         result = {"candidate": number, "seed": variant_seed,
                   "festival_enabled": allow_festival, "slide_patterns_enabled": allow_slide_patterns}
         try:
