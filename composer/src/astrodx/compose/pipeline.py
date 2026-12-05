@@ -80,7 +80,7 @@ def _candidate_modes(candidates, festival, slide_patterns):
 def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: float,
             model: Path, library: Path, cache: Path, ffmpeg: str, seed: int = 0,
             candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(),
-            phrases=(), festival: bool = False, slide_patterns: bool = False) -> Draft:
+            phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=()) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
@@ -117,7 +117,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         and accents.supports_repeat(moment["seconds"])
     )
     modes = _candidate_modes(candidates, festival, slide_patterns)
-    alternatives = {enabled: retrieve(library, when, top=16, festival=enabled, tempo=tempo)
+    alternatives = {enabled: retrieve(library, when, excluded=excluded_sources, top=16, festival=enabled, tempo=tempo)
                     for enabled in dict.fromkeys(mode[0] for mode in modes)}
     results = []
     best = None
