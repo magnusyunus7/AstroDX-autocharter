@@ -48,6 +48,26 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(len(parsed.chart.notes), 4)
         self.assertEqual(parsed.chart.notes[0].beat, parsed.chart.notes[1].beat)
 
+    def test_paired_slide_burst_rephrases_only_an_active_passage(self):
+        tempo = [(Fraction(0), 60)]
+        ticks = (0, 12, 24, 48, 96, 108, 120, 144)
+        passage = window(0, [(tick, tick / 48) for tick in ticks], [[tap(i % 4)] for i in range(len(ticks))])
+        following = window(1, [(192, 4)], [[tap(1), tap(5)]])
+        plan = document(passage, following)
+        plain, _ = arrange(plan, tempo, 0, 6, paired_slide_starts=(Fraction(0),))
+        timed, report = arrange(plan, tempo, 0, 6, slide_patterns=True, paired_slide_starts=(Fraction(0),))
+        burst, = report["slide_patterns"]
+        self.assertEqual((burst["name"], burst["stars"]), ("paired_slides", 12))
+        self.assertEqual(burst["released_anchors"], ["1/4", "1/2", "1", "9/4", "5/2", "3"])
+        self.assertEqual([n for n in timed.chart.notes if n.beat >= 4], plain.chart.notes[-2:])
+        slides = [n for n in timed.chart.notes if isinstance(n, Slide)]
+        self.assertEqual({n.paths[0].travel_beats for n in slides}, {Fraction(1, 4)})
+        self.assertNotEqual([(n.start, n.paths) for n in slides[:6]], [(n.start, n.paths) for n in slides[6:]])
+        self.assertTrue(timed.roundtrip())
+        passage["phrase_by_anchor"] = ["pre-drop"] + ["active"] * (len(ticks) - 1)
+        _, protected = arrange(plan, tempo, 0, 6, slide_patterns=True, paired_slide_starts=(Fraction(0),))
+        self.assertFalse(protected["slide_patterns"])
+
     def test_mid_bar_tempo_change_starts_a_line_with_the_current_divisor(self):
         for divisor in ("8", "1000"):
             with self.subTest(divisor=divisor):

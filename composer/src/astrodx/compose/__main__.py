@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--timing-method", choices=("auto", "trained", "audio_rules"), default="trained",
                         help="auto uses the browser's model checks and falls back to audio rules")
     parser.add_argument("--library", type=Path)
-    parser.add_argument("--slide-patterns", action="store_true", help="add continuous slides and umiyuri")
+    parser.add_argument("--slide-patterns", action="store_true", help="try continuous slides, umiyuri, and paired slides")
     parser.add_argument("--festival", action="store_true", help="allow occasional two-segment festival slides")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--out", type=Path, required=True)

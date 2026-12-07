@@ -12,6 +12,7 @@ import numpy as np
 
 from astrodx.audio.command import build_features
 from astrodx.chart.ir import ChartData, Hold, Slide, Touch
+from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.retrieve import retrieve
 from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
@@ -61,6 +62,8 @@ def _preview(timed):
 def _rank(diagnostics, preview):
     reasons = Counter(entry["reason"] for entry in diagnostics["adjustments"])
     missing = diagnostics["requested_anchors"] - diagnostics["trimmed_tail_anchors"] - diagnostics["placed_anchors"]
+    for technique in diagnostics.get("slide_patterns", ()):
+        missing += len(technique.get("added_anchors", ())) - len(technique.get("released_anchors", ()))
     simplified = diagnostics.get("simplified_contacts", reasons["sustains_to_taps"] + reasons["single_tap_fallback"])
     repeats = sum(len(set(previous["buttons"]).intersection(current["buttons"]))
                   for previous, current in zip(preview, preview[1:])
@@ -167,6 +170,13 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     )
     chord_accents = _chord_accents(when, tempo, level, accents.chord_confidence)
     driving_ticks = frozenset(moment["beat_tick"] for moment in when["moments"] if accents.driving(moment["seconds"]))
+    paired_starts = ()
+    if slide_patterns and level >= 14 and when["moments"]:
+        protected = [(start, stop) for start, stop, *_ in (*density_windows, *density_ramps)]
+        protected.extend((directive.start, directive.end) for directive in phrases)
+        last_beat = Fraction(when["moments"][-1]["beat_tick"], when["ticks_per_beat"])
+        timing = TimedChart(ChartData(tempo, []), first, {})
+        paired_starts = slide_accents.paired_slide_starts(timing, last_beat, end, protected)
     modes = _candidate_modes(candidates, festival, slide_patterns)
     check_window = motif_window_checker(tempo, first)
     alternatives = {
@@ -187,7 +197,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end,
                                          slide_patterns=allow_slide_patterns, repeat_accents=repeat_accents,
                                          slide_support=slide_support if level >= 13 else None,
-                                         chord_accents=chord_accents,
+                                         chord_accents=chord_accents, paired_slide_starts=paired_starts,
                                          landing_support=slide_accents.landing_strength if level >= 13 else None)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
@@ -205,8 +215,10 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                         "varied_recent_motifs": diagnostics["varied_recent_motifs"],
                         "festival_slides": diagnostics["festival_slides"],
                         "slide_patterns": diagnostics["slide_patterns"]})
-        if best is None or rank < best[0]:
-            best = (rank, number, preview, diagnostics, text, selected)
+        paired = any(item["name"] == "paired_slides" for item in diagnostics["slide_patterns"])
+        preference = (*rank, not paired)
+        if best is None or preference < best[0]:
+            best = (preference, number, preview, diagnostics, text, selected)
     if best is None:
         raise ValueError("no draft passed arrangement and Simai checks: " + results[0]["error"])
     _, number, preview, diagnostics, text, selected = best

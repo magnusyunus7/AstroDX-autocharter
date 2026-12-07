@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 from dataclasses import replace
+from fractions import Fraction
 from functools import cached_property
 
 import numpy as np
@@ -29,6 +30,29 @@ class SlideAccents:
         self.tempo_bpms = [bpm for _, bpm in tempo]
         self.onset_reference = max(1e-6, float(np.quantile(onset, 0.8)))
         self.energy_reference = max(1e-6, float(np.quantile(rms, 0.75)))
+
+    def paired_slide_starts(self, timing, last_beat, cutoff, protected):
+        """Find adjacent triplet calls with a stronger answering subdivision."""
+        attacks = {}
+        for tick in range(int(last_beat)):
+            beat = Fraction(tick)
+            bpm = timing.chart.bpm_at(beat)
+            if not 50 <= bpm <= 65 or any(beat < mark < beat + 2 for mark, _ in timing.chart.tempo):
+                continue
+            start = timing.audio_seconds(beat)
+            end = timing.audio_seconds(beat + 2)
+            if start < 0 or end > cutoff or any(left < end and start < right for left, right in protected):
+                continue
+            head = [_local_peak(self.frames, self.onset, timing.audio_seconds(beat + Fraction(i, 3)))
+                    / self.onset_reference for i in range(3)]
+            reply = _local_peak(self.frames, self.onset, timing.audio_seconds(beat + Fraction(4, 3)))
+            reply /= self.onset_reference
+            if min(head) >= 0.85 and reply >= max(head[1] + 0.30, head[1] * 1.27):
+                attacks[beat] = reply - head[1]
+        candidates = [beat for beat in attacks if beat + 2 in attacks
+                      and (beat - 2 in attacks or beat + 4 in attacks)
+                      and not any(beat < mark < beat + 4 for mark, _ in timing.chart.tempo)]
+        return tuple(sorted(candidates, key=lambda beat: (-attacks[beat] - attacks[beat + 2], beat)))
 
     def landing_strength(self, beat, seconds, wait_beats, travel_beats):
         bpm = self.tempo_bpms[max(0, bisect_right(self.tempo_beats, beat) - 1)]

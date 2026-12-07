@@ -35,6 +35,14 @@ class DraftRankingTests(unittest.TestCase):
         self.assertLess(_rank(diagnostics, clean), _rank(advanced, repeated))
         self.assertLess(_rank(advanced, clean), _rank(diagnostics, repeated))
 
+    def test_paired_slide_rephrasing_preserves_coverage_of_other_anchors(self):
+        diagnostics = {"requested_anchors": 14, "placed_anchors": 10, "trimmed_tail_anchors": 1,
+                       "adjustments": [], "slide_patterns": [
+                           {"name": "paired_slides", "released_anchors": ["1", "3", "5", "7"],
+                            "added_anchors": ["1/3", "5/3"]},
+                       ]}
+        self.assertEqual(_rank(diagnostics, [])[0], 1)
+
     def test_motif_reuse_breaks_a_tie_after_coverage_contact_loss_and_rapid_repeats(self):
         fresh = {"requested_anchors": 2, "placed_anchors": 2, "trimmed_tail_anchors": 0,
                  "adjustments": [], "simplified_contacts": 0, "recent_movement_reuses": 0}

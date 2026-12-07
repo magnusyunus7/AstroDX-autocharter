@@ -16,7 +16,7 @@ from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAN
                     slide_duration, slide_landing_gap)
 
 from .repeats import repeat_allowed, tap_history, tap_groups
-from .techniques import preserve_surroundings, technique_options
+from .techniques import paired_slide_cells, preserve_surroundings, technique_options
 from .touch import point, slide_touch_ranges, turn_fraction
 
 TRAVEL_PER_BUTTON = 0.012
@@ -975,8 +975,60 @@ def _place_accent_chord(states, choices, anchors, groups, timing, motif_scale, b
     return []
 
 
+def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
+    technique_beats = {beat for technique in layout.techniques for beat in technique.beats}
+    for start in starts:
+        stop = start + 4
+        if any(start <= beat < stop for beat in quiet | technique_beats):
+            continue
+        left, right = timing.audio_seconds(start), timing.audio_seconds(stop)
+        if left < 0 or right > cutoff:
+            continue
+        old = tuple(note for note in layout.notes if start <= note.beat < stop)
+        old_beats = {note.beat for note in old}
+        if any(sum(cell <= beat < cell + 2 for beat in old_beats) < 4 for cell in (start, start + 2)):
+            continue
+        if any(action.kind in {"slide", "hold"} and action.end > right
+               for note in old for action in _moment_actions(note, timing)):
+            continue
+        kept = tuple(note for note in layout.notes if note.beat < start or note.beat >= stop)
+        surrounding = _actions(kept, timing, layout.techniques)
+        context = [action for action in surrounding if action.end >= left - 0.35 and action.start <= right + 0.35]
+
+        def fits(actions):
+            local = sorted(context + actions, key=lambda action: (action.start, action.end, action.button))
+            return not has_pad_conflict(local) and bool(_schedule(local, EMPTY_HANDS))
+
+        variants = [
+            [(notes, actions) for notes in paired_slide_cells(cell)
+             if fits(actions := _actions(notes, timing))]
+            for cell in (start, start + 2)
+        ]
+        for (first, first_actions), (second, second_actions) in product(*variants):
+            if all(a.start == b.start and a.paths == b.paths for a, b in zip(first, second, strict=True)):
+                continue
+            if not fits(first_actions + second_actions):
+                continue
+            notes = tuple(ChartData(timing.chart.tempo, [*kept, *first, *second]).canonical().notes)
+            if _fit_repeats(tap_history(()), notes, repeat_accents) is None:
+                continue
+            actions = _actions(notes, timing, layout.techniques)
+            if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+                continue
+            _, hands, schedule = schedules[0]
+            added = {note.beat for note in (*first, *second)}
+            return replace(layout, notes=notes, hands=hands, schedule=schedule), {
+                "name": "paired_slides", "seconds": round(left, 3), "end_seconds": round(right, 3),
+                "stars": len(first) + len(second),
+                "released_anchors": [str(beat) for beat in sorted(old_beats - added)],
+                "added_anchors": [str(beat) for beat in sorted(added - old_beats)],
+            }
+    return layout, None
+
+
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
-            repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None):
+            repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None,
+            paired_slide_starts=()):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -999,6 +1051,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     spaced_rapid_taps = 0
     minimum_bar = 0
     last_technique = {name: -float("inf") for name in ("continuous", "umiyuri")}
+    protected_beats = set()
     windows = plan["windows"]
     following = [None] * len(windows)
     next_anchors = ()
@@ -1024,6 +1077,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         requested += len(anchors)
         phrases = window.get("phrase_by_anchor", ["active"] * len(anchors))
         quiet = {beat for (beat, _), phrase in zip(anchors, phrases, strict=True) if phrase in {"break", "pre-drop"}}
+        protected_beats.update(quiet)
         count = sum(now < cutoff for _, now in anchors)
         trimmed += len(anchors) - count
         anchors = anchors[:count]
@@ -1198,21 +1252,29 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                                          next_anchors=next_anchors)
         states = choices or [_single_taps(state, anchors, bar, True, quiet, repeat_accents) for state in states]
     best = min(states, key=lambda item: (item.dropped, item.cost))
+    simplified_contacts = _simplified_contacts(windows, best.notes, best.adjustments, scale)
+    paired_slides = None
+    if slide_patterns and paired_slide_starts:
+        best, paired_slides = _fit_paired_slides(best, timing, paired_slide_starts, protected_beats,
+                                               cutoff, repeat_accents)
     _verify(best, timing, cutoff, repeat_accents)
+    technique_report = [{"name": item.name, "seconds": round(timing.audio_seconds(item.beats[0]), 3),
+                         "stars": len(item.beats) if item.name == "continuous" else len(item.beats) // 3}
+                        for item in best.techniques]
+    if paired_slides is not None:
+        technique_report.append(paired_slides)
     chart = ChartData(tempo, list(best.notes)).canonical()
     placed = len({note.beat for note in chart.notes})
     return TimedChart(chart, first, {}), {
         "requested_anchors": requested, "placed_anchors": placed, "note_count": len(chart.notes),
         "trimmed_tail_anchors": trimmed, "audible_cutoff_seconds": round(cutoff, 6),
-        "simplified_contacts": _simplified_contacts(windows, chart.notes, best.adjustments, scale),
+        "simplified_contacts": simplified_contacts,
         "recent_movement_reuses": recent_movement_reuses, "varied_recent_motifs": varied_recent_motifs,
         "spaced_rapid_taps": spaced_rapid_taps,
         "note_types": dict(Counter(type(note).__name__.lower() for note in chart.notes)),
         "festival_slides": sum(isinstance(note, Slide) and len(note.paths[0].segments) == 2
                                  for note in chart.notes),
-        "slide_patterns": [{"name": item.name, "seconds": round(timing.audio_seconds(item.beats[0]), 3),
-                            "stars": len(item.beats) if item.name == "continuous" else len(item.beats) // 3}
-                           for item in best.techniques],
+        "slide_patterns": technique_report,
         "hand_actions": {"left": sum(side == 0 for _, side in best.schedule),
                          "right": sum(side == 1 for _, side in best.schedule)},
         "adjustments": [{"bar": bar, "reason": reason} for bar, reason in best.adjustments],

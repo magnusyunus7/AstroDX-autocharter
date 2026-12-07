@@ -3,9 +3,11 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
-from itertools import islice
+from itertools import islice, product
 
-from .rules import CONTACT, EPSILON, SLIDE_HAND_RECOVERY
+from astrodx.chart.ir import Path, Segment, Slide
+
+from .rules import CONTACT, EPSILON, SHORT_SLIDE, SLIDE_HAND_RECOVERY
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,25 @@ def _umiyuri(anchors, timing, boundary, scale):
 def technique_options(name, anchors, timing, boundary, scale):
     variants = _continuous if name == "continuous" else _umiyuri
     return islice(variants(anchors, timing, boundary, scale), 18)
+
+
+def paired_slide_cells(beat):
+    """Offer mirrored, opposing routes with staggered body travel."""
+    shapes = (
+        ((0, 2), (0, 3), (1, -3)),
+        ((0, 2), (0, 3), (2, 2)),
+        ((0, 2), (0, 3), (2, 3)),
+        ((0, 2), (0, 3), (0, -3)),
+    )
+    waits = (Fraction(5, 6), Fraction(11, 12), Fraction(23, 24))
+    for shape, rotation, mirror in product(shapes, range(4), (1, -1)):
+        notes = []
+        for i, ((head, step), wait) in enumerate(zip(shape, waits, strict=True)):
+            for pad in (head, head + 4):
+                start = (rotation + pad * mirror) % 8 + 1
+                end = (rotation + (pad + step) * mirror) % 8 + 1
+                notes.append(Slide(beat + Fraction(i, 3), start, (Path((Segment("-", end, length=SHORT_SLIDE),), wait),)))
+        yield tuple(notes)
 
 
 def preserve_surroundings(technique, anchors, filler, original, timing, scale):

@@ -60,16 +60,18 @@ Then check **Festival slides** before generating in the browser or pass
 `--festival` to the composer CLI. Set `ASTRODX_FESTIVAL_LIBRARY` if the
 browser should use a different library path.
 
-Check **Continuous slides and umiyuri** or pass `--slide-patterns` to add
-same-pad slide handoffs and delayed slide patterns. This option uses the
-normal motif library and fits the patterns to active passages of the song.
+Check **Technical slide patterns** or pass `--slide-patterns` to try
+continuous slides and umiyuri in active passages. At level 14 and above,
+slow triplet passages with a recurring musical answer can also use paired
+slides, with the answering beat reserved for slide movement.
 At level 13 and above, the slide heads need musical support. The arranger
 keeps nearby motif gestures when they fit around the technique.
 With either slide option enabled, generation compares drafts against one
 without the extra techniques. Drafts rank by timing coverage, contacts lost to
 simplification, then rapid same-pad repeats. If those measures tie, the draft
-with fewer recent motif reuses wins. The generation report shows each
-candidate's counts.
+with fewer recent motif reuses wins. A paired-slide draft can win a full tie.
+The generation report shows each candidate's counts and names the hit times
+changed by paired slides.
 Difficulty changes the pacing in active sections. Audio rules and calibrated
 timing models keep quiet hit times consistent across levels. Training on paired Expert
 and Master charts calibrates how much the pacing changes between levels.
