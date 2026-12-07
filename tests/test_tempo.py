@@ -70,6 +70,20 @@ def test_suggest_sustained_tempo_changes():
         assert change.end - change.start <= 3
 
 
+def test_suggest_changes_around_a_shorter_tempo_section():
+    import numpy as np
+
+    from tools.make_test_song import SR, make
+    sr = SR // 2
+    song = np.concatenate([
+        make(bpm, 0.3, 64, seed=9 + index)[::2][:sr * seconds]
+        for index, (bpm, seconds) in enumerate(((120, 28), (157, 12), (120, 28)))
+    ])
+    changes = tempo.suggest_changes(song, sr)
+    assert [(change.before_bpm, change.after_bpm) for change in changes] == [(120, 157), (157, 120)]
+    assert all(change.start <= boundary <= change.end for change, boundary in zip(changes, (28, 40), strict=True))
+
+
 def test_unclear_transition_keeps_the_wide_review_range():
     import numpy as np
 

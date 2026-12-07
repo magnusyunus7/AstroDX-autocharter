@@ -220,7 +220,7 @@ class TempoChangeSuggestion:
 
 def suggest_changes(y: np.ndarray, sr: int) -> list[TempoChangeSuggestion]:
     """Find review ranges with sustained evidence for different beat rates on either side."""
-    window, step, min_windows = 14, 5, 3
+    window, step, min_windows = 8, 3, 3
     starts = range(0, len(y) // sr - window + 1, step)
     if len(starts) < 2 * min_windows:
         return []
@@ -318,7 +318,7 @@ def _refine_change_range(change, body, low, fps):
     eligible = np.flatnonzero((before_support >= 3) & (after_support >= 3))
     if not len(eligible):
         return change
-    best = candidates[eligible[np.argmax(cumulative[splits[eligible]])]]
+    best = float(candidates[eligible[np.argmax(cumulative[splits[eligible]])]])
     padding = max(1.25, 2 * max(old_period, new_period))
     return replace(change, start=round(max(start, best - padding), 3), end=round(min(end, best + padding), 3))
 
