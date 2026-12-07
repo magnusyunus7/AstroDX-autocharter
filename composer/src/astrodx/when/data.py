@@ -79,6 +79,10 @@ def _timeline(tempo, first: float, duration: float) -> tuple[np.ndarray, np.ndar
     first_beat, last_beat = changes[segment] + (np.array([0.0, duration]) - marks[segment]) * rates[segment]
     whole = np.arange(max(0, int(np.floor(first_beat))), max(0, int(np.ceil(last_beat))), dtype=np.int64)
     ticks = (whole[:, None] * GRID + GRID_TICKS).ravel()
+    marker_ticks = [beat * GRID for (beat, _), time in zip(tempo, marks, strict=True) if 0 <= time < duration]
+    exact_markers = [int(tick) for tick in marker_ticks if tick.denominator == 1]
+    if exact_markers:
+        ticks = np.union1d(ticks, exact_markers)
     beats = ticks / GRID
     segment = np.searchsorted(changes, beats, side="right") - 1
     times = marks[segment] + (beats - changes[segment]) / rates[segment]

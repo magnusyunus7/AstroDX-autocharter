@@ -12,7 +12,7 @@ from astrodx.chart.ir import Hold, Slide, Tap
 from astrodx.chart.maidata import read_maidata
 from astrodx.dataset.audit import _title_key
 from astrodx.when.command import EXCLUDED, _examples, _write_json
-from astrodx.when.data import parse_level
+from astrodx.when.data import LABEL_TOLERANCE, _timeline, parse_level
 from astrodx.when.model import fit, matching_metrics
 
 from .pipeline import compose
@@ -58,6 +58,15 @@ def _paired_charts(root, requested, slot):
         raise ValueError("held-out songs need a paired MP3 and the requested chart slot: "
                          + ", ".join(sorted(requested - cases.keys())))
     return [cases[key] for key in sorted(cases)]
+
+
+def _reference_grid_coverage(reference, anchors, duration):
+    _, candidate_times, _ = _timeline(reference.chart.tempo, reference.first or 0.0, duration)
+    return {
+        "exact_matches": matching_metrics(candidate_times, anchors, tolerance=1e-6)["matches"],
+        "matches_within_25ms": matching_metrics(candidate_times, anchors, tolerance=LABEL_TOLERANCE)["matches"],
+        "reference_anchors": len(anchors),
+    }
 
 
 def _profile(timed, duration):
@@ -147,6 +156,7 @@ def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="f
                 "title": title, "level": difficulty.level, "reference": ref_profile, "draft": draft_profile,
                 "used_timing_method": draft.report["timing_method"],
                 "timing_fallback": draft.report["timing_fallback"],
+                "reference_grid_coverage": _reference_grid_coverage(reference, ref_times, duration),
                 "timing_at_50ms": matching_metrics(draft_times, ref_times),
                 "paired_slides_at_50ms": {
                     **matching_metrics(draft_pairs, ref_pairs),

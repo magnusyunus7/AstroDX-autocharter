@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from astrodx.chart.ir import ChartData, Hold, Path, Segment, Slide, Tap, Touch
 from astrodx.chart.maidata import TimedChart
-from astrodx.compose.benchmark import _partition, _profile
+from astrodx.compose.benchmark import _partition, _profile, _reference_grid_coverage
 from astrodx.compose.pipeline import _choose_timing
 
 
@@ -55,6 +55,12 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(profile["chords_per_five_seconds"], {"slide+slide": [1, 0], "hold+slide": [0, 1]})
         self.assertEqual(profile["paired_slide_head_seconds"], [0.0])
         self.assertEqual(profile["slide_shapes_by_segment_beats"], {"-": {"1/2": 3}})
+
+    def test_reference_grid_coverage_distinguishes_exact_and_nearby_hits(self):
+        reference = TimedChart(ChartData([(Fraction(0), 120)], []), 0.0, {})
+        self.assertEqual(_reference_grid_coverage(reference, [0.0, 0.1], 1), {
+            "exact_matches": 1, "matches_within_25ms": 2, "reference_anchors": 2,
+        })
 
     def test_rapid_ring_repeats_exclude_touch_and_headless_slides(self):
         route = Path((Segment("-", 4, length=Fraction(1, 2)),))

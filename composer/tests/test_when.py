@@ -31,6 +31,14 @@ class WhenTests(unittest.TestCase):
         for tick, expected in ((48, 0.25), (72, 0.5), (96, 1.0), (112, 4 / 3)):
             self.assertAlmostEqual(seconds[np.flatnonzero(ticks == tick)[0]], expected)
 
+    def test_tempo_marker_outside_the_regular_subdivisions_is_a_candidate(self):
+        marker = Fraction(49, 48)
+        ticks, seconds, bpm = _timeline([(Fraction(0), 120), (marker, 90)], -0.25, 3)
+        index, = np.flatnonzero(ticks == 49)
+        self.assertAlmostEqual(seconds[index], float(marker) / 2 - 0.25)
+        self.assertEqual(bpm[index], 90)
+        self.assertTrue(np.all(np.diff(ticks) > 0))
+
     def test_attack_ranking_only_changes_active_slow_sections(self):
         grid = make_grid([0.0, 0.25, 0.5, 0.75], features=[[0.1], [0.9], [0.9], [0.9]])
         grid = replace(grid, tempo_bpm=np.array([60, 60, 60, 120]), density_scale=np.array([1, 1, 0.5, 1]))

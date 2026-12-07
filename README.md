@@ -126,7 +126,9 @@ Use paired songs with `track.mp3` and `maidata.txt`. The benchmark excludes
 the named songs and any versions in their song groups from both timing
 training and motif retrieval. Its JSON report compares hit timing,
 five-second pacing by note and chord type, slide shapes by travel duration,
-and rapid repeats on the same ring button. Paired-slide
+and rapid repeats on the same ring button. Reference grid coverage shows how
+many authored hits an available timing candidate can represent exactly or
+within 25 ms. Paired-slide
 metrics count how many authored pair starts align within 50 ms with a
 generated pair, and how many align with any generated hit.
 
