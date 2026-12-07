@@ -112,8 +112,10 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
             wait = gesture.get("wait_ticks", 0) / motif_scale
             length = gesture["duration_ticks"] / motif_scale
             occupied.append((beat + wait, beat + wait + length))
-            if gesture["kind"] == "hold" and phrase == "active" and hold_support is not None:
-                counts["hold_audio_support"] += hold_support(beat, seconds, length)
+            if gesture["kind"] == "hold" and phrase == "active":
+                counts["active_holds"] += 1
+                if hold_support is not None:
+                    counts["hold_audio_support"] += hold_support(beat, seconds, length)
             if gesture["kind"] == "slide":
                 if phrase == "active" and slide_support is not None and not gesture.get("segments"):
                     support = audio_scale * slide_support(beat, seconds, wait, length)
@@ -140,6 +142,11 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost -= 0.30 * min(1.0, counts["turning_audio_support"])
     cost -= 0.65 * min(1.6, counts["hold_audio_support"])
     cost = _mix_cost(cost, target_level, active, counts)
+    # Keep room for ring movement in closely spaced active phrases.
+    if (target_level >= 13.5 and 4 <= active == len(anchors)
+            and anchors[-1]["seconds"] - anchors[0]["seconds"] <= 0.28 * (active - 1)):
+        cost += 0.72 * max(0, counts["active_holds"] - 0.25 * active)
+        cost += 0.46 * max(0, counts["touches"] - 0.25 * active)
     driving = counts["driving_anchors"]
     if driving >= max(3, 0.65 * active):
         cost += 0.33 * max(0, counts["driving_touches"] - 0.30 * driving)

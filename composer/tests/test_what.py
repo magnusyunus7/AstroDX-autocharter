@@ -121,6 +121,21 @@ class WhatTests(unittest.TestCase):
         self.assertEqual(driving["selected"]["motif_id"], 2)
         self.assertEqual(driving["anchors"], unaccented["anchors"])
 
+    def test_fast_active_window_preserves_a_mix_of_hold_touch_and_ring_taps(self):
+        holds = [{"kind": "hold", "ring_offset": i, "duration_ticks": 48} for i in range(4)]
+        touches = [{"kind": "touch", "ring_offset": i, "sensor_group": "B"} for i in range(4)]
+        mixed = candidate(2, [[holds[0]], [tap(1)], [touches[2]], [tap(3)]], 0.12)
+        for dense in (holds, touches):
+            for seconds_per_beat, expected in ((0.20, 2), (0.45, 1)):
+                with self.subTest(kind=dense[0]["kind"], seconds_per_beat=seconds_per_beat):
+                    concentrated = candidate(1, [[note] for note in dense])
+                    anchors = [(48 * i, seconds_per_beat * i) for i in range(4)]
+                    plan = retrieval(window(0, anchors, [concentrated, mixed]))
+                    support = (lambda *_: 1.0) if dense is holds else None
+                    selected, = select_patterns(plan, hold_support=support)["windows"]
+                    self.assertEqual(selected["selected"]["motif_id"], expected)
+                    self.assertEqual(selected["anchors"], plan["windows"][0]["anchors"])
+
     def test_audible_hold_can_win_in_an_active_passage(self):
         basic = candidate(1, [[tap(0)], [tap(2)]])
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 96}
