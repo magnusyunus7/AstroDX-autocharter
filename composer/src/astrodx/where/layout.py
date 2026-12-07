@@ -712,6 +712,58 @@ def _single_taps(start, anchors, bar, fallback, quiet, repeat_accents):
     return replace(state, adjustments=state.adjustments + adjustments, dropped=dropped)
 
 
+def _stationary_contact(group):
+    contact = next((gesture for gesture in group if gesture["kind"] in {"tap", "touch"}), None)
+    return [contact] if contact is not None else [{"kind": "tap", "ring_offset": group[0]["ring_offset"]}]
+
+
+def _partial_motif(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                   repeat_accents, next_anchors):
+    """Salvage independently reachable parts of a motif before a full fallback."""
+    if len(anchors) < 6:
+        return []
+    cut = max(range(3, len(anchors) - 2), key=lambda i: (
+        anchors[i - 1][0] // 4 != anchors[i][0] // 4,
+        round(anchors[i][1] - anchors[i - 1][1], 6),
+        -abs(i - len(anchors) / 2),
+    ))
+    early, late = anchors[:cut], anchors[cut:]
+    late_starts = tuple(seconds for _, seconds in late[:2])
+    early_groups, late_groups = groups[:cut], groups[cut:]
+    early_plain = [_stationary_contact(group) for group in early_groups]
+    late_plain = [_stationary_contact(group) for group in late_groups]
+    early_loss = sum(original != plain for original, plain in zip(early_groups, early_plain, strict=True))
+    late_loss = sum(original != plain for original, plain in zip(late_groups, late_plain, strict=True))
+    early_choices = _layout_candidates(
+        states, early, early_groups, timing, motif_scale, boundary, bar, quiet,
+        "partial_motif", repeat_accents=repeat_accents, next_anchors=late_starts,
+    )
+    if early_choices:
+        complete = _layout_candidates(
+            early_choices, late, late_groups, timing, motif_scale, boundary, bar, quiet,
+            repeat_accents=repeat_accents, next_anchors=next_anchors,
+        )
+        if complete:
+            return complete
+    options = []
+    if early_choices and early_loss and late_loss:
+        options.extend((late_loss, state) for state in _layout_candidates(
+            early_choices, late, late_plain, timing, motif_scale, boundary, bar, quiet,
+            repeat_accents=repeat_accents, next_anchors=next_anchors,
+        ))
+    if early_loss and late_loss:
+        prefix = _layout_candidates(
+            states, early, early_plain, timing, motif_scale, boundary, bar, quiet,
+            repeat_accents=repeat_accents, next_anchors=late_starts,
+        )
+        if prefix:
+            options.extend((early_loss, state) for state in _layout_candidates(
+                prefix, late, late_groups, timing, motif_scale, boundary, bar, quiet,
+                "partial_motif", repeat_accents=repeat_accents, next_anchors=next_anchors,
+            ))
+    return [state for _, state in sorted(options, key=lambda item: (item[1].dropped, item[0], item[1].cost))[:LAYOUT_BEAM]]
+
+
 def _verify(layout, timing, duration, repeat_accents):
     actions = _actions(layout.notes, timing, layout.techniques)
     if not actions:
@@ -749,7 +801,7 @@ def _active_simple_slides(anchors, groups, quiet):
 
 def _simplified_contacts(windows, notes, adjustments, scale):
     """Count planned contacts removed at hits that survived explicit simplification."""
-    reasons = {"single_tap_fallback", "sustains_to_taps", "one_slide_to_tap"}
+    reasons = {"single_tap_fallback", "sustains_to_taps", "one_slide_to_tap", "partial_motif"}
     affected = {bar for bar, reason in adjustments if reason in reasons}
     if not affected:
         return 0
@@ -1000,8 +1052,7 @@ def _lighten_break_motifs(window):
             if phase != "break" or all(gesture["kind"] != "slide" for gesture in group):
                 groups.append(group)
                 continue
-            single = next((gesture for gesture in group if gesture["kind"] in {"tap", "touch"}), None)
-            groups.append([single if single is not None else {"kind": "tap", "ring_offset": group[0]["ring_offset"]}])
+            groups.append(_stationary_contact(group))
         return {**motif, "gestures_by_anchor": groups}
 
     selected = window.get("selected")
@@ -1388,6 +1439,9 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                                          "sustains_to_taps", repeat_accents=repeat_accents,
                                          next_anchors=next_anchors)
+        if not choices:
+            choices = _partial_motif(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                                     repeat_accents, next_anchors)
         states = choices or [_single_taps(state, anchors, bar, True, quiet, repeat_accents) for state in states]
     best = min(states, key=lambda item: (item.dropped, item.cost))
     simplified_contacts = _simplified_contacts(windows, best.notes, best.adjustments, scale)

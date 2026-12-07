@@ -33,6 +33,19 @@ def tap(offset):
 
 
 class ArrangementTests(unittest.TestCase):
+    def test_partial_motif_preserves_a_hold_before_an_unreachable_chord(self):
+        ticks = (0, 24, 48, 72, 96, 100, 120, 144)
+        short = {"kind": "hold", "ring_offset": 0, "duration_ticks": 48}
+        section = window(0, [(tick, tick / 96) for tick in ticks],
+                         [[short], [tap(1)], [tap(3), tap(7)], [tap(2)],
+                          [tap(1), tap(5)], [tap(7)], [tap(3)], [tap(0)]])
+        timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 3)
+        self.assertEqual({note.beat for note in timed.chart.notes}, {Fraction(tick, 48) for tick in ticks})
+        hold, = (note for note in timed.chart.notes if isinstance(note, Hold))
+        self.assertEqual(hold.beat, 0)
+        self.assertEqual(sum(note.beat == 1 for note in timed.chart.notes), 2)
+        self.assertEqual(report["simplified_contacts"], 1)
+
     def test_slow_accent_pair_keeps_the_head_and_leaves_a_rest_transition_untouched(self):
         tempo = [(Fraction(0), 60)]
         lead = window(0, [(168, 3.5)], [[tap(1)]])
