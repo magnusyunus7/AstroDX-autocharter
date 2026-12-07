@@ -74,6 +74,22 @@ class WhatTests(unittest.TestCase):
         self.assertEqual(quiet["windows"][0]["selected"]["motif_id"], 1)
         self.assertEqual(calls, [])
 
+    def test_intermediate_level_can_prefer_a_mix_of_holds_and_slides(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
+                 "duration_ticks": 96, "wait_ticks": 192}
+        hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 96}
+        dense = candidate(1, [[slide], [tap(1)], [slide], [tap(3)], [slide], [tap(6)]])
+        mixed = candidate(2, [[slide], [tap(1)], [hold], [tap(3)], [hold], [tap(6)]])
+        anchors = [(tick, tick / 96) for tick in (0, 24, 48, 72, 96, 120)]
+        plan = retrieval(window(0, anchors, [dense, mixed]))
+        for level, expected in ((12.5, 2), (13.5, 1)):
+            with self.subTest(level=level):
+                plan["level"] = level
+                result = select_patterns(plan, slide_support=lambda *_: 0.3, hold_support=lambda *_: 0.25)
+                selected, = result["windows"]
+                self.assertEqual(selected["selected"]["motif_id"], expected)
+                self.assertEqual(selected["anchors"], plan["windows"][0]["anchors"])
+
     def test_a_playable_touch_motif_outweighs_a_clashing_slide_before_layout(self):
         slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
                  "duration_ticks": 96, "wait_ticks": 192}

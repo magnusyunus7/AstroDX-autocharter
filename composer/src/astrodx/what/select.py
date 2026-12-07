@@ -159,7 +159,7 @@ def _mix_cost(cost, level, active, counts):
     chord_rate = min(0.42, max(0.16, 0.42 - 0.052 * (level - 10)))
     chord_target = min(counts["active_chord_slots"], chord_rate * active)
     chord_weight = max(0.15, 0.44 - 0.10 * (level - 10))
-    slide_target = active * (0.18 if 12 <= level < 14 else 0.13)
+    slide_target = active * (0.18 if 13.5 <= level < 14 else 0.13)
     if level >= 12:
         # Give rhythmically spaced, audible slides room without setting a count for rests.
         slide_target += min(0.35 * counts["spacious_slide_slots"], counts["slide_audio_support"])
@@ -169,6 +169,9 @@ def _mix_cost(cost, level, active, counts):
     cost -= slide_weight * min(slides, slide_target)
     if level < 12:
         cost += 0.09 * max(0, slides - slide_target)
+    elif level < 13.5:
+        # Keep slide-heavy phrases from displacing holds and pairs at these levels.
+        cost += 0.30 * max(0, slides - slide_target)
     return cost
 
 
