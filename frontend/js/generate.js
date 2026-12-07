@@ -16,6 +16,7 @@ export class GeneratePanel {
     this.project = null;
     this.result = null;
     this.seed = null;
+    this.generationAttempt = 0;
     this.densityRanges = [];
     this.feedback = [];
     this.setup = null;
@@ -133,6 +134,23 @@ export class GeneratePanel {
       this.tl.draw();
     }
     this.sync();
+    if (!this.result) this._restoreDraft(project);
+  }
+
+  async _restoreDraft(project) {
+    const attempt = this.generationAttempt;
+    try {
+      const draft = await api.lastGenerated(project.id);
+      if (!draft || this.project !== project || this.generationAttempt !== attempt || this.result) return;
+      this.result = draft;
+      this.seed = draft.seed;
+      this._summary();
+      this._renderFeedback();
+      this.sync();
+      this.tl.draw();
+    } catch (error) {
+      console.warn(error);
+    }
   }
 
   /** Enable controls only with confirmed, unchanged timing. */
@@ -185,6 +203,7 @@ export class GeneratePanel {
   }
 
   async generate({ reroll = false } = {}) {
+    this.generationAttempt++;
     const p = this.timing.project ?? this.project;
     this.project = p;
     const level = $("g-level").value, slot = +$("g-slot").value;
