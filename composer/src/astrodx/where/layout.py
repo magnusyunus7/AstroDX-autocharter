@@ -269,19 +269,27 @@ def _carry(layout, since):
 
 
 def _last_single(notes):
-    if not notes or not isinstance(notes[-1], Tap):
+    if not notes or not isinstance(notes[-1], (Tap, Touch)):
         return None
     if len(notes) > 1 and notes[-2].beat == notes[-1].beat:
         return None
     return notes[-1]
 
 
+def _quiet_contact(note):
+    if isinstance(note, Tap):
+        return note.button
+    return note.sensor if isinstance(note, Touch) and note.sensor != "C" else None
+
+
 def _quiet_repeat(previous, notes, quiet):
+    if not quiet:
+        return 0
     penalty = 0
     for _, notes_at_anchor in groupby(notes, key=lambda note: note.beat):
         current = _last_single(tuple(notes_at_anchor))
-        if (current is not None and previous is not None and current.beat in quiet
-                and current.button == previous.button):
+        contact = _quiet_contact(current)
+        if contact is not None and current.beat in quiet and contact == _quiet_contact(previous):
             penalty += 0.55
         previous = current
     return penalty
@@ -780,23 +788,24 @@ def _tap_variations(anchors, groups, repeat_accents):
                 yield _move_tap(groups, index, 0, lane)
 
 
-def _quiet_tap_variations(anchors, groups, quiet):
-    """Use nearby pads for isolated quiet taps that repeat within a motif."""
+def _quiet_contact_variations(anchors, groups, quiet):
+    """Vary isolated repeats within their pad or sensor ring, keeping center touches in place."""
     original = list(groups)
     for direction in (1, -1):
         variation = original.copy()
         previous = None
         for index, ((beat, seconds), group) in enumerate(zip(anchors, groups, strict=True)):
-            if beat not in quiet or len(group) != 1 or group[0]["kind"] != "tap":
+            if beat not in quiet or len(group) != 1 or group[0]["kind"] not in {"tap", "touch"}:
                 previous = None
                 continue
-            tap = group[0]
-            lane = tap["ring_offset"]
-            if (previous == lane and not tap.get("flags")
+            gesture = group[0]
+            sensor = gesture.get("sensor_group")
+            lane = gesture["ring_offset"]
+            if (sensor != "C" and previous == (sensor, lane) and not gesture.get("flags")
                     and seconds - anchors[index - 1][1] >= 0.22):
                 lane = (lane + direction) % 8
-                variation[index] = [{**tap, "ring_offset": lane}]
-            previous = lane
+                variation[index] = [{**gesture, "ring_offset": lane}]
+            previous = sensor, lane
         if variation != original:
             yield variation
 
@@ -1259,10 +1268,13 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                     accent_groups, accent_adjustment = alternate, reason
                     break
         if accent_groups is not None and quiet:
-            for alternate in _quiet_tap_variations(anchors, accent_groups, quiet):
+            for alternate in _quiet_contact_variations(anchors, accent_groups, quiet):
+                moved_touch = any(before != after and after[0]["kind"] == "touch"
+                                  for before, after in zip(accent_groups, alternate, strict=True))
+                reason = "varied_quiet_touches" if moved_touch else "varied_quiet_taps"
                 varied = _layout_candidates(
                     states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,
-                    accent_adjustment or "varied_quiet_taps", repeat_accents=repeat_accents,
+                    accent_adjustment or reason, repeat_accents=repeat_accents,
                     next_anchors=next_anchors,
                 )
                 if (varied and varied[0].dropped <= choices[0].dropped

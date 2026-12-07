@@ -364,6 +364,18 @@ class ArrangementTests(unittest.TestCase):
         self.assertTrue(any(isinstance(note, Slide) and note.beat == 4 for note in chart.chart.notes))
         self.assertEqual(report["simplified_contacts"], 0)
 
+    def test_quiet_repeats_move_within_the_sensor_ring_and_preserve_center_touches(self):
+        moments = [(0, 0.0), (48, 0.5), (96, 1.0), (144, 1.5)]
+        edge = {"kind": "touch", "sensor_group": "E", "ring_offset": 0}
+        center = {"kind": "touch", "sensor_group": "C", "ring_offset": 0}
+        section = window(0, moments, [[edge], [edge], [center], [center]])
+        section["phrase_by_anchor"] = ["break"] * len(moments)
+        timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 3)
+        self.assertNotEqual(timed.chart.notes[0].sensor, timed.chart.notes[1].sensor)
+        self.assertEqual([note.sensor[0] for note in timed.chart.notes], ["E", "E", "C", "C"])
+        self.assertEqual([note.beat for note in timed.chart.notes], list(map(Fraction, range(4))))
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "varied_quiet_touches"}])
+
     def test_quiet_single_taps_use_nearby_pads_without_moving_hits(self):
         moments = [(0, 0), (72, 0.75), (144, 1.5)]
         section = window(0, moments, [[tap(2)], [tap(2)], [tap(2)]])
