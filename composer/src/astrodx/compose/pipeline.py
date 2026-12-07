@@ -94,7 +94,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     if not title or not 1 <= slot <= 6:
         raise ValueError("provide a title and a difficulty slot from 1 to 6")
     model_data = json.loads(model.read_text(encoding="utf-8")) if model is not None else None
-    feature_level, density_multiplier = difficulty_settings(level, model_data) if model_data is not None else (level, 1.0)
+    feature_level, density_multiplier = difficulty_settings(level, model_data)
     metadata, cache_hit = build_features(audio, cache, tempo, first, ffmpeg=ffmpeg)
     duration = metadata["duration_seconds"]
     with np.load(cache, allow_pickle=False) as arrays:

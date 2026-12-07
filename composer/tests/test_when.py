@@ -63,14 +63,24 @@ class WhenTests(unittest.TestCase):
                          features=np.tile([1, 0.1, 0.6, 0.2], 32)[:, None])
         grid = replace(grid, beats=seconds * 2, tempo_bpm=np.full(len(seconds), 120),
                        density_scale=np.ones(len(seconds)))
-        easier = plan_audio_timing(grid, None, 10, 10, source="test", active_multiplier=1)
-        harder = plan_audio_timing(grid, None, 14, 14, source="test", active_multiplier=1)
-        rested = plan_audio_timing(grid, None, 14, 14, source="test", active_multiplier=1,
-                                  density_windows=((2.25, 4.5, 0),))
+        def plan(level, **pacing):
+            feature_level, multiplier = difficulty_settings(level, None)
+            return plan_audio_timing(grid, None, level, feature_level, source="test",
+                                     active_multiplier=multiplier, **pacing)
+        easier = plan(10)
+        harder = plan(14)
+        rested = plan(14, density_windows=((2.25, 4.5, 0),))
         self.assertEqual(harder["ranking"], "audio_rules")
         self.assertGreater(len(harder["moments"]), len(easier["moments"]))
         self.assertFalse(any(2.25 <= moment["seconds"] < 4.5 for moment in rested["moments"]))
         self.assertEqual([m for m in harder["moments"] if not 2.25 <= m["seconds"] < 4.5], rested["moments"])
+
+        grid = replace(grid, density_scale=np.where((seconds >= 2.25) & (seconds < 5.5), 0.45, 1.0))
+        reference, harder = (plan(level)["moments"] for level in (13.5, 14))
+        quiet = [[m["beat_tick"] for m in notes if m["phrase"] != "active"] for notes in (reference, harder)]
+        self.assertTrue(quiet[0])
+        self.assertEqual(quiet[0], quiet[1])
+        self.assertGreater(len(harder), len(reference))
 
     def test_reference_cannot_label_one_candidate_twice(self):
         grid = make_grid([0.1, 0.2, 0.3])
@@ -130,6 +140,27 @@ class WhenTests(unittest.TestCase):
         np.testing.assert_array_equal(adjusted.features[:, -3], [-2, 0, 0])
         np.testing.assert_array_equal(adjusted.structure[:, -2], [-2, 0, 0])
         np.testing.assert_array_equal(grid.features[:, -3], [1, 1, 1])
+
+    def test_calibrated_levels_keep_reference_quiet_hits_in_mixed_bars(self):
+        seconds = np.arange(160, dtype=float) / 16
+        grid = make_grid(seconds, bars=np.repeat(np.arange(5), 32), features=np.zeros((160, 4)))
+        scales = np.where((seconds >= 2.3) & (seconds < 5.3), 0.7, 1.0)
+        grid = replace(grid, density_scale=scales)
+        model = {"version": 1, "mean": [0] * 4, "scale": [1] * 4, "weights": [0, 1, 0, 0],
+                 "bias": -1.0, "difficulty_step": 1.10, "training_level_range": [11, 15]}
+
+        def plan(level, **pacing):
+            feature_level, multiplier = difficulty_settings(level, model)
+            return plan_audio_timing(grid, model, level, feature_level, source="test",
+                                     active_multiplier=multiplier, **pacing)["moments"]
+
+        reference, harder = (plan(level) for level in (13.5, 14))
+        quiet = [[m["beat_tick"] for m in notes if m["phrase"] != "active"] for notes in (reference, harder)]
+        self.assertTrue(quiet[0])
+        self.assertEqual(quiet[0], quiet[1])
+        self.assertGreater(len(harder), len(reference))
+        muted = plan(14, density_windows=((1.3, 3.5, 0),))
+        self.assertEqual([m for m in harder if not 1.3 <= m["seconds"] < 3.5], muted)
 
     def test_level_scaling_accepts_an_empty_grid(self):
         grid = make_grid([])

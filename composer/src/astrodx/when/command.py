@@ -14,7 +14,8 @@ from astrodx.dataset.audit import assign_splits
 from .data import (GRID, TimingExample, candidate_grid, count_reference_bars, difficulty_grid,
                    label_candidates, parse_level, read_reference)
 from .density import density_phrase, difficulty_settings, override_density
-from .model import bar_budget, evaluate, fit, keep_unedited_timing, probabilities, rank_slow_attacks, select
+from .model import (choose_scored_timing, evaluate, fit, keep_reference_quiet, keep_unedited_timing,
+                    probabilities, rank_slow_attacks)
 from .rules import audio_rule_timing
 
 EXCLUDED = {"02.5. 舞萌中国", "25A. KALEIDXSCOPE Playlists", "legacy_maidata (DO NOT DOWNLOAD)"}
@@ -25,18 +26,17 @@ def _write_json(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _timing_scores(grid, model, level):
+def _timing_scores(grid, model):
     if model is None:
-        return audio_rule_timing(grid, level)
+        return audio_rule_timing(grid)
     scores = probabilities(grid, model)
     priorities = scores if model.get("structure_only") else rank_slow_attacks(grid, scores)
     return scores, priorities
 
 
-def _choose_timing(grid, scores, priorities, active_multiplier):
-    _, offsets, budgets = bar_budget(grid, scores, active_multiplier=active_multiplier)
-    reference = bar_budget(grid, scores)[2] if active_multiplier != 1.0 else None
-    return select(grid, priorities, offsets, budgets, reference_budgets=reference)
+def _choose_timing(grid, scores, priorities, active_multiplier, *, model=None, feature_level=None):
+    selected = choose_scored_timing(grid, scores, priorities, active_multiplier)
+    return keep_reference_quiet(grid, selected, model, feature_level)
 
 
 def plan_audio_timing(grid, model, level, feature_level, *, source, active_multiplier,
@@ -44,24 +44,29 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
     calibrated = model is not None and "difficulty_step" in model
     original = difficulty_grid(grid, feature_level) if calibrated else grid
     if not (density_windows or density_ramps):
-        return _plan(original, model, level, source=source, active_multiplier=active_multiplier)
+        return _plan(original, model, level, source=source, active_multiplier=active_multiplier,
+                     feature_level=feature_level)
 
     manual = override_density(grid.seconds, np.full(len(grid.seconds), np.nan), density_windows, density_ramps)
     in_range = np.isfinite(manual)
     paced = replace(grid, density_scale=np.where(in_range, manual, grid.density_scale))
     if calibrated:
         paced = difficulty_grid(paced, feature_level)
-    baseline = _choose_timing(original, *_timing_scores(original, model, level), active_multiplier)
-    selected = _choose_timing(paced, *_timing_scores(paced, model, level), active_multiplier)
+    baseline = _choose_timing(original, *_timing_scores(original, model), active_multiplier,
+                              model=model, feature_level=feature_level)
+    selected = _choose_timing(paced, *_timing_scores(paced, model), active_multiplier,
+                              model=model, feature_level=feature_level)
     kept = keep_unedited_timing(grid.seconds, baseline, selected, in_range)
     return _plan(paced, model, level, source=source, selected=kept)
 
 
-def _plan(grid, model, level, *, source, ranking="learned", selected=None, active_multiplier=1.0) -> dict:
-    scores, priorities = _timing_scores(grid, model, level)
+def _plan(grid, model, level, *, source, ranking="learned", selected=None,
+          active_multiplier=1.0, feature_level=None) -> dict:
+    scores, priorities = _timing_scores(grid, model)
     bars, offsets = np.unique(grid.bars, return_index=True)
     if selected is None:
-        selected = _choose_timing(grid, scores, priorities, active_multiplier)
+        selected = _choose_timing(grid, scores, priorities, active_multiplier,
+                                  model=model, feature_level=feature_level)
     budgets = np.diff(np.searchsorted(selected, np.r_[offsets, len(grid.seconds)]))
     return {
         "schema_version": 1, "source": source, "level": level,

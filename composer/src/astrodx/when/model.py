@@ -9,7 +9,7 @@ import numpy as np
 from astrodx.where.rules import CONTACT, EPSILON
 
 from .data import ATTACK_COLUMN, GRID, difficulty_grid
-from .density import ACTIVE_DENSITY, _moving_mean, difficulty_settings
+from .density import ACTIVE_DENSITY, REFERENCE_LEVEL, _moving_mean, difficulty_settings
 
 ITERATIONS = 180
 PENALTY = 0.015
@@ -175,6 +175,29 @@ def select(grid, ranking: np.ndarray, offsets, budgets, *, reference_budgets=Non
     return indices
 
 
+def choose_scored_timing(grid, scores, priorities, active_multiplier):
+    _, offsets, budgets = bar_budget(grid, scores, active_multiplier=active_multiplier)
+    reference = bar_budget(grid, scores)[2] if active_multiplier != 1.0 else None
+    return select(grid, priorities, offsets, budgets, reference_budgets=reference)
+
+
+def keep_reference_quiet(grid, selected, model, feature_level):
+    """Keep the reference difficulty's quiet hits in a calibrated timing plan."""
+    if model is None or "difficulty_step" not in model or grid.density_scale is None:
+        return selected
+    reference_level, multiplier = difficulty_settings(REFERENCE_LEVEL, model)
+    if feature_level == reference_level:
+        return selected
+    active = grid.density_scale >= 1.0
+    if np.all(active):
+        return selected
+    reference = difficulty_grid(grid, reference_level)
+    scores = probabilities(reference, model)
+    ranking = scores if model.get("structure_only") else rank_slow_attacks(reference, scores)
+    original = choose_scored_timing(reference, scores, ranking, multiplier)
+    return keep_unedited_timing(grid.seconds, original, selected, active)
+
+
 def _fits_contacts(seconds, kept, position, index):
     nearby = kept[max(0, position - 2):position] + [index] + kept[position:position + 2]
     return all(seconds[c] - seconds[a] >= CONTACT - EPSILON for a, c in zip(nearby, nearby[2:]))
@@ -264,15 +287,16 @@ def evaluate(examples, folds: int) -> tuple[dict, list]:
         for item in examples:
             if item.group not in held_out:
                 continue
-            grid, multiplier = item.grid, 1.0
+            grid, multiplier, feature_level = item.grid, 1.0, None
             if "difficulty_step" in model:
-                feature, multiplier = difficulty_settings(item.level, model)
-                grid = difficulty_grid(grid, feature)
+                feature_level, multiplier = difficulty_settings(item.level, model)
+                grid = difficulty_grid(grid, feature_level)
             scores = probabilities(grid, model)
             _, offsets, budgets = bar_budget(grid, scores, active_multiplier=multiplier)
             reference = bar_budget(grid, scores)[2] if multiplier != 1.0 else None
             ranking = rank_slow_attacks(grid, scores)
             selected = select(grid, ranking, offsets, budgets, reference_budgets=reference)
+            selected = keep_reference_quiet(grid, selected, model, feature_level)
             actual_budgets = np.diff(np.searchsorted(selected, np.r_[offsets, len(grid.seconds)]))
             baseline = select(grid, grid.onset, offsets, actual_budgets)
             structure = select(grid, probabilities(grid, structure_model), offsets, actual_budgets)

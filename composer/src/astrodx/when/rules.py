@@ -3,11 +3,12 @@
 import numpy as np
 
 from .data import ATTACK_COLUMN, GRID
+from .density import REFERENCE_LEVEL
 from .model import rank_slow_attacks
 
 
-def audio_rule_timing(grid, level):
-    """Return a note budget and ranking without fitting or loading a model."""
+def audio_rule_timing(grid, level=REFERENCE_LEVEL):
+    """Score reference-level hits before the active-passage difficulty step."""
     if not len(grid.seconds):
         return np.array([]), np.array([])
     ticks = np.rint(grid.beats * GRID).astype(int)

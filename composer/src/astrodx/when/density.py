@@ -13,6 +13,7 @@ ACTIVE_DENSITY = 0.95
 
 REFERENCE_LEVEL = 13.5
 CALIBRATED_LEVEL_RANGE = (12.5, 14.5)
+AUDIO_RULE_PACE_STEP = 1.10
 
 
 def active_density_multiplier(level: float) -> float:
@@ -31,7 +32,10 @@ def timing_feature_level(level: float) -> float:
 
 
 def difficulty_settings(level, model):
-    """Return the model's feature level and the active pacing multiplier."""
+    """Return the timing feature level and the active pacing multiplier."""
+    if model is None:
+        paced_level = min(15, max(10, level))
+        return REFERENCE_LEVEL, AUDIO_RULE_PACE_STEP ** ((paced_level - REFERENCE_LEVEL) / 0.5)
     if "difficulty_step" not in model:
         return timing_feature_level(level), active_density_multiplier(level)
     lower, upper = model["training_level_range"]

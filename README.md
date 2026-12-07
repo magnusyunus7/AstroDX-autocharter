@@ -65,7 +65,8 @@ without the extra techniques. Drafts rank by timing coverage, contacts lost to
 simplification, then rapid same-pad repeats. If those measures tie, the draft
 with fewer recent motif reuses wins. The generation report shows each
 candidate's counts.
-Difficulty changes the pacing in active sections. Training on paired Expert
+Difficulty changes the pacing in active sections. Audio rules and calibrated
+timing models keep quiet hit times consistent across levels. Training on paired Expert
 and Master charts calibrates how much the pacing changes between levels.
 Lower-density breaks and manual density overrides keep their reference pacing.
 The web app shows a warning when the requested level is outside the timing
