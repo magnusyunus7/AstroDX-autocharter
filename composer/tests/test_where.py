@@ -465,6 +465,22 @@ class ArrangementTests(unittest.TestCase):
                     self.assertEqual(notes[0].paths[0].travel_beats, Fraction(1, 2))
                     self.assertEqual(notes[0].paths[0].segments[0].shape, "-")
 
+    def test_paired_accent_slide_preserves_the_other_tap_and_respects_later_pairs(self):
+        tempo = [(Fraction(0), 120)]
+        anchors = [(0, 0.0), (48, 0.5), (72, 0.75)]
+        for blocked in (False, True):
+            with self.subTest(blocked=blocked):
+                tail = [tap(3), tap(5)] if blocked else [tap(3)]
+                section = window(0, anchors, [[tap(0), tap(4)], [tap(2)], tail])
+                timed, report = arrange(
+                    document(section), tempo, 0, 3,
+                    slide_support=lambda beat, *_: float(beat == 0),
+                )
+                notes = [note for note in timed.chart.notes if note.beat == 0]
+                self.assertEqual(len(notes), 2)
+                self.assertEqual(sum(isinstance(note, Slide) for note in notes), int(not blocked))
+                self.assertEqual(report["placed_anchors"], 3)
+
     def test_accent_slide_can_share_a_window_with_a_spaced_motif_slide(self):
         slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
                  "duration_ticks": 96, "wait_ticks": 192}

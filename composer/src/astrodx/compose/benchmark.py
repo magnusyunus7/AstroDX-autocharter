@@ -77,8 +77,15 @@ def _profile(timed, duration):
             ring_by_time[time].add(note.button)
         elif isinstance(note, Slide) and note.head in {"star", "tap", "sudden"}:
             ring_by_time[time].add(note.start)
-    shapes = Counter(segment.shape for note in notes if isinstance(note, Slide)
-                     for path in note.paths for segment in path.segments)
+    shapes = Counter()
+    shapes_by_segment_beats = defaultdict(Counter)
+    for note in notes:
+        if isinstance(note, Slide):
+            for path in note.paths:
+                for segment in path.segments:
+                    shapes[segment.shape] += 1
+                    duration_key = str(segment.length) if segment.length is not None else "shared"
+                    shapes_by_segment_beats[segment.shape][duration_key] += 1
     chords = Counter()
     chords_by_bin = Counter()
     for beat, contacts in contacts_by_beat.items():
@@ -96,6 +103,8 @@ def _profile(timed, duration):
             rapid_pads[int(current // 5)] += len(ring_by_time[previous] & ring_by_time[current])
     windows = range(math.ceil(duration / 5))
     return anchors, {"anchors": len(anchors), "notes": dict(kinds), "slide_shapes": dict(shapes),
+                     "slide_shapes_by_segment_beats": {shape: dict(lengths)
+                                                       for shape, lengths in shapes_by_segment_beats.items()},
                      "chords": sum(chords.values()), "chord_types": dict(chords),
                      "paired_slide_head_seconds": paired_slide_heads,
                      "anchors_per_five_seconds": [bins[i] for i in windows],

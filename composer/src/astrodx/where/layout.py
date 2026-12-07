@@ -852,7 +852,7 @@ def _aligned_triplet_slides(anchors, groups, timing, motif_scale, landing_suppor
 
 
 def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
-                        slide_support, repeat_accents, next_anchors):
+                        slide_support, repeat_accents, next_anchors, *, paired=False):
     if len(anchors) < 3:
         return []
     spacing = 1.55
@@ -862,7 +862,9 @@ def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, 
                    if any(gesture["kind"] == "slide" for gesture in group)]
     accents = []
     for index, ((beat, seconds), group) in enumerate(zip(anchors, groups, strict=True)):
-        if beat in quiet or len(group) != 1 or group[0]["kind"] != "tap":
+        if beat in quiet or len(group) != (2 if paired else 1):
+            continue
+        if any(gesture["kind"] != "tap" for gesture in group):
             continue
         if seconds - last_slide < spacing or any(abs(seconds - head) < spacing for head in slide_heads):
             continue
@@ -880,19 +882,21 @@ def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, 
         if strength >= 0.63:
             accents.append((strength, index, duration))
     for _, index, duration in sorted(accents, reverse=True)[:2]:
-        tap = groups[index][0]
-        for offset in (3, -3, 2, -2):
-            variation = list(groups)
-            variation[index] = [{
-                **tap, "kind": "slide", "shape": "-", "end_ring_offset": (tap["ring_offset"] + offset) % 8,
-                "wait_ticks": motif_scale, "duration_ticks": int(duration * motif_scale),
-            }]
-            placements = _layout_candidates(
-                states, anchors, variation, timing, motif_scale, boundary, bar, quiet,
-                "accent_slide", repeat_accents=repeat_accents, next_anchors=next_anchors,
-            )
-            if placements:
-                return placements
+        for position, tap in enumerate(groups[index]):
+            for offset in (3, -3, 2, -2):
+                row = list(groups[index])
+                row[position] = {
+                    **tap, "kind": "slide", "shape": "-", "end_ring_offset": (tap["ring_offset"] + offset) % 8,
+                    "wait_ticks": motif_scale, "duration_ticks": int(duration * motif_scale),
+                }
+                variation = list(groups)
+                variation[index] = row
+                placements = _layout_candidates(
+                    states, anchors, variation, timing, motif_scale, boundary, bar, quiet,
+                    "accent_slide", repeat_accents=repeat_accents, next_anchors=next_anchors,
+                )
+                if placements:
+                    return placements
     return []
 
 
@@ -1140,6 +1144,9 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
             if not accented and chord_accents:
                 accented = _place_accent_chord(states, choices, anchors, accent_groups, timing, motif_scale,
                                                boundary, bar, quiet, chord_accents, repeat_accents, next_anchors)
+            if not accented and slide_support is not None:
+                accented = _place_accent_slide(states, anchors, accent_groups, timing, motif_scale, boundary, bar,
+                                               quiet, slide_support, repeat_accents, next_anchors, paired=True)
             choices = accented or choices
         if not choices and short:
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
