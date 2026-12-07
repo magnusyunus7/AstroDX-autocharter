@@ -184,6 +184,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         and accents.supports_repeat(moment["seconds"])
     )
     chord_accents = _chord_accents(when, tempo, level, accents.chord_confidence)
+    chord_strength = {int(beat * when["ticks_per_beat"]): value for beat, value in chord_accents.items()}
     driving_ticks = frozenset(moment["beat_tick"] for moment in when["moments"] if accents.driving(moment["seconds"]))
     paired_starts = ()
     if slide_patterns and level >= 14 and when["moments"]:
@@ -205,7 +206,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         index = max(0, number - 1) if festival or slide_patterns else number
         variant_seed = None if seed == 0 and index == 0 else seed * 8 + index
         selected = select_patterns(alternatives[allow_festival], phrases, seed=variant_seed,
-                                   slide_support=slide_support, hold_support=hold_support, driving_ticks=driving_ticks)
+                                   slide_support=slide_support, hold_support=hold_support, driving_ticks=driving_ticks,
+                                   chord_strength=chord_strength)
         result = {"candidate": number, "seed": variant_seed,
                   "festival_enabled": allow_festival, "slide_patterns_enabled": allow_slide_patterns}
         try:

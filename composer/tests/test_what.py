@@ -29,6 +29,19 @@ def retrieval(*windows):
 
 
 class WhatTests(unittest.TestCase):
+    def test_chord_on_a_strong_accent_wins_only_in_a_spaced_active_phrase(self):
+        early = candidate(1, [[tap(0), tap(4)], [tap(2)], [tap(6)]])
+        late = candidate(2, [[tap(0)], [tap(2)], [tap(1), tap(6)]], 0.02)
+        anchors = [(0, 0.0), (24, 0.15), (48, 0.30)]
+        for phase, last, expected in (("active", 0.30, 2), ("break", 0.30, 1), ("active", 0.20, 1)):
+            with self.subTest(phase=phase, last=last):
+                section = window(0, [*anchors[:2], (48, last)], [early, late])
+                for anchor in section["anchors"]:
+                    anchor["phrase"] = phase
+                chosen, = select_patterns(retrieval(section), chord_strength={48: 2.0})["windows"]
+                self.assertEqual(chosen["selected"]["motif_id"], expected)
+                self.assertEqual(chosen["anchors"], section["anchors"])
+
     def test_phrase_applies_at_each_anchor_and_preserves_approved_timing(self):
         pair = candidate(1, [[tap(0), tap(2)], [tap(1), tap(4)]])
         sparse = candidate(2, [[tap(0)], [tap(1), tap(4)]], 0.03)

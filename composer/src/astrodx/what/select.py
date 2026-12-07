@@ -66,7 +66,7 @@ def _contexts(window, directives, typical_density):
     return tuple(phrase_at(anchor, directives, automatic) for anchor in anchors)
 
 
-def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support, hold_support, driving_ticks):
+def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support, hold_support, driving_ticks, chord_strength):
     occupied = []
     pending_heads = {}
     previous_buttons = set()
@@ -88,6 +88,9 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
             if min(before, after) >= CONTACT:
                 counts["active_chord_slots"] += 1
                 counts["active_chords"] += len(group) == 2
+                if len(group) == 2:
+                    strength = chord_strength.get(anchor["beat_tick"], 0.0)
+                    counts["chord_audio_support"] += min(1.0, max(0.0, strength - 1.0))
             if index and index + 1 < len(anchors) and min(before, after) >= 0.24:
                 counts["spacious_slide_slots"] += 1
             counts["active_slides"] += sum(gesture["kind"] == "slide" for gesture in group)
@@ -142,6 +145,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost -= 0.30 * min(1.0, counts["turning_audio_support"])
     cost -= 0.65 * min(1.6, counts["hold_audio_support"])
     cost = _mix_cost(cost, target_level, active, counts)
+    cost -= 0.29 * min(2.0, counts["chord_audio_support"])
     # Keep room for ring movement in closely spaced active phrases.
     if (target_level >= 13.5 and 4 <= active == len(anchors)
             and anchors[-1]["seconds"] - anchors[0]["seconds"] <= 0.28 * (active - 1)):
@@ -214,10 +218,11 @@ def _metrics(sequence, windows):
 
 
 def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, slide_support=None,
-                    hold_support=None, driving_ticks=frozenset()) -> dict:
+                    hold_support=None, driving_ticks=frozenset(), chord_strength=None) -> dict:
     """Select a pattern per matched window and preserve each WHEN anchor."""
     if retrieval.get("schema_version") != 1:
         raise ValueError("expected a version 1 retrieval")
+    chord_strength = chord_strength or {}
     windows = retrieval["windows"]
     occupied = [len(w["anchors"]) / w["span_bars"] for w in windows if w["anchors"]]
     typical = median(occupied) if occupied else 0
@@ -229,7 +234,7 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, 
     candidates = [
         [choice for motif in window["alternatives"]
          if (choice := _choice(motif, window["anchors"], context, level, when_scale, motif_scale,
-                               slide_support, hold_support, driving_ticks)) is not None]
+                               slide_support, hold_support, driving_ticks, chord_strength)) is not None]
         for window, context in zip(windows, contexts, strict=True)
     ]
     if seed is not None:
