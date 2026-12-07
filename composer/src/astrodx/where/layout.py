@@ -841,8 +841,43 @@ def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, 
     return []
 
 
+def _place_accent_chord(states, choices, anchors, groups, timing, motif_scale, boundary, bar, quiet,
+                        chord_accents, repeat_accents, next_anchors):
+    if quiet or len(anchors) < 3:
+        return []
+    existing = [seconds for (_, seconds), group in zip(anchors, groups, strict=True) if len(group) > 1]
+    accents = []
+    for index in range(1, len(anchors) - 1):
+        beat, seconds = anchors[index]
+        group = groups[index]
+        if beat not in chord_accents or len(group) != 1 or group[0]["kind"] != "tap":
+            continue
+        gap = min(seconds - anchors[index - 1][1], anchors[index + 1][1] - seconds)
+        if gap >= 0.145 and all(abs(seconds - chord) > 0.50 for chord in existing):
+            accents.append((gap, index))
+
+    for _, index in sorted(accents, reverse=True)[:2]:
+        tap = groups[index][0]
+        nearby = {note["ring_offset"] for group in groups[index - 1:index + 2]
+                  for note in group if note["kind"] != "touch"}
+        for shift in (4, 3, -3):
+            lane = (tap["ring_offset"] + shift) % 8
+            if lane in nearby:
+                continue
+            variant = list(groups)
+            variant[index] = [tap, {"kind": "tap", "ring_offset": lane, "flags": ""}]
+            placements = _layout_candidates(
+                states, anchors, variant, timing, motif_scale, boundary, bar, quiet,
+                "accent_chord", repeat_accents=repeat_accents, next_anchors=next_anchors,
+            )
+            if (placements and placements[0].dropped <= choices[0].dropped
+                    and placements[0].cost <= choices[0].cost + 0.55):
+                return placements
+    return []
+
+
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
-            repeat_accents=frozenset(), slide_support=None):
+            repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset()):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -1012,11 +1047,15 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                         break
             recent_movement_reuses += int(recent_uses[key] > 0)
             recent_motifs.append((bar + span, key))
-        if accent_groups is not None and slide_support is not None:
-            accented = _place_accent_slide(states, anchors, accent_groups, timing, motif_scale, boundary, bar,
-                                           quiet, slide_support, repeat_accents, next_anchors)
-            if accented:
-                choices = accented
+        if accent_groups is not None:
+            accented = []
+            if slide_support is not None:
+                accented = _place_accent_slide(states, anchors, accent_groups, timing, motif_scale, boundary, bar,
+                                               quiet, slide_support, repeat_accents, next_anchors)
+            if not accented and chord_accents:
+                accented = _place_accent_chord(states, choices, anchors, accent_groups, timing, motif_scale,
+                                               boundary, bar, quiet, chord_accents, repeat_accents, next_anchors)
+            choices = accented or choices
         if not choices and short:
             choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                                          "forced_16th_slide", short, repeat_accents=repeat_accents,

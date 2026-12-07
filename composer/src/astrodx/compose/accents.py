@@ -95,7 +95,13 @@ class BreakAccents:
     def supports_repeat(self, seconds):
         """A repeated lane should sit on a distinct attack in the local phrase."""
         peak = _local_peak(self.frames, self.onset, seconds)
-        return self.supports(seconds) and self._stands_out(seconds, peak)
+        if not self.supports(seconds) or not self._stands_out(seconds, peak):
+            return False
+        # Compare attacks beyond the immediate hit so regular kicks at the
+        # same strength do not all favor a return to the previous pad.
+        surrounding = [_local_peak(self.frames, self.onset, seconds + shift)
+                       for shift in (-0.32, -0.24, -0.16, -0.08, 0.08, 0.16, 0.24, 0.32)]
+        return peak > 1.10 * float(np.quantile(surrounding, 0.75))
 
     def _stands_out(self, seconds, peak):
         left, right = np.searchsorted(self.frames, [seconds - 0.12, seconds + 0.12])

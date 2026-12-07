@@ -456,6 +456,19 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(sum(note.beat == Fraction(13, 2) for note in timed.chart.notes), 2)
                 self.assertEqual(report["placed_anchors"], len(anchors))
 
+    def test_chord_accents_need_a_spaced_active_tap(self):
+        anchors = [(0, 0), (48, 0.5), (96, 1.0), (108, 1.125), (144, 1.5)]
+        for accent, quiet, count in ((1, False, 2), (1, True, 1), (2, False, 1)):
+            with self.subTest(accent=accent, quiet=quiet):
+                section = window(0, anchors, [[tap(0)], [tap(1)], [tap(2)], [tap(3)], [tap(4)]])
+                if quiet:
+                    section["phrase_by_anchor"] = ["active", "break", "active", "active", "active"]
+                timed, report = arrange(
+                    document(section), [(Fraction(0), 120)], 0, 3, chord_accents=frozenset({Fraction(accent)}),
+                )
+                self.assertEqual(sum(note.beat == accent for note in timed.chart.notes), count)
+                self.assertEqual(report["placed_anchors"], len(anchors))
+
     def test_a_slide_pair_cannot_leave_both_hands_unavailable_at_the_next_bar(self):
         left = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
                 "duration_ticks": 96, "wait_ticks": 192}

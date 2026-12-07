@@ -116,6 +116,10 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         if phrase_at(moment, phrases) == "active"
         and accents.supports_repeat(moment["seconds"])
     )
+    chord_accents = frozenset(
+        Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
+        if level >= 13 and accents.supports_break(moment["seconds"])
+    )
     driving_ticks = frozenset(moment["beat_tick"] for moment in when["moments"] if accents.driving(moment["seconds"]))
     modes = _candidate_modes(candidates, festival, slide_patterns)
     check_window = motif_window_checker(tempo, first)
@@ -136,7 +140,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         try:
             timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end,
                                          slide_patterns=allow_slide_patterns, repeat_accents=repeat_accents,
-                                         slide_support=slide_support if level >= 13 else None)
+                                         slide_support=slide_support if level >= 13 else None,
+                                         chord_accents=chord_accents)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
             text = export_text(title, slot, level, timed)
