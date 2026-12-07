@@ -977,6 +977,15 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                     continue
                 viable = []
                 for technique, variation in technique_options(name, anchors, timing, boundary, motif_scale):
+                    if slide_support is not None:
+                        strengths = [
+                            slide_support(beat, seconds, gesture["wait_ticks"] / motif_scale,
+                                          gesture["duration_ticks"] / motif_scale)
+                            for (beat, seconds), group in zip(anchors, variation, strict=True)
+                            for gesture in group if gesture["kind"] == "slide"
+                        ]
+                        if strengths[0] < 0.32 or max(strengths) < 0.55:
+                            continue
                     choices = _layout_candidates(states, anchors, variation, timing, motif_scale, boundary,
                                                  bar, quiet, technique=technique, repeat_accents=repeat_accents,
                                                  next_anchors=next_anchors)

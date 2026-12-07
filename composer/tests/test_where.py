@@ -171,6 +171,18 @@ class ArrangementTests(unittest.TestCase):
         self.assertFalse(_schedule(sorted([*actions, tap], key=lambda a: a.start), EMPTY_HANDS))
         self.assertEqual(report["slide_patterns"][0]["stars"], 3)
 
+    def test_optional_handoffs_need_an_audible_opening_when_audio_is_available(self):
+        moments = [(0, 0), (48, 0.4), (96, 0.8)]
+        for support, expected in (({0: 0.45, 1: 0.8}, [0.0]), ({0: 0.12, 1: 0.8}, [0.4]),
+                                  ({0: 0.12, 2: 0.8}, []), ({0: 0.40}, [])):
+            with self.subTest(support=support):
+                timed, report = arrange(
+                    document(window(0, moments)), [(Fraction(0), 150)], 0, 2.0,
+                    slide_patterns=True, slide_support=lambda beat, *_: support.get(beat, 0),
+                )
+                self.assertEqual([pattern["seconds"] for pattern in report["slide_patterns"]], expected)
+                self.assertEqual(len({note.beat for note in timed.chart.notes}), len(moments))
+
     def test_continuous_keeps_a_playable_hold_after_its_slide_body_finishes(self):
         hold = {"kind": "hold", "ring_offset": 5, "duration_ticks": 192}
         moments = [(0, 0.0), (48, 0.4), (96, 0.8), (288, 2.4)]
