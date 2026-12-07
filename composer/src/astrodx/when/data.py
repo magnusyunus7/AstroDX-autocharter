@@ -131,10 +131,10 @@ def candidate_grid(arrays, metadata: dict, level: float) -> CandidateGrid:
                          frame_density[frame_at], reference[frame_at], bpm)
 
 
-def difficulty_grid(grid: CandidateGrid, level: float) -> CandidateGrid:
-    """Keep the level feature at its reference value through rests and builds."""
+def difficulty_grid(grid: CandidateGrid, level: float, *, reference_quiet=True) -> CandidateGrid:
+    """Set the level feature, keeping the reference value in quiet passages by default."""
     values = np.full(len(grid.seconds), level - REFERENCE_LEVEL, dtype=np.float32)
-    if grid.density_scale is not None:
+    if reference_quiet and grid.density_scale is not None:
         values[grid.density_scale < 1.0] = 0
     structure = grid.structure.copy()
     features = grid.features.copy()

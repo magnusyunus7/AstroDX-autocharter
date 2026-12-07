@@ -11,13 +11,13 @@ from astrodx.compose.pipeline import _choose_timing
 
 class BenchmarkTests(unittest.TestCase):
     def test_automatic_timing_checks_model_pacing_before_manual_edits(self):
-        model = {"training_level_range": [13.5, 14.5]}
+        model = {"training_level_range": [10, 15], "difficulty_step": 1.12}
         overrides = ((1, 5, 0),)
         for level, trained_hits, automatic, expected in (
             (14, 160, True, "model_pacing"),
             (14, 120, True, None),
             (14, 160, False, None),
-            (13, 120, True, "outside_training_range"),
+            (9.5, 120, True, "outside_training_range"),
         ):
             with self.subTest(level=level, trained_hits=trained_hits, automatic=automatic):
                 def plan(_, selected, *args, density_windows=(), **kwargs):
@@ -30,6 +30,44 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertIs(selected, None if expected else model)
                 self.assertEqual(reason, expected)
                 self.assertEqual(timed["edits"], overrides)
+
+    def test_automatic_uses_the_same_pacing_decision_at_neighboring_levels(self):
+        model = {"training_level_range": [13.5, 15], "difficulty_step": 1.12}
+        simulated = {
+            13: (450, 300),
+            13.5: (540, 350),
+            14: (590, 405),
+        }
+
+        def plan(_, selected, level, *args, **kwargs):
+            audio, trained = simulated[level]
+            return {"moments": [{"phrase": "active"}] * (trained if selected is model else audio)}
+
+        with patch("astrodx.compose.pipeline.plan_audio_timing", side_effect=plan):
+            for level, budget in ((13.5, 540), (14, 590)):
+                timed, selected, _, reason = _choose_timing(None, model, level, "song", (), (), automatic=True)
+                self.assertIsNone(selected)
+                self.assertEqual(reason, "model_pacing")
+                self.assertEqual(len(timed["moments"]), budget)
+
+    def test_automatic_checks_both_training_range_boundaries(self):
+        model = {"training_level_range": [11, 14.5], "difficulty_step": 1.12}
+        for low, high, rejected in ((110, 290, True), (175, 390, True), (175, 290, False)):
+            with self.subTest(low=low, high=high):
+                simulated = {
+                    10.5: (165, 100), 11: (180, low), 13.5: (284, 213),
+                    14: (312, 242), 14.5: (341, high), 15: (374, 0),
+                }
+
+                def plan(_, selected, level, *args, **kwargs):
+                    audio, trained = simulated[level]
+                    return {"moments": [{"phrase": "active"}] * (trained if selected is model else audio)}
+
+                with patch("astrodx.compose.pipeline.plan_audio_timing", side_effect=plan):
+                    timed, selected, _, reason = _choose_timing(None, model, 14, "song", (), (), automatic=True)
+                self.assertIs(selected, None if rejected else model)
+                self.assertEqual(reason, "model_pacing" if rejected else None)
+                self.assertEqual(len(timed["moments"]), 312 if rejected else 242)
 
     def test_note_type_pacing_counts_chord_contacts_in_their_own_lanes(self):
         timed = TimedChart(ChartData([(Fraction(0), 120)], [

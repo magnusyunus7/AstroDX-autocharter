@@ -20,8 +20,10 @@ The app listens on 127.0.0.1. Put FFmpeg and ffprobe on PATH, or set the FFMPEG
 environment variable to the FFmpeg executable used for audio processing.
 Drop in an MP3, confirm its BPM and offset, then choose a level and click
 Generate. The waveform can display the draft's timing and play hit sounds.
-**Automatic** uses a trained model when the selected level is in its training
-range and its active-hit count is within a factor of 1.5 of the audio rules.
+**Automatic** uses a trained model when the level is in its training range and
+the model gives a consistent difficulty progression for this song's beat grid.
+It compares active-hit pacing against audio rules at a common reference level
+and checks that the progression stays ordered at the training-range edges.
 Otherwise it uses audio rules. Choose **Audio rules** to use audio attacks
 and musical subdivisions every time, or **Trained** to explicitly use a
 local model. Both methods use the confirmed beat grid and the local motif library

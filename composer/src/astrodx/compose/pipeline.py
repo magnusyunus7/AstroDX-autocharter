@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
 from itertools import groupby
+from math import ceil, floor
 from pathlib import Path
 
 import numpy as np
@@ -16,8 +17,8 @@ from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.retrieve import retrieve
 from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
-from astrodx.when.data import candidate_grid
-from astrodx.when.density import difficulty_settings
+from astrodx.when.data import candidate_grid, difficulty_grid
+from astrodx.when.density import REFERENCE_LEVEL, difficulty_settings
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange, motif_window_checker
 from astrodx.where.rules import musical_end
@@ -97,35 +98,46 @@ def _candidate_modes(candidates, festival, slide_patterns):
 
 
 def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic):
-    def plan(selected_model, **pacing):
-        feature_level, multiplier = difficulty_settings(level, selected_model)
-        timed = plan_audio_timing(grid, selected_model, level, feature_level, source=source,
+    def plan(selected_model, at_level, **pacing):
+        feature_level, multiplier = difficulty_settings(at_level, selected_model)
+        # Models predating calibrated pacing read the level directly from the grid.
+        legacy = selected_model is not None and "difficulty_step" not in selected_model
+        source_grid = difficulty_grid(grid, feature_level, reference_quiet=False) if legacy and at_level != level else grid
+        timed = plan_audio_timing(source_grid, selected_model, at_level, feature_level, source=source,
                                  active_multiplier=multiplier, **pacing)
         return timed, multiplier
 
     pacing = {"density_windows": density_windows, "density_ramps": density_ramps}
     if not automatic or model is None:
-        timed, multiplier = plan(model, **pacing)
+        timed, multiplier = plan(model, level, **pacing)
         return timed, model, multiplier, None
 
     lower, upper = model["training_level_range"]
     if not lower <= level <= upper:
-        timed, multiplier = plan(None, **pacing)
+        timed, multiplier = plan(None, level, **pacing)
         return timed, None, multiplier, "outside_training_range"
 
-    trained, trained_multiplier = plan(model)
-    audio, audio_multiplier = plan(None)
-    # A large difference in active-hit budgets is an extrapolation signal.
-    # Deliberate edits to a break or build should never drive this decision.
-    trained_hits, audio_hits = (
-        sum(moment["phrase"] == "active" for moment in candidate["moments"])
-        for candidate in (trained, audio)
-    )
+    @lru_cache(maxsize=None)
+    def unedited(use_model, at_level):
+        return plan(model if use_model else None, at_level)
+
+    def active_hits(use_model, at_level):
+        timed, _ = unedited(use_model, at_level)
+        return sum(moment["phrase"] == "active" for moment in timed["moments"])
+
+    # Decide once for the confirmed grid. Using the requested level to choose
+    # between methods can turn a higher difficulty into a much lighter chart.
+    reference = min(upper, max(lower, REFERENCE_LEVEL))
+    trained_hits = active_hits(True, reference)
+    audio_hits = active_hits(False, reference)
     fallback = max(trained_hits, audio_hits) > 1.5 * min(trained_hits, audio_hits)
+    first_level, last_level = ceil(2 * lower) / 2, floor(2 * upper) / 2
+    if not fallback and 10 < first_level <= min(15, last_level):
+        fallback = active_hits(True, first_level) < active_hits(False, first_level - 0.5)
+    if not fallback and max(10, first_level) <= last_level < 15:
+        fallback = active_hits(True, last_level) > active_hits(False, last_level + 0.5)
     selected = None if fallback else model
-    timed, multiplier = (audio, audio_multiplier) if fallback else (trained, trained_multiplier)
-    if density_windows or density_ramps:
-        timed, multiplier = plan(selected, **pacing)
+    timed, multiplier = plan(selected, level, **pacing) if density_windows or density_ramps else unedited(not fallback, level)
     return timed, selected, multiplier, "model_pacing" if fallback else None
 
 
