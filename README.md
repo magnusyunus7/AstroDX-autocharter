@@ -74,7 +74,8 @@ notes in each local project folder. Open **Playtest notes** after saving
 a note to see which draft it refers to and jump to its timestamp after a reroll.
 Saving a note also keeps a copy of that chart. **Download draft** packages it
 with the project's audio for replay in AstroDX. **Preview draft** shows an older
-chart on the waveform and uses its notes for hit sounds.
+chart on the waveform. Hit sounds, the beat grid, and the metronome follow
+that chart until you close the preview.
 
 ## Tempo changes and custom density
 

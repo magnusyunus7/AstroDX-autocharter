@@ -314,7 +314,9 @@ export class GeneratePanel {
       const preview = await api.reviewedDraft(this.project.id, entry.draft_id);
       if (this.previewRequest !== request) return;
       this.reviewPreview = preview;
-      status.textContent = `Reviewed chart preview · Lv ${preview.level} · Seed ${preview.seed} · Draft ${preview.draft_id.slice(0, 8)}`;
+      this.timing.setReviewedTiming(preview.timing);
+      const bpmLabel = (preview.timing.tempo_map ? "Starts at " : "") + preview.timing.bpm + " BPM";
+      status.textContent = `Reviewed chart preview · Lv ${preview.level} · Seed ${preview.seed} · Draft ${preview.draft_id.slice(0, 8)} · ${bpmLabel}`;
       this._cancel();
       this.sync();
       this.tl.centerOn(entry.seconds);
@@ -327,6 +329,7 @@ export class GeneratePanel {
   _closeDraftPreview() {
     this.previewRequest = null;
     this.reviewPreview = null;
+    this.timing.setReviewedTiming(null);
     $("g-draft-preview").hidden = true;
     this._cancel();
     this.sync();

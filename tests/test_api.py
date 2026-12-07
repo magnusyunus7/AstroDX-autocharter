@@ -265,7 +265,7 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     monkeypatch.setattr(config, "MOTIF_LIBRARY", library)
     report = {"note_count": 1, "audio_duration_seconds": 3.0, "seed": 0}
     draft = pipeline.Draft(
-        "&title=Preview test\n&first=0\n&lv_5=13+\n&inote_5=(120){4}1,\nE",
+        "&title=Preview test\n&first=0\n&lv_5=13+\n&inote_5=(120){8}1,,,(90){8},\nE",
         [{"t": 0.0, "end": 0.0, "buttons": [1], "kinds": ["tap"], "break": False}],
         report, {"report": report, "when": {"moments": []}},
     )
@@ -275,7 +275,7 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
         assert kwargs["density_ramps"] == [(0.5, 1.5, 0.0, 1.75)]
         if kwargs["seed"]:
             reroll_report = {**report, "seed": kwargs["seed"]}
-            return pipeline.Draft(draft.text.replace("{4}1,", "{4}2,"),
+            return pipeline.Draft(draft.text.replace("{8}1,", "{8}2,"),
                                   [{**draft.preview[0], "buttons": [2]}], reroll_report,
                                   {**draft.trace, "report": reroll_report})
         return draft
@@ -353,8 +353,10 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     later = preview(rerolled["draft_id"])
     assert earlier.status_code == later.status_code == 200
     assert earlier.json() == {"draft_id": current["draft_id"], "seed": 0, "level": "13+",
+                              "timing": {"bpm": 120, "first": 0, "tempo_map": timing["tempo_map"]},
                               "notes": current["notes"]}
     assert later.json() == {"draft_id": rerolled["draft_id"], "seed": 1, "level": "13+",
+                            "timing": {"bpm": 120, "first": 0, "tempo_map": timing["tempo_map"]},
                             "notes": rerolled["notes"]}
     assert preview("f" * 32).status_code == 404
     assert preview("unknown").status_code == 404
@@ -364,7 +366,7 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     assert first_export.status_code == second_export.status_code == 200
     assert f'Seed%200%20-%20{current["draft_id"][:8]}' in first_export.headers["content-disposition"]
     assert f'Seed%201%20-%20{rerolled["draft_id"][:8]}' in second_export.headers["content-disposition"]
-    for export, expected_chart in [(first_export, draft.text), (second_export, expected.replace("{4}1,", "{4}2,"))]:
+    for export, expected_chart in [(first_export, draft.text), (second_export, expected.replace("{8}1,", "{8}2,"))]:
         with zipfile.ZipFile(io.BytesIO(export.content)) as bundle:
             assert bundle.testzip() is None
             chart_path = next(name for name in bundle.namelist() if name.endswith("/maidata.txt"))

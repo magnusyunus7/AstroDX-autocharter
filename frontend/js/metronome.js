@@ -22,9 +22,9 @@ export class Metronome {
     setInterval(() => this._tick(), INTERVAL);
   }
 
-  setEnabled(on) { this.enabled = on; if (!on) this._cancel(); }
+  setEnabled(on) { this.enabled = on; if (!on) this.clearPending(); }
 
-  _cancel() {
+  clearPending() {
     const now = this.player.ctx?.currentTime ?? 0;
     for (const o of this._pending) { try { o.stop(now); } catch {} }
     this._pending = [];
@@ -38,7 +38,7 @@ export class Metronome {
     const key = g.key;
     // restart/seek/speed change or grid edit: drop already-scheduled clicks
     if (p.epoch !== this._epoch || key !== this._gridKey) {
-      this._cancel();
+      this.clearPending();
       this._epoch = p.epoch;
       this._gridKey = key;
     }

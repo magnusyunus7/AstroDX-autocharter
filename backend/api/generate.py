@@ -270,8 +270,12 @@ def reviewed_draft_preview(pid: str, draft_id: str):
     saved = _load_reviewed_draft(storage.project_dir(pid), draft_id)
     document = read_maidata(saved["maidata"])
     difficulty, = document.difficulties
+    timed = document.parse(difficulty)
+    tempo = timed.chart.tempo
+    timing = {"bpm": tempo[0][1], "first": timed.first or 0.0,
+              "tempo_map": [{"beat": str(beat), "bpm": bpm} for beat, bpm in tempo] if len(tempo) > 1 else None}
     return {"draft_id": draft_id, "seed": saved["seed"], "level": difficulty.level,
-            "notes": _preview(document.parse(difficulty))}
+            "timing": timing, "notes": _preview(timed)}
 
 
 @router.get("/projects/{pid}/reviewed-drafts/{draft_id}/export.adx")

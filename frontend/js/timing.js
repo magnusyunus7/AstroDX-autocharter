@@ -19,12 +19,13 @@ export class TimingControls {
     this.first = 0;
     this.tempoMap = null;
     this.saved = null;
+    this.reviewGrid = null;
     this.grid = tempoGrid(this.bpm, this.first, this.tempoMap, BEATS_PER_BAR);
     this.taps = [];
     this.edits = 0;
     this.onConfirmed = () => {};  // set by the project view
     this.onChange = () => {};     // called whenever bpm/offset/saved state changes        // bumps on every user change (so detection won't overwrite them)
-    this.metronome = new Metronome(player, () => this.grid);
+    this.metronome = new Metronome(player, () => this.playbackGrid);
 
     timeline.overlays.push((g, v) => this._drawGrid(g, v));
     timeline.onShiftDrag = (dt, phase) => {
@@ -32,6 +33,14 @@ export class TimingControls {
       else this.setFirst(this._dragFirst + dt);
     };
     this._bindUI();
+  }
+
+  get playbackGrid() { return this.reviewGrid ?? this.grid; }
+
+  setReviewedTiming(timing) {
+    const previousKey = this.playbackGrid.key;
+    this.reviewGrid = timing ? tempoGrid(timing.bpm, timing.first, timing.tempo_map, BEATS_PER_BAR) : null;
+    if (this.playbackGrid.key !== previousKey) this.metronome.clearPending();
   }
 
   get beat() { return 60 / this.bpm; }
@@ -520,9 +529,10 @@ export class TimingControls {
 
   _drawGrid(g, { w, h, rulerH, tl }) {
     const t0 = Math.max(0, tl.start), t1 = Math.min(tl.duration, tl.start + tl.viewSec);
+    const grid = this.playbackGrid;
     g.font = "11px ui-monospace, Consolas, monospace";
     g.textBaseline = "top";
-    for (const { time, beat, isBeat, isBar, pxBeat } of this.grid.lines(t0, t1, tl.pxPerSec)) {
+    for (const { time, beat, isBeat, isBar, pxBeat } of grid.lines(t0, t1, tl.pxPerSec)) {
       if (pxBeat * BEATS_PER_BAR < 6) continue;
       const x = Math.round(tl.timeToX(time)) + 0.5;
       if (!isBeat && pxBeat < 40) continue;
@@ -540,7 +550,7 @@ export class TimingControls {
         g.fillText(label, x + 3, rulerH + 1);
       }
     }
-    for (const marker of this.grid.markers) {
+    for (const marker of grid.markers) {
       if (marker.time < t0 || marker.time > t1) continue;
       const x = Math.round(tl.timeToX(marker.time)) + 0.5;
       g.fillStyle = g.strokeStyle = "#ffc675";
