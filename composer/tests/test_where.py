@@ -48,6 +48,26 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(len(parsed.chart.notes), 4)
         self.assertEqual(parsed.chart.notes[0].beat, parsed.chart.notes[1].beat)
 
+    def test_accented_slide_release_preserves_hits_and_leaves_clearance_for_a_chord(self):
+        tempo = [(Fraction(0), 120)]
+
+        def support(_, seconds, wait, length):
+            return 2.0 if seconds == 0 else 0.0
+
+        for tick, slide_count in ((72, 0), (96, 1)):
+            with self.subTest(chord_tick=tick):
+                floor = window(0, [(0, 0), (tick, tick / 96)], [[tap(0)], [tap(1), tap(5)]])
+                plan = document(floor)
+                plain, _ = arrange(plan, tempo, 0, 2)
+                timed, report = arrange(plan, tempo, 0, 2, slide_support=support, landing_support=support)
+                self.assertEqual(report["note_types"].get("slide", 0), slide_count)
+                self.assertEqual(report["placed_anchors"], 2)
+                self.assertEqual(timed.chart.notes[-2:], plain.chart.notes[-2:])
+                self.assertEqual(len(timed.chart.notes), len(plain.chart.notes))
+                floor["phrase_by_anchor"] = ["break", "active"]
+                _, protected = arrange(plan, tempo, 0, 2, slide_support=support, landing_support=support)
+                self.assertNotIn("slide", protected["note_types"])
+
     def test_paired_slide_burst_rephrases_only_an_active_passage(self):
         tempo = [(Fraction(0), 60)]
         ticks = (0, 12, 24, 48, 96, 108, 120, 144)

@@ -29,6 +29,7 @@ RAPID_TAP_GAP_SECONDS = 0.16
 QUICK_RETURN_COST = 0.22
 MOTIF_VARIATION_EXTRA_COST = 0.25
 TRIPLET_SLIDE_DURATIONS = (Fraction(1, 6), Fraction(1, 3))
+SLOW_SLIDE_WAITS = (Fraction(1), Fraction(5, 6), Fraction(3, 4), Fraction(2, 3))
 
 
 @dataclass(frozen=True)
@@ -907,7 +908,7 @@ def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, 
         bpm = timing.chart.bpm_at(beat)
         duration = slide_duration(QUICK_SLIDE, bpm)
         usual_wait = Fraction(1)
-        waits = (usual_wait, Fraction(5, 6), Fraction(3, 4), Fraction(2, 3)) if bpm < 90 else (usual_wait,)
+        waits = SLOW_SLIDE_WAITS if bpm < 90 else (usual_wait,)
         usual_strength = slide_support(beat, seconds, usual_wait, duration)
         for wait in waits:
             if (wait * motif_scale).denominator != 1:
@@ -976,6 +977,56 @@ def _place_accent_chord(states, choices, anchors, groups, timing, motif_scale, b
                     and placements[0].cost <= choices[0].cost + 0.55):
                 return placements
     return []
+
+
+def _accented_slide_releases(layout, timing, quiet, cutoff, slide_support, landing_support):
+    """Give clear launch and landing cues a short slide without moving either head contact."""
+    contacts = Counter(note.beat for note in layout.notes)
+    heads = [timing.audio_seconds(note.beat) for note in layout.notes if isinstance(note, Slide)]
+    boundaries = sorted({timing.audio_seconds(beat) for beat, _ in timing.chart.tempo}
+                        | {timing.audio_seconds(beat) for beat in quiet})
+    options = []
+    for note in layout.notes:
+        if not isinstance(note, Tap) or note.brk or note.ex or note.star or contacts[note.beat] != 1:
+            continue
+        now = timing.audio_seconds(note.beat)
+        if note.beat in quiet or any(abs(now - time) < 0.85 for time in heads):
+            continue
+        bpm = timing.chart.bpm_at(note.beat)
+        duration = slide_duration(QUICK_SLIDE, bpm)
+        seconds_per_beat = 60 / bpm
+        usual = slide_support(note.beat, now, 1, duration)
+        waits = SLOW_SLIDE_WAITS if bpm < 90 else (Fraction(1),)
+        for wait in waits:
+            end = now + float(wait + duration) * seconds_per_beat
+            if end >= cutoff or any(now < time <= end for time in boundaries):
+                continue
+            strength = usual if wait == 1 else slide_support(note.beat, now, wait, duration)
+            if strength < 0.63 or (wait != 1 and strength < usual + 0.08):
+                continue
+            if landing_support(note.beat, now, wait, duration) >= 1.4:
+                options.append((strength, now, note, wait, duration))
+    added = []
+    for _, now, tap, wait, duration in sorted(options, key=lambda item: (-item[0], item[1])):
+        if any(abs(now - time) < 3.5 for time in added):
+            continue
+        surrounding = [note for note in layout.notes if note != tap]
+        context = [note for note in surrounding if abs(timing.audio_seconds(note.beat) - now) < 5]
+        for step in (2, -2, 3, -3):
+            button = (tap.button - 1 + step) % 8 + 1
+            slide = Slide(tap.beat, tap.button, (Path((Segment("-", button, length=duration),), wait),))
+            if not _notes_fit_two_hands([*context, slide], timing):
+                continue
+            ordered = ChartData(timing.chart.tempo, [*surrounding, slide]).canonical().notes
+            actions = _actions(ordered, timing, layout.techniques)
+            if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+                continue
+            _, hands, schedule = schedules[0]
+            layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
+                             adjustments=layout.adjustments + ((int(tap.beat // 4), "accented_slide_landing"),))
+            added.append(now)
+            break
+    return layout
 
 
 def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
@@ -1260,6 +1311,9 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     if slide_patterns and paired_slide_starts:
         best, paired_slides = _fit_paired_slides(best, timing, paired_slide_starts, protected_beats,
                                                cutoff, repeat_accents)
+    if slide_support is not None and landing_support is not None:
+        reserved = protected_beats | {beat for item in best.techniques for beat in item.beats}
+        best = _accented_slide_releases(best, timing, reserved, cutoff, slide_support, landing_support)
     _verify(best, timing, cutoff, repeat_accents)
     technique_report = [{"name": item.name, "seconds": round(timing.audio_seconds(item.beats[0]), 3),
                          "stars": len(item.beats) if item.name == "continuous" else len(item.beats) // 3}
