@@ -7,7 +7,8 @@ slides with straight, curved, and grand V routes, and single-hit touch notes.
 ## Run locally
 
 Install the app and composer into the same Python environment from the repo root.
-Before generating a draft, build the motif library using the command in
+You can generate with the built-in patterns immediately after confirming timing.
+For a larger choice of motifs, add a local library as described in
 [Local models and pattern data](#local-models-and-pattern-data).
 
 ~~~text
@@ -23,7 +24,8 @@ Generate. The waveform can display the draft's timing and play hit sounds.
 range and its active-hit count is within a factor of 1.5 of the audio rules.
 Otherwise it uses audio rules. Choose **Audio rules** to use audio attacks
 and musical subdivisions every time, or **Trained** to explicitly use a
-local model. Both methods use the motif library and confirmed beat grid.
+local model. Both methods use the confirmed beat grid and the local motif library
+when one is available.
 The CLI and chart benchmark accept `--timing-method auto` and
 `--timing-method audio_rules`.
 

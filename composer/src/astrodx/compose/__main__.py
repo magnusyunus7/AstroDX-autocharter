@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--source-title", help="exclude an existing song from motif retrieval")
     parser.add_argument("--slot", type=int, choices=range(1, 7), default=5)
     parser.add_argument("--model", type=Path, default=Path("data/when-model.json"))
-    parser.add_argument("--timing-method", choices=("auto", "trained", "audio_rules"), default="trained",
+    parser.add_argument("--timing-method", choices=("auto", "trained", "audio_rules"), default="auto",
                         help="auto uses the browser's model checks and falls back to audio rules")
     parser.add_argument("--library", type=Path)
     parser.add_argument("--slide-patterns", action="store_true", help="try continuous slides, umiyuri, and paired slides")
@@ -44,7 +44,8 @@ def main():
     try:
         if args.library is None:
             name = "maisquared-festival.sqlite3" if args.festival else "maisquared-patterns.sqlite3"
-            args.library = Path("data") / name
+            paths = (Path("data") / name, Path("composer/data") / name)
+            args.library = next((path for path in paths if path.is_file()), None)
         protected = {path.resolve() for path in (args.audio, args.model, args.library, args.maidata) if path}
         destinations = [path.resolve() for path in (args.out, args.cache, args.trace) if path]
         if protected.intersection(destinations) or len(destinations) != len(set(destinations)):

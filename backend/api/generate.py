@@ -120,7 +120,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     if body.festival and not library.is_file():
         raise HTTPException(503, "build the festival slide motif library before enabling this option")
     if not library.is_file():
-        raise HTTPException(503, "build the motif library before generating")
+        library = None
     model = None
     if body.timing_method != "audio_rules":
         if config.COMPOSER_MODEL.is_file():

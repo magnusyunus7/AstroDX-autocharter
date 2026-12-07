@@ -130,15 +130,17 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
 
 
 def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: float,
-            model: Path | None, library: Path, cache: Path, ffmpeg: str, seed: int = 0,
+            model: Path | None, library: Path | None, cache: Path, ffmpeg: str, seed: int = 0,
             candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(),
             phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=(),
             automatic_timing: bool = False) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
-    if not library.is_file():
+    if library is not None and not library.is_file():
         raise ValueError("a motif library is required")
+    if festival and library is None:
+        raise ValueError("festival slides require a festival motif library")
     if model is not None and not model.is_file():
         raise ValueError("the timing model file does not exist")
     if audio.suffix.lower() != ".mp3":
@@ -196,6 +198,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         try:
             timed, diagnostics = arrange(selected, tempo, first, duration, song_end=end,
                                          slide_patterns=allow_slide_patterns, repeat_accents=repeat_accents,
+                                         repeat_pair_support=accents.supports_repeat_pair,
                                          slide_support=slide_support if level >= 13 else None,
                                          chord_accents=chord_accents, paired_slide_starts=paired_starts,
                                          landing_support=slide_accents.landing_strength if level >= 13 else None)
@@ -224,6 +227,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     _, number, preview, diagnostics, text, selected = best
     training_range = model_data["training_level_range"] if model_data is not None else None
     report = {
+        "pattern_source": "starter" if library is None else "library",
         "timing_method": "audio_rules" if model_data is None else "trained",
         "timing_fallback": timing_fallback,
         "level_in_training_range": training_range[0] <= level <= training_range[1] if training_range else None,

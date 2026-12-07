@@ -16,6 +16,7 @@ from astrodx.dataset.audit import _title_key
 
 from .library import LIBRARY_VERSION
 from .motifs import BAR_TICKS
+from .starter import StarterPatterns
 
 LEVEL_RADIUS = 1.0
 MAX_MEAN_SHIFT = 0.20
@@ -253,12 +254,14 @@ def _join_slide_options(left, right, offsets, anchors, anchor_scale, check_windo
     return options
 
 
-def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=(), check_window=None) -> dict:
+def retrieve(database: Path | None, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=(), check_window=None) -> dict:
     level = float(plan["level"])
     if not math.isfinite(level) or level <= 0:
         raise ValueError("expected a positive finite WHEN difficulty")
-    if not database.is_file():
+    if database is not None and not database.is_file():
         raise ValueError("motif library file does not exist")
+    if database is None and festival:
+        raise ValueError("festival slides require a festival motif library")
     input_scale, bars = _group_plan(plan)
     if not bars:
         raise ValueError("WHEN plan has no bars")
@@ -269,16 +272,19 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
         beat * input_scale for (_, previous), (beat, bpm) in zip(tempo, tempo[1:])
         if not math.isclose(previous, bpm, rel_tol=1e-6)
     ]
-    connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    connection = None if database is None else sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        # Reuse the OS file cache while scanning large read-only motif libraries.
-        connection.execute(f"PRAGMA mmap_size = {MOTIF_MMAP_BYTES}")
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, 3, 4, LIBRARY_VERSION):
-            raise ValueError("unsupported motif library version")
-        if festival and version < 3:
-            raise ValueError("festival slides require rebuilding the motif library")
-        lookup = Retrieval(connection, level, [str(plan.get("source", "")), *excluded], festival)
+        if connection is None:
+            lookup = StarterPatterns(level)
+        else:
+            # Reuse the OS file cache while scanning large read-only motif libraries.
+            connection.execute(f"PRAGMA mmap_size = {MOTIF_MMAP_BYTES}")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (1, 2, 3, 4, LIBRARY_VERSION):
+                raise ValueError("unsupported motif library version")
+            if festival and version < 3:
+                raise ValueError("festival slides require rebuilding the motif library")
+            lookup = Retrieval(connection, level, [str(plan.get("source", "")), *excluded], festival)
         i = 0
         queued = None
         while i < len(starts):
@@ -363,7 +369,8 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
             })
             i += span
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
     counts["total_anchors"] = len(plan["moments"])
     return {
         "schema_version": 1, "source": plan.get("source"), "level": level,

@@ -800,11 +800,14 @@ def _quiet_tap_variations(anchors, groups, quiet):
             yield variation
 
 
-def _rapid_tap_variations(anchors, groups, repeat_accents):
+def _rapid_tap_variations(anchors, groups, repeat_accents, repeat_pair_support=None):
     """Vary a fast return on an unaccented tap without changing its note type or time."""
     for index in range(1, len(anchors) - 1):
         beat, seconds = anchors[index]
-        if beat in repeat_accents or seconds - anchors[index - 1][1] >= RAPID_TAP_GAP_SECONDS:
+        previous = anchors[index - 1][1]
+        if seconds - previous >= RAPID_TAP_GAP_SECONDS:
+            continue
+        if beat in repeat_accents and (repeat_pair_support is None or repeat_pair_support(previous, seconds)):
             continue
         previous_pads = {note["ring_offset"] for note in groups[index - 1] if note["kind"] != "touch"}
         for position, tap in enumerate(groups[index]):
@@ -1028,7 +1031,7 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
 
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
             repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None,
-            paired_slide_starts=()):
+            paired_slide_starts=(), repeat_pair_support=None):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -1189,7 +1192,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                     accent_groups, choices = alternate, varied
                     break
         if accent_groups is not None and not quiet:
-            variations = _rapid_tap_variations(anchors, accent_groups, repeat_accents)
+            variations = _rapid_tap_variations(anchors, accent_groups, repeat_accents, repeat_pair_support)
             for alternate in islice(variations, RAPID_TAP_VARIATION_LIMIT):
                 spaced = _layout_candidates(
                     states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,

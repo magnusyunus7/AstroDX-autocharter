@@ -99,10 +99,12 @@ class SlideAccents:
 class BreakAccents:
     def __init__(self, frames, onset, log_mel):
         self.frames = frames
+        self.log_mel = log_mel
         low = log_mel[:, :7]
         self.bass = np.maximum(0, np.diff(low, axis=0, prepend=low[:1])).mean(axis=1)
         self.onset = onset
         self.bass_floor = max(1e-6, float(np.quantile(self.bass, 0.80)))
+        self.repeat_onset_floor = max(1e-6, 0.90 * float(np.quantile(onset, 0.80)))
         self.onset_floor = max(1e-6, float(np.quantile(onset, 0.85)))
         self.strong_onset = max(1e-6, float(np.quantile(onset, 0.96)))
 
@@ -134,6 +136,21 @@ class BreakAccents:
         surrounding = [_local_peak(self.frames, self.onset, seconds + shift)
                        for shift in (-0.32, -0.24, -0.16, -0.08, 0.08, 0.16, 0.24, 0.32)]
         return peak > 1.10 * float(np.quantile(surrounding, 0.75))
+
+    def supports_repeat_pair(self, previous, current):
+        """Keep a quick same-pad return when two distinct attacks share a sound."""
+        if current - previous < 0.075 or len(self.frames) < 6:
+            return False
+        if min(_local_peak(self.frames, self.onset, time)
+               for time in (previous, current)) < self.repeat_onset_floor:
+            return False
+        attacks = []
+        for seconds in (previous, current):
+            index = int(np.clip(np.searchsorted(self.frames, seconds), 2, len(self.frames) - 4))
+            attacks.append(np.maximum(0, self.log_mel[index:index + 4].max(axis=0) - self.log_mel[index - 2]))
+        first, second = attacks
+        scale = float(np.linalg.norm(first) * np.linalg.norm(second))
+        return scale > 1e-6 and float(np.dot(first, second)) / scale >= 0.58
 
     def _stands_out(self, seconds, peak):
         left, right = np.searchsorted(self.frames, [seconds - 0.12, seconds + 0.12])

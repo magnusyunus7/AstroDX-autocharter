@@ -110,8 +110,6 @@ export class GeneratePanel {
       message = "Install the composer with python -m pip install -r requirements.txt from the repository root.";
     } else if (setup && festival && !setup.festival_library) {
       message = "Build the Festival slide motif library before using Festival slides.";
-    } else if (setup && !festival && !setup.motif_library) {
-      message = "Build the motif library using the instructions in the README before generating.";
     } else if (setup && method === "trained" && !setup.trained_timing) {
       message = "Choose Automatic or Audio rules to generate without a trained timing model.";
     }

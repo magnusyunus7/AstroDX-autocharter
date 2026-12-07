@@ -35,6 +35,19 @@ class OpeningAndAccentTests(unittest.TestCase):
         self.assertTrue(accents.supports(2.0))
         self.assertFalse(accents.supports_repeat(2.0))
 
+    def test_rapid_repeat_needs_two_distinct_attacks_with_similar_spectra(self):
+        frames = np.arange(400) / 100
+        onset = np.full(400, 0.05)
+        onset[[50, 60, 70]] = 1.0
+        mel = np.zeros((400, 80))
+        mel[50:54, :4] = mel[60:64, :4] = 2
+        mel[70:74, 20:24] = 2
+        accents = BreakAccents(frames, onset, mel)
+        self.assertTrue(accents.supports_repeat_pair(0.50, 0.60))
+        self.assertFalse(accents.supports_repeat_pair(0.60, 0.70))
+        self.assertFalse(accents.supports_repeat_pair(0.50, 0.54))
+        self.assertFalse(accents.supports_repeat_pair(0.70, 0.80))
+
     def test_slide_accent_needs_a_clear_attack_and_audible_travel(self):
         frames = np.arange(400) / 100
         onset = np.full(400, 0.05)

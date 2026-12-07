@@ -211,6 +211,32 @@ def test_generation_setup_reports_optional_files_independently(client, tmp_path,
     }
 
 
+def test_fresh_install_generates_and_exports_with_starter_patterns(client, mp3, tmp_path, monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from astrodx.chart.maidata import read_maidata
+
+    monkeypatch.setattr(config, "COMPOSER_MODEL", tmp_path / "missing-model.json")
+    monkeypatch.setattr(config, "MOTIF_LIBRARY", tmp_path / "missing-library.sqlite3")
+    route = f"/api/projects/{upload(client, mp3).json()['id']}"
+    confirmed = client.put(route + "/timing", json={"bpm": 120, "first": 0, "confirmed": True})
+    assert confirmed.is_success, confirmed.text
+    generated = client.post(route + "/generate", json={"level": "13+", "slot": 5})
+    assert generated.is_success, generated.text
+    assert generated.json()["report"]["pattern_source"] == "starter"
+    exported = client.get(route + "/export.adx")
+    assert exported.is_success, exported.text
+    with ZipFile(BytesIO(exported.content)) as archive:
+        audio = next(name for name in archive.namelist() if name.endswith("/track.mp3"))
+        chart = next(name for name in archive.namelist() if name.endswith("/maidata.txt"))
+        assert archive.read(audio) == mp3.read_bytes()
+        document = read_maidata(archive.read(chart).decode("utf-8"))
+    difficulty, = document.difficulties
+    assert difficulty.level == "13+"
+    assert document.parse(difficulty).chart.notes
+
+
 def test_generate_trained_without_model(client, tmp_path, monkeypatch):
     """An explicit trained request needs a model even when other modes are available."""
     monkeypatch.setattr(config, "COMPOSER_MODEL", tmp_path / "missing-model.json")
