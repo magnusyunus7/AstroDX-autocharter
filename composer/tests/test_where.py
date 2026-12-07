@@ -552,6 +552,18 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(sum(isinstance(note, Slide) for note in timed.chart.notes), 1)
         self.assertTrue(any(note.beat == 4 for note in timed.chart.notes))
 
+    def test_fast_return_between_patterns_prefers_another_pad_without_an_accent(self):
+        tempo = [(Fraction(0), 120)]
+        first = window(0, [(180, 1.875)], [[tap(0)]])
+        second = window(1, [(192, 2.0)], [[tap(0)]])
+        for accented in (False, True):
+            with self.subTest(accented=accented):
+                cues = frozenset({Fraction(4)}) if accented else frozenset()
+                timed, report = arrange(document(first, second), tempo, 0, 4, repeat_accents=cues)
+                previous, following = timed.chart.notes
+                self.assertEqual(previous.button == following.button, accented)
+                self.assertEqual(report["placed_anchors"], 2)
+
     def test_a_hold_release_cannot_share_its_button_with_a_tap_or_hold(self):
         hold = {"kind": "hold", "ring_offset": 0, "duration_ticks": 768}
         for next_gesture in (tap(0), {**hold, "duration_ticks": 192}):

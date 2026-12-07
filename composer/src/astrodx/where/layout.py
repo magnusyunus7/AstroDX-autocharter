@@ -26,6 +26,7 @@ HAND_BEAM = 4
 MOTIF_VARIATION_LIMIT = 8
 RAPID_TAP_VARIATION_LIMIT = 6
 RAPID_TAP_GAP_SECONDS = 0.16
+QUICK_RETURN_COST = 0.22
 MOTIF_VARIATION_EXTRA_COST = 0.25
 TRIPLET_SLIDE_DURATIONS = (Fraction(1, 6), Fraction(1, 3))
 
@@ -546,6 +547,23 @@ def _place_extra_taps(notes, technique, timing):
     return tuple(result)
 
 
+def _recent_ring_contacts(notes, seconds, timing):
+    if not notes:
+        return set()
+    beat = notes[-1].beat
+    if seconds - timing.audio_seconds(beat) >= RAPID_TAP_GAP_SECONDS:
+        return set()
+    pads = set()
+    for note in reversed(notes):
+        if note.beat != beat:
+            break
+        if isinstance(note, Slide):
+            pads.add(note.start)
+        elif isinstance(note, (Tap, Hold)):
+            pads.add(note.button)
+    return pads
+
+
 def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                        adjustment=None, short=frozenset(), technique=None, repeat_accents=frozenset(),
                        vary_repeats=False, next_anchors=(), relocate_technique_taps=True):
@@ -576,9 +594,13 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
             if not has_pad_conflict(actions):
                 variants.append((notes, actions))
     best = {}
+    first_beat = anchors[0][0]
+    avoid_quick_returns = first_beat not in quiet and first_beat not in repeat_accents
     for state in states:
         carried = _carry(state, anchors[0][1])
         previous = _last_single(state.notes)
+        previous_pads = (_recent_ring_contacts(state.notes, timing.audio_seconds(first_beat), timing)
+                         if avoid_quick_returns else set())
         recent = tap_history(state.notes)
         for notes, actions in variants:
             if carried and has_pad_conflict([*carried, *actions]):
@@ -592,6 +614,11 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
             elif vary_repeats:
                 continue
             variety = _quiet_repeat(previous, notes, quiet)
+            if previous_pads:
+                variety += QUICK_RETURN_COST * sum(
+                    isinstance(note, Tap) and not note.brk and not note.ex and note.button in previous_pads
+                    for note in notes if note.beat == first_beat
+                )
             for cost, hands, schedule in _schedule(actions, state.hands):
                 first_hand, second_hand = hands[0].until, hands[1].until
                 if min(first_hand, second_hand) > next_first or max(first_hand, second_hand) > next_second:
