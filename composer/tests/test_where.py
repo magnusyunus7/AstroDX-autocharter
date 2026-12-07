@@ -662,6 +662,31 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(report["placed_anchors"], 2)
         self.assertIsInstance(timed.chart.notes[0], Slide)
 
+    def test_checked_quick_motif_keeps_normal_tempo_slide_duration_and_follow_up(self):
+        from astrodx.where.layout import motif_window_checker
+
+        tempo = [(Fraction(0), 185)]
+        wide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 4, "shape": "-",
+                "duration_ticks": 48, "wait_ticks": 192}
+        follow_up = [tap(3)]
+        section = window(0, [(0, 0), (72, 90 / 185)], [[wide], follow_up])
+        option = section["selected"]
+        check = motif_window_checker(tempo, 0)
+
+        quiet = [{**row, "phrase": "break"} for row in section["anchors"]]
+        self.assertFalse(check([option], quiet, 48))
+        self.assertEqual(option["gestures_by_anchor"][0], [wide])
+        self.assertTrue(check([option], section["anchors"], 48))
+        self.assertTrue(option["quick_route_adapted"])
+        self.assertEqual(option["gestures_by_anchor"], [[{**wide, "end_ring_offset": 5}], follow_up])
+
+        timed, report = arrange(document(section), tempo, 0, 4)
+        slide, tap_note = timed.chart.notes
+        self.assertIsInstance(slide, Slide)
+        self.assertEqual(slide.paths[0].travel_beats, Fraction(1, 2))
+        self.assertEqual((slide.beat, tap_note.beat), (Fraction(0), Fraction(3, 2)))
+        self.assertEqual(report["placed_anchors"], 2)
+
     def test_checked_motif_can_move_both_paired_slide_landings(self):
         from astrodx.where.layout import motif_window_checker
 

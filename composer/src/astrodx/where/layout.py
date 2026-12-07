@@ -408,20 +408,23 @@ def _notes_fit_two_hands(notes, timing):
     return not has_pad_conflict(actions) and bool(_schedule(actions, EMPTY_HANDS))
 
 
-def _repair_slow_quick_routes(notes, groups, anchors, motif_scale, timing):
+def _repair_wide_quick_routes(notes, groups, anchors, motif_scale, timing, quiet):
     fixes = []
     notes_by_gesture = iter(notes)
     for row, group in enumerate(groups):
         for column, gesture in enumerate(group):
             note = next(notes_by_gesture)
-            if not isinstance(note, Slide) or timing.chart.bpm_at(note.beat) >= 120:
+            if not isinstance(note, Slide) or note.beat in quiet:
                 continue
             path = note.paths[0]
             segment = path.segments[0]
             if (len(path.segments) != 1 or segment.shape == "V" or path.travel_beats > QUICK_SLIDE
                     or _ordinary_slide_span(note.start, segment) <= 3):
                 continue
-            endings = _nearby_slide_endings(note, timing, (-1, 1, -2, 2, -3, 3))
+            shifts = (-1, 1, -2, 2)
+            if timing.chart.bpm_at(note.beat) < 120:
+                shifts += (-3, 3)
+            endings = _nearby_slide_endings(note, timing, shifts)
             choices = [(row, column, {**gesture, "end_ring_offset": end - 1}) for end in islice(endings, 2)]
             if choices:
                 fixes.append(choices)
@@ -476,7 +479,9 @@ def motif_window_checker(tempo, first, motif_scale=GRID):
                 continue
             playable = _notes_fit_two_hands(notes, timing)
             if not playable:
-                repaired = _repair_slow_quick_routes(notes, motif["gestures_by_anchor"], moments, motif_scale, timing)
+                repaired = _repair_wide_quick_routes(
+                    notes, motif["gestures_by_anchor"], moments, motif_scale, timing, quiet,
+                )
                 if repaired is not None:
                     motif["gestures_by_anchor"] = repaired
                     motif["quick_route_adapted"] = True
