@@ -33,6 +33,8 @@ export const api = {
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
   exportUrl: (id) => `/api/projects/${id}/export.adx`,
   generationReportUrl: (id) => `/api/projects/${id}/generation-report`,
+  generationFeedback: async (id) =>
+    (await req("GET", `/api/projects/${id}/generation-feedback`)).json(),
   saveGenerationFeedback: async (id, body) =>
     (await req("POST", `/api/projects/${id}/generation-feedback`, body)).json(),
   importTiming: async (id, file, slot) => {

@@ -70,7 +70,8 @@ and Master charts calibrates how much the pacing changes between levels.
 Lower-density breaks and manual density overrides keep their reference pacing.
 The web app shows a warning when the requested level is outside the timing
 model's training range. It stores a generation trace and timestamped playtest
-notes in each local project folder.
+notes in each local project folder. Open **Playtest notes** after saving
+a note to see which draft it refers to and jump to its timestamp after a reroll.
 
 ## Tempo changes and custom density
 

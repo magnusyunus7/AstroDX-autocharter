@@ -17,6 +17,7 @@ export class GeneratePanel {
     this.result = null;
     this.seed = null;
     this.densityRanges = [];
+    this.feedback = [];
     this.showNotes = true;
     this.hitSounds = false;
     this.hitVolume = 0.5;
@@ -53,6 +54,13 @@ export class GeneratePanel {
     $("g-slide-patterns").checked = false;
     $("g-review-note").value = "";
     $("g-review-status").textContent = "";
+    $("g-review-save").disabled = false;
+    this.feedbackSave = null;
+    this.feedbackAudioReady = false;
+    this.feedback = [];
+    $("g-feedback").open = false;
+    this._renderFeedback("");
+    this._loadFeedback();
     try {
       const last = await api.lastGenerated(project.id);        // null: nothing generated yet
       if (last && this.project === project) {
@@ -66,10 +74,16 @@ export class GeneratePanel {
         $("g-festival").checked = !!last.festival;
         $("g-slide-patterns").checked = !!last.slide_patterns;
         this._summary();
+        this._renderFeedback();
       }
     } catch (e) { console.warn(e); }
     this.sync();
     this.tl.draw();
+  }
+
+  audioReady() {
+    this.feedbackAudioReady = true;
+    this._renderFeedback();
   }
 
   useConfirmedTiming(project) {
@@ -79,6 +93,7 @@ export class GeneratePanel {
       this.result = null;
       this.seed = null;
       $("g-review-status").textContent = "";
+      this._renderFeedback();
       this._info("Timing changed. Generate a new chart.");
       this._cancel();
       this.tl.draw();
@@ -154,6 +169,7 @@ export class GeneratePanel {
       if (JSON.stringify(this.densityRanges) === JSON.stringify(density_ranges)) this._renderDensityRanges();
       $("g-review-status").textContent = "";
       this._summary();
+      this._renderFeedback();
     } catch (e) {
       if (this.project?.id === p.id) this._info("Generation failed: " + e.message, "bad-text");
     } finally {
@@ -163,6 +179,48 @@ export class GeneratePanel {
         this.tl.draw();
       }
     }
+  }
+
+  async _loadFeedback() {
+    const request = {};
+    this.feedbackRequest = request;
+    try {
+      const notes = await api.generationFeedback(this.project.id);
+      if (this.feedbackRequest !== request) return;
+      this.feedback = notes;
+      this._renderFeedback("");
+    } catch (error) {
+      if (this.feedbackRequest === request) this._renderFeedback("Could not load playtest notes. " + error.message);
+    }
+  }
+
+  _renderFeedback(message = $("g-feedback-status").textContent) {
+    $("g-feedback").hidden = !this.feedback.length && !message;
+    $("g-feedback-status").textContent = message;
+    const current = this.result?.draft_id;
+    const rows = this.feedback.map((entry) => {
+      const row = document.createElement("li");
+      const jump = document.createElement("button");
+      jump.type = "button";
+      jump.className = "small-btn";
+      jump.disabled = !this.feedbackAudioReady;
+      jump.textContent = fmtTime(entry.seconds);
+      jump.setAttribute("aria-label", "Jump to " + jump.textContent);
+      jump.onclick = () => {
+        this.tl.centerOn(entry.seconds);
+        this.player.seek(entry.seconds);
+      };
+      const draft = document.createElement("span");
+      draft.className = "small hint";
+      const slot = { 4: "Expert", 5: "Master", 6: "Re:Master" }[entry.slot] ?? "Slot " + entry.slot;
+      draft.textContent = ` · Lv ${entry.level} ${slot} · Seed ${entry.seed} · Draft ${entry.draft_id.slice(0, 8)}` +
+        (entry.draft_id === current ? " · Current draft" : "");
+      const note = document.createElement("p");
+      note.textContent = entry.note;
+      row.append(jump, draft, note);
+      return row;
+    });
+    $("g-feedback-list").replaceChildren(...rows);
   }
 
   async saveFeedback() {
@@ -177,17 +235,19 @@ export class GeneratePanel {
     const project = this.project;
     const draft_id = this.result.draft_id;
     const seconds = Math.max(0, Math.min(project.duration, this.player.time || 0));
+    const request = {};
+    this.feedbackSave = request;
     button.disabled = true;
     try {
       const saved = await api.saveGenerationFeedback(project.id, { draft_id, seconds, note });
-      if (this.project?.id === project.id) {
-        if (input.value.trim() === note) input.value = "";
-        status.textContent = "Saved at " + fmtTime(saved.seconds);
-      }
+      if (this.feedbackSave !== request) return;
+      if (input.value.trim() === note && this.result?.draft_id === draft_id) input.value = "";
+      status.textContent = "Saved at " + fmtTime(saved.seconds);
+      this._loadFeedback();
     } catch (e) {
-      if (this.project?.id === project.id) status.textContent = e.message;
+      if (this.feedbackSave === request) status.textContent = e.message;
     } finally {
-      button.disabled = false;
+      if (this.feedbackSave === request) button.disabled = false;
     }
   }
 

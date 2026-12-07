@@ -109,6 +109,7 @@ export async function showProject(id) {
   }
   updateTime();
   timeline.draw();
+  gen.audioReady();
 }
 
 export function leaveProject() {

@@ -12,7 +12,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
 
 from backend import config, storage
@@ -43,8 +43,14 @@ class GenerateIn(BaseModel):
 
 class FeedbackIn(BaseModel):
     draft_id: str
-    seconds: float = Field(ge=0)
+    seconds: float = Field(ge=0, allow_inf_nan=False)
     note: str = Field(min_length=1, max_length=1000)
+
+
+class SavedFeedback(FeedbackIn):
+    seed: int
+    slot: int
+    level: str
 
 
 def _gen_path(pid: str) -> Path:
@@ -157,6 +163,29 @@ def generation_report(pid: str):
     return result["trace"]
 
 
+def _feedback_path(pid: str) -> Path:
+    return storage.project_dir(pid) / "generation-feedback.jsonl"
+
+
+@router.get("/projects/{pid}/generation-feedback")
+def list_generation_feedback(pid: str) -> list[SavedFeedback]:
+    get_project_or_404(pid)
+    try:
+        lines = _feedback_path(pid).read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return []
+    notes = []
+    for line in reversed(lines):
+        if not line:
+            continue
+        try:
+            notes.append(SavedFeedback.model_validate_json(line))
+        except ValidationError:
+            # An interrupted append can leave an incomplete record.
+            continue
+    return notes
+
+
 @router.post("/projects/{pid}/generation-feedback")
 def generation_feedback(pid: str, body: FeedbackIn):
     project = get_project_or_404(pid)
@@ -168,8 +197,13 @@ def generation_feedback(pid: str, body: FeedbackIn):
         raise HTTPException(400, "enter a note and a timestamp inside the song")
     data = {"draft_id": body.draft_id, "seconds": round(body.seconds, 3), "note": note,
             "seed": result["seed"], "slot": result["slot"], "level": result["level"]}
-    with (storage.project_dir(pid) / "generation-feedback.jsonl").open("a", encoding="utf-8") as out:
-        out.write(json.dumps(data, ensure_ascii=False) + "\n")
+    line = (json.dumps(data, ensure_ascii=False) + "\n").encode("utf-8")
+    with _feedback_path(pid).open("a+b") as out:
+        if out.tell():
+            out.seek(-1, os.SEEK_END)
+            if out.read(1) != b"\n":
+                line = b"\n" + line
+        out.write(line)
     return data
 
 

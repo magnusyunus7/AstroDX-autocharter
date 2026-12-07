@@ -275,10 +275,12 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     assert client.get(f"/api/projects/{pid}/generated").json() == current
     assert client.get(f"/api/projects/{pid}/generation-report").json() == draft.trace
     feedback = f"/api/projects/{pid}/generation-feedback"
+    assert client.get(feedback).json() == []
     assert client.post(feedback, json={"draft_id": "old", "seconds": 1, "note": "Test"}).status_code == 409
-    assert client.post(feedback, json={"draft_id": current["draft_id"], "seconds": 1,
-                                      "note": "Drop lands"}).status_code == 200
-    assert "Drop lands" in (storage.project_dir(pid) / "generation-feedback.jsonl").read_text(encoding="utf-8")
+    first_note = client.post(feedback, json={"draft_id": current["draft_id"], "seconds": 1,
+                                             "note": "Drop lands \u2028 good accent"})
+    assert first_note.status_code == 200
+    assert client.get(feedback).json() == [first_note.json()]
     downloaded = client.get(f"/api/projects/{pid}/export.adx")
     assert downloaded.status_code == 200
     assert "Preview%20test.adx" in downloaded.headers["content-disposition"]
@@ -299,3 +301,20 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     assert stale.status_code == 409 and "timing changed" in stale.json()["detail"]
     assert client.put(f"/api/projects/{pid}/timing", json=timing).status_code == 200
     assert client.get(f"/api/projects/{pid}/generated").json() == current
+
+    rerolled = client.post(route, json={**request, "seed": 1}).json()
+    assert rerolled["draft_id"] != current["draft_id"]
+    second_note = client.post(feedback, json={"draft_id": rerolled["draft_id"], "seconds": 1.5,
+                                              "note": "Try this version"})
+    assert second_note.status_code == 200
+    history = storage.project_dir(pid) / "generation-feedback.jsonl"
+    with history.open("ab") as out:
+        out.write(b'{"note":"\xe2')
+    assert client.put(f"/api/projects/{pid}/timing", json={**timing, "first": 0.125}).status_code == 200
+    assert client.get(f"/api/projects/{pid}/generated").json() is None
+    assert client.get(feedback).json() == [second_note.json(), first_note.json()]
+    assert client.put(f"/api/projects/{pid}/timing", json=timing).status_code == 200
+    recovered = client.post(feedback, json={"draft_id": rerolled["draft_id"], "seconds": 2,
+                                             "note": "Saved after recovery"})
+    assert recovered.status_code == 200
+    assert client.get(feedback).json() == [recovered.json(), second_note.json(), first_note.json()]
