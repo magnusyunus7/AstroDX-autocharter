@@ -20,6 +20,7 @@ LEVEL_RADIUS = 1.0
 MAX_MEAN_SHIFT = 0.20
 MAX_SINGLE_SHIFT = 0.60
 HALF_TIME_BPM = 90
+MOTIF_MMAP_BYTES = 512 * 1024 * 1024
 
 
 class Retrieval:
@@ -222,6 +223,8 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
     tempo_beats = [beat for beat, _ in tempo]
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
+        # Reuse the OS file cache while scanning large read-only motif libraries.
+        connection.execute(f"PRAGMA mmap_size = {MOTIF_MMAP_BYTES}")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version not in (1, 2, 3, 4, LIBRARY_VERSION):
             raise ValueError("unsupported motif library version")
