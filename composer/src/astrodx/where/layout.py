@@ -798,13 +798,18 @@ def _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet):
 
 def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                         slide_support, repeat_accents, next_anchors):
-    if len(anchors) < 3 or any(gesture["kind"] == "slide" for group in groups for gesture in group):
+    if len(anchors) < 3:
         return []
+    spacing = 1.55
     last_slide = next((timing.audio_seconds(note.beat) for note in reversed(states[0].notes)
                        if isinstance(note, Slide)), -float("inf"))
+    slide_heads = [seconds for (_, seconds), group in zip(anchors, groups, strict=True)
+                   if any(gesture["kind"] == "slide" for gesture in group)]
     accents = []
     for index, ((beat, seconds), group) in enumerate(zip(anchors, groups, strict=True)):
-        if beat in quiet or seconds - last_slide < 2.35 or len(group) != 1 or group[0]["kind"] != "tap":
+        if beat in quiet or len(group) != 1 or group[0]["kind"] != "tap":
+            continue
+        if seconds - last_slide < spacing or any(abs(seconds - head) < spacing for head in slide_heads):
             continue
         bpm = timing.chart.bpm_at(beat)
         duration = slide_duration(QUICK_SLIDE, bpm)

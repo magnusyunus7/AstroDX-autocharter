@@ -441,6 +441,21 @@ class ArrangementTests(unittest.TestCase):
                     self.assertEqual(notes[0].paths[0].travel_beats, Fraction(1, 2))
                     self.assertEqual(notes[0].paths[0].segments[0].shape, "-")
 
+    def test_accent_slide_can_share_a_window_with_a_spaced_motif_slide(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 3, "shape": "-",
+                 "duration_ticks": 96, "wait_ticks": 192}
+        anchors = [(0, 0), (96, 1.0), (192, 2.0), (312, 3.25)]
+        section = window(0, anchors, [[slide], [tap(6)], [tap(2)], [tap(0), tap(4)]], span=2)
+        for accent, expected in ((2, {0}), (4, {0, 4})):
+            with self.subTest(accent=accent):
+                timed, report = arrange(
+                    document(section), [(Fraction(0), 120)], 0, 5,
+                    slide_support=lambda beat, *_: float(beat == accent),
+                )
+                self.assertEqual({note.beat for note in timed.chart.notes if isinstance(note, Slide)}, expected)
+                self.assertEqual(sum(note.beat == Fraction(13, 2) for note in timed.chart.notes), 2)
+                self.assertEqual(report["placed_anchors"], len(anchors))
+
     def test_a_slide_pair_cannot_leave_both_hands_unavailable_at_the_next_bar(self):
         left = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
                 "duration_ticks": 96, "wait_ticks": 192}
