@@ -46,6 +46,22 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(sum(note.beat == 1 for note in timed.chart.notes), 2)
         self.assertEqual(report["simplified_contacts"], 1)
 
+    def test_fast_master_window_varies_a_uniform_touch_fallback(self):
+        anchors = [(48 * i, 0.2 * i) for i in range(8)]
+        primary = [[{"kind": "hold", "ring_offset": i, "duration_ticks": 1728}] for i in range(8)]
+        backup = [[{"kind": "touch", "ring_offset": 0, "sensor_group": "C"}] for _ in anchors]
+        for level, phase, mixed in ((13.5, "active", True), (12.5, "active", False), (13.5, "break", False)):
+            with self.subTest(level=level, phase=phase):
+                section = window(0, anchors, primary, span=2)
+                section["fallbacks"] = [{"gestures_by_anchor": backup}]
+                section["phrase_by_anchor"] = [phase] * len(anchors)
+                plan = {**document(section), "level": level}
+                timed, report = arrange(plan, [(Fraction(0), 300)], 0, 2)
+                self.assertEqual([note.beat for note in timed.chart.notes], list(range(8)))
+                self.assertEqual(report["note_types"], {"touch": 4, "tap": 4} if mixed else {"touch": 8})
+                reason = "mixed_stationary_backup" if mixed else "alternate_motif"
+                self.assertEqual(report["adjustments"], [{"bar": 0, "reason": reason}])
+
     def test_slow_accent_pair_keeps_the_head_and_leaves_a_rest_transition_untouched(self):
         tempo = [(Fraction(0), 60)]
         lead = window(0, [(168, 3.5)], [[tap(1)]])

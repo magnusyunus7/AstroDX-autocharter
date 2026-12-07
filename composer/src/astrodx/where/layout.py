@@ -717,6 +717,21 @@ def _stationary_contact(group):
     return [contact] if contact is not None else [{"kind": "tap", "ring_offset": group[0]["ring_offset"]}]
 
 
+def _mixed_stationary_backup(primary, alternate):
+    """Keep the rhythm of a nearly uniform fallback while adding ring movement."""
+    counts = Counter(row[0]["kind"] for row in alternate if len(row) == 1)
+    if max(counts["touch"], counts["hold"]) < len(alternate) - 1:
+        return None
+    mixed = list(alternate)
+    for index in range(1, len(mixed), 2):
+        row = mixed[index]
+        if len(row) == 1 and row[0]["kind"] in {"touch", "hold"} and not row[0].get("flags"):
+            gesture = row[0]
+            lane = primary[index][0]["ring_offset"] if gesture.get("sensor_group") == "C" else gesture["ring_offset"]
+            mixed[index] = [{"kind": "tap", "ring_offset": lane}]
+    return mixed if mixed != alternate else None
+
+
 def _partial_motif(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                    repeat_accents, next_anchors):
     """Salvage independently reachable parts of a motif before a full fallback."""
@@ -1361,7 +1376,18 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                     partial = ((item, "one_slide_to_tap") for item in islice(conversions, 6))
                 alternatives = chain(full_slide_backups, ((repair, "rerouted_slide") for repair in islice(repairs, 6)),
                                      partial, fewer_slide_backups, other_backups)
+            fast_active = (plan.get("level", 0) >= 13.5 and not quiet and count >= 6
+                           and anchors[-1][1] - anchors[0][1] <= 0.28 * (count - 1))
             for alternate, reason in alternatives:
+                mixed = _mixed_stationary_backup(groups, alternate) if fast_active else None
+                if mixed is not None:
+                    choices = _layout_candidates(
+                        states, anchors, mixed, timing, motif_scale, boundary, bar, quiet,
+                        "mixed_stationary_backup", repeat_accents=repeat_accents, next_anchors=next_anchors,
+                    )
+                    if choices:
+                        accent_groups, accent_adjustment = mixed, "mixed_stationary_backup"
+                        break
                 choices = _layout_candidates(states, anchors, alternate, timing, motif_scale, boundary,
                                              bar, quiet, reason, repeat_accents=repeat_accents, next_anchors=next_anchors)
                 if choices:
