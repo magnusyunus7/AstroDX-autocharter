@@ -46,7 +46,7 @@ class SlideAccents:
         return min(1.0, (attack - 0.65) / 0.75) * min(1.0, max(0.0, sustain - 0.45) / 0.4)
 
     def score(self, beat, seconds, wait_beats, travel_beats):
-        """Prefer a clear attack followed by an audible body at this tempo."""
+        """Favor audible launches and bodies, with extra support for an accented landing."""
         attack = _local_peak(self.frames, self.onset, seconds) / self.onset_reference
         if attack <= 1.0:
             return 0.0
@@ -61,7 +61,10 @@ class SlideAccents:
         sustain = float(np.quantile(self.rms[left:right], 0.25)) / self.energy_reference
         if sustain <= 0.45:
             return 0.0
-        return min(1.0, (attack - 1.0) / 1.3) * min(1.0, (sustain - 0.45) / 0.35)
+        support = min(1.0, (attack - 1.0) / 1.3) * min(1.0, (sustain - 0.45) / 0.35)
+        landing = _local_peak(self.frames, self.onset, end) / self.onset_reference
+        landing_support = min(1.0, max(0.0, (landing - 1.25) / 1.25))
+        return min(1.0, support * (1 + 0.30 * landing_support))
 
 
 class BreakAccents:

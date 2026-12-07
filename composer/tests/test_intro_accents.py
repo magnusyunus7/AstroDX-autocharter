@@ -47,6 +47,16 @@ class OpeningAndAccentTests(unittest.TestCase):
         self.assertGreater(accents.score(6, 2.0, 1.0, 0.5), 0.9)
         self.assertEqual(accents.score(3, 1.5, 1.0, 0.5), 0.0)
 
+    def test_slide_accent_prefers_a_landing_on_a_clear_attack(self):
+        frames = np.arange(400) / 100
+        onset = np.full(400, 0.10)
+        onset[50] = onset[150] = 0.20
+        onset[225] = 0.22
+        accents = SlideAccents(frames, onset, np.ones(400), [(Fraction(0), 120)])
+
+        self.assertGreater(accents.score(3, 1.5, 1.0, 0.5), accents.score(1, 0.5, 1.0, 0.5))
+        self.assertEqual(accents.score(7, 3.5, 1.0, 0.5), 0.0)
+
     def test_hold_needs_audible_energy_after_the_attack(self):
         frames = np.arange(400) / 100
         onset = np.full(400, 0.05)
