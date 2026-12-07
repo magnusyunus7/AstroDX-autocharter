@@ -8,6 +8,7 @@ import re
 import sqlite3
 import tempfile
 import uuid
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Literal
 
@@ -92,6 +93,16 @@ def _save_json(destination: Path, record: dict):
         os.replace(path, destination)
     finally:
         path.unlink(missing_ok=True)
+
+
+@router.get("/generation-setup")
+def generation_setup() -> dict[str, bool]:
+    return {
+        "composer_installed": find_spec("astrodx") is not None,
+        "motif_library": config.MOTIF_LIBRARY.is_file(),
+        "festival_library": config.FESTIVAL_LIBRARY.is_file(),
+        "trained_timing": config.COMPOSER_MODEL.is_file(),
+    }
 
 
 @router.post("/projects/{pid}/generate")

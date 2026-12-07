@@ -188,6 +188,29 @@ def test_suggest_tempo_changes_preserves_saved_timing(client, mp3, monkeypatch):
     assert client.get(route).json()["timing"] == saved
 
 
+def test_generation_setup_reports_optional_files_independently(client, tmp_path, monkeypatch):
+    from backend.api import generate
+
+    model = tmp_path / "trained.json"
+    motifs = tmp_path / "motifs.sqlite3"
+    festival = tmp_path / "festival.sqlite3"
+    monkeypatch.setattr(generate, "find_spec", lambda _: object())
+    monkeypatch.setattr(config, "COMPOSER_MODEL", model)
+    monkeypatch.setattr(config, "MOTIF_LIBRARY", motifs)
+    monkeypatch.setattr(config, "FESTIVAL_LIBRARY", festival)
+    route = "/api/generation-setup"
+
+    motifs.touch()
+    assert client.get(route).json() == {
+        "composer_installed": True, "motif_library": True, "festival_library": False, "trained_timing": False,
+    }
+    model.touch()
+    festival.touch()
+    assert client.get(route).json() == {
+        "composer_installed": True, "motif_library": True, "festival_library": True, "trained_timing": True,
+    }
+
+
 def test_generate_trained_without_model(client, tmp_path, monkeypatch):
     """An explicit trained request needs a model even when other modes are available."""
     monkeypatch.setattr(config, "COMPOSER_MODEL", tmp_path / "missing-model.json")

@@ -18,6 +18,7 @@ export class GeneratePanel {
     this.seed = null;
     this.densityRanges = [];
     this.feedback = [];
+    this.setup = null;
     this.showNotes = true;
     this.hitSounds = false;
     this.hitVolume = 0.5;
@@ -30,6 +31,8 @@ export class GeneratePanel {
     $("g-generate").onclick = () => this.generate();
     $("g-reroll").onclick = () => this.generate({ reroll: true });
     $("g-review-save").onclick = () => this.saveFeedback();
+    $("g-timing-method").onchange = () => this._showSetup();
+    $("g-festival").onchange = () => this._showSetup();
     $("g-pacing-form").onsubmit = (event) => { event.preventDefault(); this.addDensityRange(); };
     for (const button of document.querySelectorAll("[data-pacing-playhead]")) {
       button.onclick = () => {
@@ -61,6 +64,8 @@ export class GeneratePanel {
     $("g-feedback").open = false;
     this._renderFeedback("");
     this._loadFeedback();
+    this._showSetup();
+    this._loadSetup();
     try {
       const last = await api.lastGenerated(project.id);        // null: nothing generated yet
       if (last && this.project === project) {
@@ -75,10 +80,39 @@ export class GeneratePanel {
         $("g-slide-patterns").checked = !!last.slide_patterns;
         this._summary();
         this._renderFeedback();
+        this._showSetup();
       }
     } catch (e) { console.warn(e); }
     this.sync();
     this.tl.draw();
+  }
+
+  async _loadSetup() {
+    try {
+      this.setup = await api.generationSetup();
+      this._showSetup();
+    } catch (error) {
+      console.warn(error);
+    }
+  }
+
+  _showSetup() {
+    const setup = this.setup;
+    const festival = $("g-festival").checked;
+    const method = $("g-timing-method").value;
+    let message = "";
+    if (setup && !setup.composer_installed) {
+      message = "Install the composer with python -m pip install -r requirements.txt from the repository root.";
+    } else if (setup && festival && !setup.festival_library) {
+      message = "Build the Festival slide motif library before using Festival slides.";
+    } else if (setup && !festival && !setup.motif_library) {
+      message = "Build the motif library using the instructions in the README before generating.";
+    } else if (setup && method === "trained" && !setup.trained_timing) {
+      message = "Choose Automatic or Audio rules to generate without a trained timing model.";
+    }
+    const status = $("g-setup");
+    status.textContent = message;
+    status.hidden = !message;
   }
 
   audioReady() {
@@ -171,7 +205,10 @@ export class GeneratePanel {
       this._summary();
       this._renderFeedback();
     } catch (e) {
-      if (this.project?.id === p.id) this._info("Generation failed: " + e.message, "bad-text");
+      if (this.project?.id === p.id) {
+        this._info("Generation failed: " + e.message, "bad-text");
+        this._loadSetup();
+      }
     } finally {
       if (this.project?.id === p.id) {
         this.sync();

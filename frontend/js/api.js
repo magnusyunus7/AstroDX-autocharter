@@ -30,6 +30,7 @@ export const api = {
   suggestTempoChanges: async (id) =>
     (await req("POST", `/api/projects/${id}/suggest-tempo-changes`)).json(),
   generate: async (id, body) => (await req("POST", `/api/projects/${id}/generate`, body)).json(),
+  generationSetup: async () => (await req("GET", "/api/generation-setup")).json(),
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
   exportUrl: (id) => `/api/projects/${id}/export.adx`,
   reviewedDraftUrl: (id, draftId) => `/api/projects/${id}/reviewed-drafts/${encodeURIComponent(draftId)}/export.adx`,
