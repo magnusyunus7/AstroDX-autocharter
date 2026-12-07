@@ -255,6 +255,21 @@ class WhenTests(unittest.TestCase):
         clear_return = break_density(frames, rms, bass, onset)
         self.assertEqual(clear_return[3800], 1.0)
 
+    def test_long_rest_can_start_after_the_last_clear_attack(self):
+        frames = np.arange(6000) / 100
+        rms = np.ones(len(frames))
+        bass = np.ones(len(frames))
+        onset = np.ones(len(frames))
+        rms[3200:4200] = 0.70
+        bass[3200:4200] = 0.48
+        onset[3050:4200] = 0.70
+        without_onsets = break_density(frames, rms, bass)
+        reduced = break_density(frames, rms, bass, onset)
+        self.assertEqual(without_onsets[3125], 1)
+        self.assertLess(reduced[3125], 0.5)
+        self.assertEqual(reduced[2950], 1)
+        self.assertEqual(reduced[4900], 1)
+
     def test_leading_silence_leaves_room_for_the_first_pickup(self):
         frames = np.arange(500) / 100
         rms = (frames >= 1).astype(float)

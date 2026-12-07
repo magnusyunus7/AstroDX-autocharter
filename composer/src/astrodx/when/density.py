@@ -123,6 +123,12 @@ def break_density(frames, rms, bass, onset=None) -> np.ndarray:
                 and quiet_seconds >= 5 and bass_level < 0.55)
         long_early_rest = (attacks is not None and not deep
                            and quiet_seconds >= 8 and bass_level < 0.45)
+        if deep:
+            # The percussion can fade before bass and overall energy settle.
+            # Keep the last clear attack and thin the lead-in to the rest.
+            earliest = max(0, start - round(2.25 / step))
+            clear = np.flatnonzero(attacks[earliest:start] >= 0.95)
+            start = earliest + int(clear[-1] + 1) if len(clear) else earliest
         floor = DEEP_BREAK_FACTOR if deep else BREAK_FACTOR
         rest_floor = DEEP_BREAK_FACTOR if long_early_rest else floor
         density[start:end] = np.minimum(density[start:end], rest_floor)
