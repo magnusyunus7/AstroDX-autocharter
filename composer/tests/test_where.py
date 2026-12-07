@@ -348,6 +348,22 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(report["simplified_contacts"], 0)
                 self.assertEqual(report["adjustments"], [{"bar": bar, "reason": "alternate_motif"}])
 
+    def test_break_motifs_keep_one_stationary_contact_and_preserve_builds(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2,
+                 "shape": "-", "wait_ticks": 192, "duration_ticks": 96}
+        touch = {"kind": "touch", "ring_offset": 3, "sensor_group": "B"}
+        rest = window(0, [(0, 0), (48, .5)], [[slide, touch], [slide]])
+        rest["phrase_by_anchor"] = ["break", "break"]
+        build = window(1, [(192, 2), (288, 3)], [[slide, tap(4)], [tap(2)]])
+        build["phrase_by_anchor"] = ["pre-drop", "pre-drop"]
+        chart, report = arrange(document(rest, build), [(Fraction(0), 120)], 0, 4)
+        rest_notes = [note for note in chart.chart.notes if note.beat < 4]
+        self.assertEqual([type(note) for note in rest_notes], [Touch, Tap])
+        self.assertEqual([note.beat for note in rest_notes], [Fraction(0), Fraction(1)])
+        self.assertEqual(sum(note.beat == 4 for note in chart.chart.notes), 2)
+        self.assertTrue(any(isinstance(note, Slide) and note.beat == 4 for note in chart.chart.notes))
+        self.assertEqual(report["simplified_contacts"], 0)
+
     def test_quiet_single_taps_use_nearby_pads_without_moving_hits(self):
         moments = [(0, 0), (72, 0.75), (144, 1.5)]
         section = window(0, moments, [[tap(2)], [tap(2)], [tap(2)]])

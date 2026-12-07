@@ -979,6 +979,27 @@ def _place_accent_chord(states, choices, anchors, groups, timing, motif_scale, b
     return []
 
 
+def _lighten_break_motifs(window):
+    """Keep slide gestures out of rests while preserving pre-drop and active patterns."""
+    phases = window.get("phrase_by_anchor", ())
+    if "break" not in phases:
+        return window
+
+    def trim(motif):
+        groups = []
+        for phase, group in zip(phases, motif["gestures_by_anchor"], strict=True):
+            if phase != "break" or all(gesture["kind"] != "slide" for gesture in group):
+                groups.append(group)
+                continue
+            single = next((gesture for gesture in group if gesture["kind"] in {"tap", "touch"}), None)
+            groups.append([single if single is not None else {"kind": "tap", "ring_offset": group[0]["ring_offset"]}])
+        return {**motif, "gestures_by_anchor": groups}
+
+    selected = window.get("selected")
+    return {**window, "selected": trim(selected) if selected is not None else None,
+            "fallbacks": [trim(option) for option in window.get("fallbacks", ())]}
+
+
 def _accented_slide_releases(layout, timing, quiet, cutoff, slide_support, landing_support):
     """Give clear launch and landing cues a short slide without moving either head contact."""
     contacts = Counter(note.beat for note in layout.notes)
@@ -1112,7 +1133,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     minimum_bar = 0
     last_technique = {name: -float("inf") for name in ("continuous", "umiyuri")}
     protected_beats = set()
-    windows = plan["windows"]
+    windows = [_lighten_break_motifs(window) for window in plan["windows"]]
     following = [None] * len(windows)
     next_anchors = ()
     for index in reversed(range(len(windows))):
