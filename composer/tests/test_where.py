@@ -456,6 +456,21 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(report["spaced_rapid_taps"], int(protect == "none"))
                 self.assertEqual(actual[0].button in {note.button for note in actual[1:3]}, protect != "none")
 
+    def test_spaces_two_rapid_returns_without_moving_an_accented_hit(self):
+        anchors = [(i * 24, i * 0.15) for i in range(5)]
+        groups = [[tap(0)], [tap(0), tap(4)], [tap(3)], [tap(3), tap(7)], [tap(5)]]
+        for protect_second in (False, True):
+            with self.subTest(protect_second=protect_second):
+                accents = frozenset({Fraction(3, 2)}) if protect_second else frozenset()
+                timed, report = arrange(document(window(0, anchors, groups)), [(Fraction(0), 200)], 0, 2,
+                                        repeat_accents=accents)
+                beats = [Fraction(i, 2) for i in range(5)]
+                pads = [{note.button for note in timed.chart.notes if note.beat == beat} for beat in beats]
+                self.assertEqual(list(map(len, pads)), [1, 2, 1, 2, 1])
+                self.assertFalse(pads[0] & pads[1])
+                self.assertEqual(bool(pads[2] & pads[3]), protect_second)
+                self.assertEqual(report["spaced_rapid_taps"], 1 if protect_second else 2)
+
     def test_recent_motif_varies_only_an_unprotected_interior_tap(self):
         primary = [[tap(0)], [{**tap(2), "flags": "x"}], [tap(3)], [tap(5)]]
         invalid = [[{"kind": "hold", "ring_offset": 0, "duration_ticks": 1536}], *primary[1:]]

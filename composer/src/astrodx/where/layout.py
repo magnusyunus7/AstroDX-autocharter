@@ -1382,17 +1382,20 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                     accent_groups, choices = alternate, varied
                     break
         if accent_groups is not None and not quiet:
-            variations = _rapid_tap_variations(anchors, accent_groups, repeat_accents, repeat_pair_support)
-            for alternate in islice(variations, RAPID_TAP_VARIATION_LIMIT):
-                spaced = _layout_candidates(
-                    states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,
-                    accent_adjustment or "spaced_rapid_tap", repeat_accents=repeat_accents,
-                    next_anchors=next_anchors,
-                )
-                if (spaced and spaced[0].dropped <= choices[0].dropped
-                        and spaced[0].cost <= choices[0].cost + MOTIF_VARIATION_EXTRA_COST):
-                    accent_groups, choices = alternate, spaced
-                    spaced_rapid_taps += 1
+            for _ in range(2):
+                variations = _rapid_tap_variations(anchors, accent_groups, repeat_accents, repeat_pair_support)
+                for alternate in islice(variations, RAPID_TAP_VARIATION_LIMIT):
+                    spaced = _layout_candidates(
+                        states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,
+                        accent_adjustment or "spaced_rapid_tap", repeat_accents=repeat_accents,
+                        next_anchors=next_anchors,
+                    )
+                    if (spaced and spaced[0].dropped <= choices[0].dropped
+                            and spaced[0].cost <= choices[0].cost + MOTIF_VARIATION_EXTRA_COST):
+                        accent_groups, choices = alternate, spaced
+                        spaced_rapid_taps += 1
+                        break
+                else:
                     break
         if track_movement and accent_groups is not None:
             key = movement_signature(accent_groups)
