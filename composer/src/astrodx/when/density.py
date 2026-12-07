@@ -58,7 +58,7 @@ def _quiet_runs(mask, step, minimum):
     return ((start, end) for start, end in edges.reshape(-1, 2) if (end - start) * step >= minimum)
 
 
-def _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density):
+def _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density, *, long_floor):
     # A short high-energy opener can precede a more melodic intro without
     # sustained silence. Use a wider window for that early contrast.
     opening = _moving_mean(rms, round(1.15 / step))
@@ -72,7 +72,8 @@ def _opening_relaxation(frames, rms, bass, active_energy, active_low, step, dens
     softer = after_lively & (positions < 24) & (opening < 0.94 * active_energy)
     softer &= opening_bass < 0.77 * active_low
     for start, end in _quiet_runs(softer, step, 4.0):
-        density[start:end] = np.minimum(density[start:end], 0.55)
+        floor = long_floor if (end - start) * step >= 8.0 else 0.55
+        density[start:end] = np.minimum(density[start:end], floor)
 
 
 def _drums_return(energy, low, attacks, recovery, earlier, step):
@@ -151,7 +152,9 @@ def break_density(frames, rms, bass, onset=None) -> np.ndarray:
             stop = end + int(np.argmax(strong_return))
         ramp = floor + (1 - floor) * np.arange(stop - end) / ramp_frames
         density[end:stop] = np.minimum(density[end:stop], ramp)
-    _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density)
+    # Keep the reference budget stable outside the softer opening.
+    _opening_relaxation(frames, rms, bass, active_energy, active_low, step, density,
+                        long_floor=0.37 if attacks is not None else 0.55)
     return density
 
 

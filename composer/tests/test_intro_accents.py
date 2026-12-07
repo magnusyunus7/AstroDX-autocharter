@@ -16,9 +16,11 @@ class OpeningAndAccentTests(unittest.TestCase):
         bass = np.ones(len(times))
         rms[600:1900] = 0.82
         bass[600:1900] = 0.73
-        scales = break_density(times, rms, bass)
+        reference = break_density(times, rms, bass)
+        scales = break_density(times, rms, bass, np.ones(len(times)))
         self.assertEqual(scales[400], 1)
-        self.assertLess(scales[1000], 0.65)
+        self.assertEqual(reference[1000], 0.55)
+        self.assertEqual(scales[1000], 0.37)
         self.assertEqual(scales[2200], 1)
 
     def test_repeated_lane_requires_an_attack_standing_out_from_its_surroundings(self):
