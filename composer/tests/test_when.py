@@ -84,11 +84,21 @@ class WhenTests(unittest.TestCase):
         self.assertEqual([m for m in harder["moments"] if not 2.25 <= m["seconds"] < 4.5], rested["moments"])
 
         grid = replace(grid, density_scale=np.where((seconds >= 2.25) & (seconds < 5.5), 0.45, 1.0))
-        reference, harder = (plan(level)["moments"] for level in (13.5, 14))
-        quiet = [[m["beat_tick"] for m in notes if m["phrase"] != "active"] for notes in (reference, harder)]
+        drafts = [plan(level)["moments"] for level in (12.5, 13.5, 14)]
+        quiet = [[m["beat_tick"] for m in notes if m["phrase"] != "active"] for notes in drafts]
         self.assertTrue(quiet[0])
-        self.assertEqual(quiet[0], quiet[1])
-        self.assertGreater(len(harder), len(reference))
+        self.assertEqual(quiet, quiet[:1] * len(quiet))
+        counts = list(map(len, drafts))
+        self.assertLess(counts[0], counts[1])
+        self.assertLess(counts[1], counts[2])
+
+    def test_audio_rule_pacing_remains_increasing_at_intermediate_levels(self):
+        levels = np.arange(10, 15.125, 0.125)
+        multipliers = [difficulty_settings(level, None)[1] for level in levels]
+        self.assertTrue(np.all(np.diff(multipliers) > 0))
+        for level in (11.5, 13.5, 14):
+            self.assertAlmostEqual(difficulty_settings(level, None)[1], 1.1 ** ((level - 13.5) / 0.5))
+        self.assertLess(difficulty_settings(13, None)[1], 1 / 1.1)
 
     def test_reference_cannot_label_one_candidate_twice(self):
         grid = make_grid([0.1, 0.2, 0.3])

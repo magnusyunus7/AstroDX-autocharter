@@ -35,6 +35,10 @@ def difficulty_settings(level, model):
     """Return the timing feature level and the active pacing multiplier."""
     if model is None:
         paced_level = min(15, max(10, level))
+        # Paired Expert and Master charts use a wider step near levels 12–13.
+        # Taper back to the existing pace at 11+ and the 13+ reference level.
+        if 11.5 < paced_level < REFERENCE_LEVEL:
+            paced_level -= min(0.55, 0.58 * (paced_level - 11.5), 1.10 * (REFERENCE_LEVEL - paced_level))
         return REFERENCE_LEVEL, AUDIO_RULE_PACE_STEP ** ((paced_level - REFERENCE_LEVEL) / 0.5)
     if "difficulty_step" not in model:
         return timing_feature_level(level), active_density_multiplier(level)
