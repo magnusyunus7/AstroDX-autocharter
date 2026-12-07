@@ -151,6 +151,40 @@ class LibraryTests(unittest.TestCase):
             self.assertTrue(first["alternatives"][0]["playable_on_its_own"])
             self.assertEqual(first["anchors"] + second["anchors"], plan["moments"])
 
+    def test_adjacent_slide_motifs_add_a_playable_option_without_losing_the_long_motif(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for title, body in (
+                ("Two-bar hold", "1h[4:5],,,,3,,,,"),
+                ("One-bar slide", "1-3[8:1],,,,"),
+            ):
+                folder = root / title
+                folder.mkdir()
+                (folder / "maidata.txt").write_text(
+                    f"&title={title}\n&lv_5=13+\n&inote_5=(120){{4}}{body}\nE\n",
+                    encoding="utf-8",
+                )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Unseen song")
+            plan["bar_budgets"][0]["moments"] = 1
+            plan["bar_budgets"][1]["moments"] = 1
+            plan["moments"] = [{"beat_tick": 0, "seconds": 0.0}, {"beat_tick": 192, "seconds": 2.0}]
+            tempo = [(Fraction(0), 120)]
+            check_window = motif_window_checker(tempo, 0)
+            window, = retrieve(library, plan, tempo=tempo, check_window=check_window)["windows"]
+            self.assertEqual(window["span_bars"], 2)
+            self.assertEqual(window["anchors"], plan["moments"])
+            self.assertEqual(window["alternatives"][0]["family"], "hold")
+            joined, = [motif for motif in window["alternatives"] if motif.get("joined_from")]
+            self.assertTrue(joined["playable_on_its_own"])
+            self.assertEqual(joined["source_pattern_ticks"], [0, BAR_TICKS])
+            self.assertEqual([group[0]["kind"] for group in joined["gestures_by_anchor"]], ["slide", "slide"])
+
+            plan["moments"][1]["phrase"] = "break"
+            data = retrieve(library, plan, tempo=tempo, check_window=check_window)
+            self.assertFalse(any(motif.get("joined_from") for row in data["windows"] for motif in row["alternatives"]))
+
     def test_playable_two_bar_touch_passage_keeps_its_window(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

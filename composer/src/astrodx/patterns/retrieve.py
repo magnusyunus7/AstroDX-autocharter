@@ -6,6 +6,7 @@ import sqlite3
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from fractions import Fraction
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -209,6 +210,49 @@ def _has_playable_touch_passage(motifs):
     ) >= 4 for motif in motifs)
 
 
+def _playable_slide(motif):
+    return motif.get("playable_on_its_own", False) and any(
+        gesture["kind"] == "slide" for group in motif["gestures_by_anchor"] for gesture in group
+    )
+
+
+def _join_slide_options(left, right, offsets, anchors, anchor_scale, check_window):
+    """Join independently playable bars and verify hand movement across their boundary."""
+    special = {"festival-slide", "continuous-slide"}
+    left = [motif for motif in left if motif["family"] not in special and _playable_slide(motif)][:3]
+    right = [motif for motif in right if motif["family"] not in special and _playable_slide(motif)][:3]
+    options = []
+    for first, second in product(left, right):
+        groups = first["gestures_by_anchor"] + second["gestures_by_anchor"]
+        if not fits_window(groups, offsets, 2):
+            continue
+        first_share = len(first["gestures_by_anchor"]) / len(groups)
+        first_source, second_source = first["example_source"], second["example_source"]
+        sources = [first["motif_id"], second["motif_id"]]
+        motif = {
+            "motif_id": f"joined/{sources[0]}/{sources[1]}",
+            "family": "slide",
+            "joined_from": sources,
+            "mean_shift_beats": (first_share * first["mean_shift_beats"]
+                                 + (1 - first_share) * second["mean_shift_beats"]),
+            "max_shift_beats": max(first["max_shift_beats"], second["max_shift_beats"]),
+            "supporting_songs": min(first["supporting_songs"], second["supporting_songs"]),
+            "example_source": {
+                "title": f'{first_source["title"]} + {second_source["title"]}',
+                "level": (first_source["level"] + second_source["level"]) / 2,
+            },
+            "source_pattern_ticks": first["source_pattern_ticks"] + [
+                tick + BAR_TICKS for tick in second["source_pattern_ticks"]
+            ],
+            "gestures_by_anchor": groups,
+        }
+        if check_window([motif], anchors, anchor_scale):
+            options.append(motif)
+            if len(options) == 3:
+                break
+    return options
+
+
 def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=(), check_window=None) -> dict:
     level = float(plan["level"])
     if not math.isfinite(level) or level <= 0:
@@ -284,7 +328,20 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
                         checked = check_window is not None
                         if checked:
                             has_sustain = check_window(longer, next_anchors, input_scale)
-                            if not has_sustain and not _has_playable_touch_passage(longer):
+                            has_touch_passage = _has_playable_touch_passage(longer)
+                            if (level >= 13 and not has_touch_passage and not any(map(_playable_slide, longer))
+                                    and all(anchor.get("phrase", "active") == "active" for anchor in next_anchors)):
+                                left = lookup.find(1, offsets, top)
+                                right_offsets = tuple(offset - BAR_TICKS for offset in combined_offsets[len(anchors):])
+                                right = lookup.find(1, right_offsets, top)
+                                if (left and right and check_window(left, anchors, input_scale)
+                                        and check_window(right, upcoming, input_scale)):
+                                    joined = _join_slide_options(
+                                        left, right, combined_offsets, next_anchors, input_scale, check_window,
+                                    )
+                                    longer.extend(joined)
+                                    has_sustain |= bool(joined)
+                            if not has_sustain and not has_touch_passage:
                                 shorter = lookup.find(1, offsets, top)
                                 if check_window(shorter, anchors, input_scale):
                                     picks = shorter

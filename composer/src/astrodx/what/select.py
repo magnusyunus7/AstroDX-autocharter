@@ -13,6 +13,7 @@ PHRASES = ("break", "pre-drop", "active")
 BEAM_WIDTH = 8
 SLIDE_AUDIO_WEIGHT = 0.55
 MOTIF_ADAPTATION_COST = 1.25
+JOINED_MOTIF_COST = 0.12
 TURN_ACCENT_MIN_GAP = 0.15
 PATTERN_REUSE_COST = 0.17
 
@@ -129,6 +130,8 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     active_tech = counts["active_technique_accents"]
     fit = 3 * motif["mean_shift_beats"] + 0.2 * motif["max_shift_beats"]
     fit += 0.15 * abs(target_level - motif["example_source"]["level"])
+    if motif.get("joined_from"):
+        fit += JOINED_MOTIF_COST
     detail = 0.16 * max(0, 0.12 * active - active_tech) + 0.11 * max(0, active_tech - 0.42 * active)
     cost = fit + detail + 0.60 * counts["crowded_anchors"] + 0.22 * counts["rapid_same_button_hits"]
     cost += 0.35 * counts["overlapping_slide_heads"] + 0.85 * counts["break_technique_accents"]
