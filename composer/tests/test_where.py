@@ -292,6 +292,18 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(report["simplified_contacts"], 0)
                 self.assertEqual(report["adjustments"], [{"bar": bar, "reason": "alternate_motif"}])
 
+    def test_quiet_single_taps_use_nearby_pads_without_moving_hits(self):
+        moments = [(0, 0), (72, 0.75), (144, 1.5)]
+        section = window(0, moments, [[tap(2)], [tap(2)], [tap(2)]])
+        section["phrase_by_anchor"] = ["break"] * len(moments)
+        timed, report = arrange(document(section), [(Fraction(0), 120)], 0, 3)
+        notes = timed.chart.notes
+
+        self.assertEqual([note.beat for note in notes], [Fraction(0), Fraction(3, 2), Fraction(3)])
+        self.assertNotEqual(notes[0].button, notes[1].button)
+        self.assertNotEqual(notes[1].button, notes[2].button)
+        self.assertEqual(report["adjustments"], [{"bar": 0, "reason": "varied_quiet_taps"}])
+
     def test_spaces_an_unaccented_rapid_tap_in_a_chord(self):
         anchors = [(0, 0.0), (24, 0.15), (48, 0.30), (72, 0.45)]
         for protect in ("none", "accent", "flag", "break"):

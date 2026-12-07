@@ -746,6 +746,27 @@ def _tap_variations(anchors, groups, repeat_accents):
                 yield _move_tap(groups, index, 0, lane)
 
 
+def _quiet_tap_variations(anchors, groups, quiet):
+    """Use nearby pads for isolated quiet taps that repeat within a motif."""
+    original = list(groups)
+    for direction in (1, -1):
+        variation = original.copy()
+        previous = None
+        for index, ((beat, seconds), group) in enumerate(zip(anchors, groups, strict=True)):
+            if beat not in quiet or len(group) != 1 or group[0]["kind"] != "tap":
+                previous = None
+                continue
+            tap = group[0]
+            lane = tap["ring_offset"]
+            if (previous == lane and not tap.get("flags")
+                    and seconds - anchors[index - 1][1] >= 0.22):
+                lane = (lane + direction) % 8
+                variation[index] = [{**tap, "ring_offset": lane}]
+            previous = lane
+        if variation != original:
+            yield variation
+
+
 def _rapid_tap_variations(anchors, groups, repeat_accents):
     """Vary a fast return on an unaccented tap without changing its note type or time."""
     for index in range(1, len(anchors) - 1):
@@ -1057,6 +1078,17 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                                              bar, quiet, reason, repeat_accents=repeat_accents, next_anchors=next_anchors)
                 if choices:
                     accent_groups, accent_adjustment = alternate, reason
+                    break
+        if accent_groups is not None and quiet:
+            for alternate in _quiet_tap_variations(anchors, accent_groups, quiet):
+                varied = _layout_candidates(
+                    states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,
+                    accent_adjustment or "varied_quiet_taps", repeat_accents=repeat_accents,
+                    next_anchors=next_anchors,
+                )
+                if (varied and varied[0].dropped <= choices[0].dropped
+                        and varied[0].cost <= choices[0].cost):
+                    accent_groups, choices = alternate, varied
                     break
         if accent_groups is not None and not quiet:
             variations = _rapid_tap_variations(anchors, accent_groups, repeat_accents)
