@@ -7,6 +7,8 @@ slides with straight, curved, and grand V routes, and single-hit touch notes.
 ## Run locally
 
 Install the app and composer into the same Python environment from the repo root.
+Before generating a draft, build the motif library using the command in
+[Local models and pattern data](#local-models-and-pattern-data).
 
 ~~~text
 python -m pip install -r requirements.txt
@@ -22,8 +24,8 @@ range and its active-hit count is within a factor of 1.5 of the audio rules.
 Otherwise it uses audio rules. Choose **Audio rules** to use audio attacks
 and musical subdivisions every time, or **Trained** to explicitly use a
 local model. Both methods use the motif library and confirmed beat grid.
-The CLI and chart benchmark accept `--timing-method audio_rules`. The chart
-benchmark also supports `--timing-method auto`.
+The CLI and chart benchmark accept `--timing-method auto` and
+`--timing-method audio_rules`.
 
 Reroll evaluates another set of candidates. Use Export ADX to play the draft
 in AstroDX. You can save a playtest note at the current playback timestamp.
@@ -104,10 +106,10 @@ of a steady section at least five seconds long. Pick a result to fill the BPM
 field, then enter the chart beat where that tempo starts and choose **Set tempo**.
 
 The command-line pipeline also accepts a Simai tempo map. Run this from the
-composer directory after preparing the local model and library.
+composer directory after preparing the local motif library.
 
 ~~~text
-python -m astrodx.compose track.mp3 --level 13+ --maidata maidata.txt --out reports/Draft.adx --trace reports/Draft.json
+python -m astrodx.compose track.mp3 --level 13+ --maidata maidata.txt --timing-method auto --out reports/Draft.adx --trace reports/Draft.json
 ~~~
 
 In the browser, open **Phrase pacing** to keep a timed break sparse or ramp
