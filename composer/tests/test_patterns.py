@@ -230,6 +230,34 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(choices[-1]["family"], "turn-slide")
             self.assertIn("mid_ring_offset", choices[-1]["gestures_by_anchor"][0][0])
 
+    def test_usable_short_motif_stays_on_one_side_of_a_phrase_or_tempo_boundary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "maidata.txt").write_text(
+                "&title=Reference\n&lv_5=13+\n&inote_5=(120){4}1-4[8:1],,,5,2h[8:1],,,6,1-4[8:1],,,5,2h[8:1],,,6,\nE\n",
+                encoding="utf-8",
+            )
+            library = root / "patterns.db"
+            mine(root, library, 13.5)
+            plan = timing_plan("Unseen song")
+            plan["moments"] = [
+                {"beat_tick": beat * 48, "seconds": beat / 2, "phrase": "active"}
+                for beat in (0, 3, 4, 7, 8, 11, 12, 15)
+            ]
+            plan["bar_budgets"] = [{"bar": bar, "moments": 2} for bar in range(4)]
+            for break_at_boundary, tempos, expected in (
+                (False, [(0, 120)], [2, 2]),
+                (False, [(0, 120), (4, 120)], [2, 2]),
+                (False, [(0, 120), (4, 150)], [1, 1, 2]),
+                (True, [(0, 120)], [1, 1, 2]),
+            ):
+                with self.subTest(quiet=break_at_boundary, tempos=tempos):
+                    for anchor in plan["moments"][2:4]:
+                        anchor["phrase"] = "break" if break_at_boundary else "active"
+                    windows = retrieve(library, plan, tempo=tempos)["windows"]
+                    self.assertEqual([window["span_bars"] for window in windows], expected)
+                    self.assertEqual([anchor for window in windows for anchor in window["anchors"]], plan["moments"])
+
     def test_slow_bar_can_borrow_two_donor_bars_without_moving_anchors(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

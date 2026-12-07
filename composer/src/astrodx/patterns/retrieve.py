@@ -221,6 +221,10 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
     windows, counts, selected_families = [], Counter(), Counter()
     starts = sorted(bars)
     tempo_beats = [beat for beat, _ in tempo]
+    tempo_switch_ticks = [
+        beat * input_scale for (_, previous), (beat, bpm) in zip(tempo, tempo[1:])
+        if not math.isclose(previous, bpm, rel_tol=1e-6)
+    ]
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         # Reuse the OS file cache while scanning large read-only motif libraries.
@@ -232,13 +236,14 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
             raise ValueError("festival slides require rebuilding the motif library")
         lookup = Retrieval(connection, level, [str(plan.get("source", "")), *excluded], festival)
         i = 0
+        queued = None
         while i < len(starts):
             bar = starts[i]
             anchors = bars[bar]
-            picks = []
+            picks, queued = queued or [], None
             span = 1
-            checked = False
-            if anchors:
+            checked = bool(picks) and check_window is not None
+            if anchors and not picks:
                 offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
                                 for x in anchors)
                 tempo_index = bisect_right(tempo_beats, bar * 4) - 1
@@ -249,11 +254,33 @@ def retrieve(database: Path, plan: dict, excluded=(), top: int = 3, *, festival=
                         remaining = top - len(faster)
                         picks = (lookup.find(1, offsets, remaining) if remaining else []) + faster
                 if not picks and i + 1 < len(starts) and starts[i + 1] == bar + 1 and bars[bar + 1]:
-                    next_anchors = anchors + bars[bar + 1]
+                    upcoming = bars[bar + 1]
+                    left_active = anchors[-1].get("phrase", "active") == "active"
+                    right_active = upcoming[0].get("phrase", "active") == "active"
+                    separates_tempos = any(
+                        anchors[-1]["beat_tick"] < tick <= upcoming[0]["beat_tick"]
+                        for tick in tempo_switch_ticks
+                    )
+                    next_anchors = anchors + upcoming
                     combined_offsets = tuple(round(Fraction(x["beat_tick"] - bar * 4 * input_scale, input_scale) * GRID)
                                              for x in next_anchors)
                     longer = lookup.find(2, combined_offsets, top)
-                    if longer:
+                    if longer and (left_active != right_active or separates_tempos):
+                        left = lookup.find(1, offsets, top)
+                        right_offsets = tuple(offset - BAR_TICKS for offset in combined_offsets[len(anchors):])
+                        right = lookup.find(1, right_offsets, top)
+                        if left and right:
+                            if check_window is not None:
+                                check_window(left, anchors, input_scale)
+                                check_window(right, upcoming, input_scale)
+                            if check_window is None or all(
+                                any(motif.get("playable_on_its_own", False) for motif in side) for side in (left, right)
+                            ):
+                                # Split this pair in place so later two-bar
+                                # windows keep their original alignment.
+                                picks, queued = left, right
+                                checked = check_window is not None
+                    if longer and not picks:
                         checked = check_window is not None
                         if checked:
                             has_sustain = check_window(longer, next_anchors, input_scale)
