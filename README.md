@@ -88,8 +88,10 @@ when available. The waveform and metronome use the tempo map. Review the
 alignment and click **Confirm timing** before generating.
 
 Use **Find tempo changes** to look for sustained changes in beat rate across
-the song. Pick a result to highlight its review range in the waveform and
-overview and fill the BPM field. **Range start** and **Range end** jump to
+the song. The scan narrows a review range when nearby attacks agree with the
+old beat grid before the change and the new grid afterwards. Pick a result to
+highlight its range in the waveform and overview and fill the BPM field.
+**Range start** and **Range end** jump to
 either edge. Listen for the transition, enter its chart beat, and choose
 **Set tempo**.
 Brief changes and changes between equivalent beat rates can be missed.

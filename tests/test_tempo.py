@@ -65,7 +65,17 @@ def test_suggest_sustained_tempo_changes():
     changes = tempo.suggest_changes(song, sr)
     assert [(change.before_bpm, change.after_bpm) for change in changes] == [(120, 157), (157, 168)]
     for index, change in enumerate(changes, 1):
-        assert change.start <= index * section_seconds <= change.end
+        first_beat = index * section_seconds + 0.3
+        assert change.start <= index * section_seconds < first_beat <= change.end
+        assert change.end - change.start <= 3
+
+
+def test_unclear_transition_keeps_the_wide_review_range():
+    import numpy as np
+
+    silent = np.zeros(6000)
+    change = tempo.TempoChangeSuggestion(20, 30, 120, 157)
+    assert tempo._refine_change_range(change, silent, silent, 100) == change
 
 
 def test_octave_chain_rule():

@@ -17,11 +17,12 @@ Steps
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 from statistics import median_low
 
 import numpy as np
+from scipy.signal import find_peaks
 
 VERSION = 5               # bump when results change, so cached detections are redone
 HOP = 64                  # analysis hop (samples) -> 2.9 ms at 22050 Hz
@@ -258,12 +259,68 @@ def suggest_changes(y: np.ndarray, sr: int) -> list[TempoChangeSuggestion]:
         if any(abs(ratio / equivalent - 1) < 0.008 for equivalent in (1, 4 / 3, 3 / 2, 2, 8 / 3, 3, 4)):
             continue
         if favors(before[-2][0], left_bpm, right_bpm) and favors(after[1][0], right_bpm, left_bpm):
-            suggestions.append(TempoChangeSuggestion(
+            change = TempoChangeSuggestion(
                 left_end + window / 2 - step / 2,
                 right_start + window / 2 + step / 2,
                 left_bpm, right_bpm,
-            ))
+            )
+            suggestions.append(_refine_change_range(change, body, low, fps))
     return suggestions
+
+
+def _beat_grid_fit(times, curve, fps, period, frames):
+    phase = frames.start / fps + _beat_phase(curve[frames], fps, period)
+    steps = 2 * (times - phase) / period
+    nearest = np.round(steps)
+    error = (steps - nearest) * period / 2
+    # An offbeat attack can belong to the same grid with weaker evidence.
+    return np.exp(-0.5 * (error / 0.026) ** 2) * (1 - 0.35 * (nearest % 2))
+
+
+def _refine_change_range(change, body, low, fps):
+    # Estimate independent phases in the steady passages outside the review range.
+    start, end = change.start, change.end
+    before = slice(max(0, round((start - 9) * fps)), round(start * fps))
+    after = slice(round(end * fps), min(len(body), round((end + 9) * fps)))
+    if min(before.stop - before.start, after.stop - after.start) < 5 * fps:
+        return change
+
+    old_period, new_period = 60 / change.before_bpm, 60 / change.after_bpm
+    left, right = max(0, round((start - 2) * fps)), round((end + 2) * fps)
+    evidence = []
+    for curve in (body, low):
+        local = curve[left:right]
+        floor = np.quantile(local, 0.88)
+        if floor <= 0:
+            continue
+        peaks, properties = find_peaks(local, height=floor, distance=max(1, round(0.065 * fps)))
+        times = (left + peaks) / fps
+        old_fit = _beat_grid_fit(times, curve, fps, old_period, before)
+        new_fit = _beat_grid_fit(times, curve, fps, new_period, after)
+        weights = np.minimum(2, properties["peak_heights"] / floor)
+        evidence.extend(zip(times, weights * (old_fit - new_fit)))
+    if not evidence:
+        return change
+
+    times, scores = np.asarray(sorted(evidence)).T
+    cumulative = np.r_[0, np.cumsum(scores)]
+    phase = after.start / fps + _beat_phase(body[after], fps, new_period)
+    # Choose a split on the new grid where attacks agree with the old grid before
+    # it and the new grid after it. Ambiguous passages keep the wide range.
+    first = np.ceil((start - phase) / new_period)
+    last = np.floor((end - phase) / new_period)
+    candidates = phase + new_period * np.arange(first, last + 1)
+    if not len(candidates):
+        return change
+    splits = np.searchsorted(times, candidates - 0.035)
+    before_support = cumulative[splits] - cumulative[np.searchsorted(times, candidates - 2)]
+    after_support = cumulative[splits] - cumulative[np.searchsorted(times, candidates + 2)]
+    eligible = np.flatnonzero((before_support >= 3) & (after_support >= 3))
+    if not len(eligible):
+        return change
+    best = candidates[eligible[np.argmax(cumulative[splits[eligible]])]]
+    padding = max(1.25, 2 * max(old_period, new_period))
+    return replace(change, start=round(max(start, best - padding), 3), end=round(min(end, best + padding), 3))
 
 
 def _rel(b, chosen) -> str:
