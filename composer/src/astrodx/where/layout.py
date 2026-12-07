@@ -1,6 +1,7 @@
 """Assign relative motifs to the ring and construct a two-hand schedule."""
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import cached_property, lru_cache
@@ -918,7 +919,8 @@ def _place_accent_chord(states, choices, anchors, groups, timing, motif_scale, b
             continue
         gap = min(seconds - anchors[index - 1][1], anchors[index + 1][1] - seconds)
         if gap + EPSILON >= CONTACT and all(abs(seconds - chord) > 0.50 for chord in existing):
-            accents.append((gap, index))
+            priority = chord_accents[beat] + min(gap, 0.30) if isinstance(chord_accents, Mapping) else gap
+            accents.append((priority, index))
 
     for _, index in sorted(accents, reverse=True)[:2]:
         tap = groups[index][0]

@@ -529,6 +529,17 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(sum(note.beat == accent for note in timed.chart.notes), count)
                 self.assertEqual(report["placed_anchors"], len(anchors))
 
+    def test_chord_uses_the_stronger_attack_when_both_positions_are_reachable(self):
+        anchors = [(tick, tick / 96) for tick in (0, 24, 48, 84, 132)]
+        section = window(0, anchors, [[tap(0)], [tap(1)], [tap(2)], [tap(3)], [tap(4)]])
+        strong, weak = Fraction(1, 2), Fraction(7, 4)
+        timed, report = arrange(
+            document(section), [(Fraction(0), 120)], 0, 3, chord_accents={strong: 1.8, weak: 0.9},
+        )
+        self.assertEqual(sum(note.beat == strong for note in timed.chart.notes), 2)
+        self.assertEqual(sum(note.beat == weak for note in timed.chart.notes), 1)
+        self.assertEqual(report["placed_anchors"], len(anchors))
+
     def test_a_slide_pair_cannot_leave_both_hands_unavailable_at_the_next_bar(self):
         left = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
                 "duration_ticks": 96, "wait_ticks": 192}

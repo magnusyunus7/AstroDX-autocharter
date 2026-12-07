@@ -149,10 +149,10 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         if phrase_at(moment, phrases) == "active"
         and accents.supports_repeat(moment["seconds"])
     )
-    chord_accents = frozenset(
-        Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
-        if level >= 13 and accents.supports_break(moment["seconds"])
-    )
+    chord_accents = {
+        Fraction(moment["beat_tick"], when["ticks_per_beat"]): strength for moment in when["moments"]
+        if level >= 13 and (strength := accents.chord_confidence(moment["seconds"])) > 0
+    }
     driving_ticks = frozenset(moment["beat_tick"] for moment in when["moments"] if accents.driving(moment["seconds"]))
     modes = _candidate_modes(candidates, festival, slide_patterns)
     check_window = motif_window_checker(tempo, first)
