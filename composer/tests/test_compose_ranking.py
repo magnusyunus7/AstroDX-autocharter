@@ -1,7 +1,8 @@
 
 import unittest
+from fractions import Fraction
 
-from astrodx.compose.pipeline import _candidate_modes, _rank
+from astrodx.compose.pipeline import _candidate_modes, _chord_accents, _rank
 
 
 class DraftRankingTests(unittest.TestCase):
@@ -9,6 +10,20 @@ class DraftRankingTests(unittest.TestCase):
         self.assertEqual(_candidate_modes(1, False, True), [(False, False), (False, True)])
         self.assertEqual(_candidate_modes(3, True, True), [(False, False), (True, True), (True, True)])
         self.assertEqual(_candidate_modes(3, False, False), [(False, False)] * 3)
+
+    def test_intermediate_chord_accents_follow_the_tempo_at_each_beat(self):
+        when = {"ticks_per_beat": 48, "moments": [
+            {"beat_tick": 0, "seconds": 0.0},
+            {"beat_tick": 48, "seconds": 0.5},
+            {"beat_tick": 72, "seconds": 1.0},
+        ]}
+        tempo = [(Fraction(0), 120), (Fraction(1), 60)]
+        def confidence(seconds):
+            return 1.75 if seconds < 1 else 0.0
+
+        self.assertEqual(_chord_accents(when, tempo, 10.5, confidence), {})
+        self.assertEqual(_chord_accents(when, tempo, 12, confidence), {Fraction(0): 1.75})
+        self.assertEqual(_chord_accents(when, tempo, 13, confidence), {Fraction(0): 1.75, Fraction(1): 1.75})
 
     def test_techniques_do_not_change_the_rank_by_their_presence(self):
         diagnostics = {"requested_anchors": 2, "placed_anchors": 2, "trimmed_tail_anchors": 0,

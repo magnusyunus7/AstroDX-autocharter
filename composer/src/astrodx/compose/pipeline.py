@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from astrodx.audio.command import build_features
-from astrodx.chart.ir import Hold, Slide, Touch
+from astrodx.chart.ir import ChartData, Hold, Slide, Touch
 from astrodx.patterns.retrieve import retrieve
 from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
@@ -66,6 +66,22 @@ def _rank(diagnostics, preview):
                   for previous, current in zip(preview, preview[1:])
                   if current["t"] - previous["t"] < 0.16)
     return (missing, simplified, repeats, diagnostics.get("recent_movement_reuses", 0))
+
+
+def _chord_accents(when, tempo, level, confidence):
+    if level < 11:
+        return {}
+    scale = when["ticks_per_beat"]
+    bpm_at = ChartData(tempo, []).bpm_at
+    accents = {}
+    for moment in when["moments"]:
+        beat = Fraction(moment["beat_tick"], scale)
+        if level < 13 and bpm_at(beat) < 90:
+            continue
+        strength = confidence(moment["seconds"])
+        if strength > 0:
+            accents[beat] = strength
+    return accents
 
 
 def _candidate_modes(candidates, festival, slide_patterns):
@@ -149,10 +165,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         if phrase_at(moment, phrases) == "active"
         and accents.supports_repeat(moment["seconds"])
     )
-    chord_accents = {
-        Fraction(moment["beat_tick"], when["ticks_per_beat"]): strength for moment in when["moments"]
-        if level >= 13 and (strength := accents.chord_confidence(moment["seconds"])) > 0
-    }
+    chord_accents = _chord_accents(when, tempo, level, accents.chord_confidence)
     driving_ticks = frozenset(moment["beat_tick"] for moment in when["moments"] if accents.driving(moment["seconds"]))
     modes = _candidate_modes(candidates, festival, slide_patterns)
     check_window = motif_window_checker(tempo, first)
