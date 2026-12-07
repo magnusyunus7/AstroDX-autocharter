@@ -552,6 +552,25 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(sum(isinstance(note, Slide) for note in timed.chart.notes), 1)
         self.assertTrue(any(note.beat == 4 for note in timed.chart.notes))
 
+    def test_slow_accent_slide_prefers_a_clearly_supported_early_launch(self):
+        tempo = [(Fraction(0), 60)]
+        anchors = [(0, 0), (24, 0.5), (72, 1.5)]
+        section = window(0, anchors, [[tap(0)], [tap(4)], [tap(6)]])
+        for score, expected in ((0.9, Fraction(3, 4)), (0.69, Fraction(1))):
+            with self.subTest(score=score):
+                def slide_support(beat, seconds, wait, duration):
+                    if beat != 0:
+                        return 0.0
+                    return {Fraction(3, 4): score, Fraction(1): 0.65}.get(wait, 0.0)
+
+                timed, report = arrange(document(section), tempo, 0, 4, slide_support=slide_support)
+                slide = timed.chart.notes[0]
+                self.assertIsInstance(slide, Slide)
+                self.assertEqual(slide.beat, 0)
+                self.assertEqual(slide.paths[0].wait, expected)
+                self.assertEqual(slide.paths[0].travel_beats, Fraction(1, 4))
+                self.assertEqual(report["placed_anchors"], 3)
+
     def test_fast_return_between_patterns_prefers_another_pad_without_an_accent(self):
         tempo = [(Fraction(0), 120)]
         first = window(0, [(180, 1.875)], [[tap(0)]])

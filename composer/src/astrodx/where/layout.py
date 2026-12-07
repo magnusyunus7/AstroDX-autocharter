@@ -903,30 +903,36 @@ def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, 
             continue
         bpm = timing.chart.bpm_at(beat)
         duration = slide_duration(QUICK_SLIDE, bpm)
-        wait = Fraction(1)
-        start = seconds + 60 / bpm
-        finish = start + float(duration) * 60 / bpm + SLIDE_HAND_RECOVERY
-        if finish > boundary or any(
-            start - HOLD_HAND_RECOVERY <= other_time < finish and (other_beat in quiet or len(other_group) == 2)
-            for (other_beat, other_time), other_group in zip(anchors, groups, strict=True)
-        ):
-            continue
-        strength = slide_support(beat, seconds, wait, duration)
-        if strength >= 0.63:
-            accents.append((strength, index, duration))
-    for _, index, duration in sorted(accents, reverse=True)[:2]:
+        usual_wait = Fraction(1)
+        waits = (usual_wait, Fraction(5, 6), Fraction(3, 4), Fraction(2, 3)) if bpm < 90 else (usual_wait,)
+        usual_strength = slide_support(beat, seconds, usual_wait, duration)
+        for wait in waits:
+            if (wait * motif_scale).denominator != 1:
+                continue
+            start = seconds + float(wait) * 60 / bpm
+            finish = start + float(duration) * 60 / bpm + SLIDE_HAND_RECOVERY
+            if finish > boundary or any(
+                start - HOLD_HAND_RECOVERY <= other_time < finish and (other_beat in quiet or len(other_group) == 2)
+                for (other_beat, other_time), other_group in zip(anchors, groups, strict=True)
+            ):
+                continue
+            strength = usual_strength if wait == usual_wait else slide_support(beat, seconds, wait, duration)
+            if strength >= 0.63 and (wait == usual_wait or strength >= usual_strength + 0.08):
+                accents.append((strength, index, duration, wait))
+    limit = 4 if any(wait != 1 for _, _, _, wait in accents) else 2
+    for _, index, duration, wait in sorted(accents, reverse=True)[:limit]:
         for position, tap in enumerate(groups[index]):
             for offset in (3, -3, 2, -2):
                 row = list(groups[index])
                 row[position] = {
                     **tap, "kind": "slide", "shape": "-", "end_ring_offset": (tap["ring_offset"] + offset) % 8,
-                    "wait_ticks": motif_scale, "duration_ticks": int(duration * motif_scale),
+                    "wait_ticks": int(wait * motif_scale), "duration_ticks": int(duration * motif_scale),
                 }
                 variation = list(groups)
                 variation[index] = row
                 placements = _layout_candidates(
                     states, anchors, variation, timing, motif_scale, boundary, bar, quiet,
-                    "accent_slide", repeat_accents=repeat_accents, next_anchors=next_anchors,
+                    ("accent_slide_early_launch" if wait < 1 else "accent_slide"), repeat_accents=repeat_accents, next_anchors=next_anchors,
                 )
                 if placements:
                     return placements
