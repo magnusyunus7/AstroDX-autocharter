@@ -254,14 +254,31 @@ def _pack_export(folder: Path, title: str, maidata: str, jacket: str | None, ext
                         background=BackgroundTask(path.unlink, missing_ok=True))
 
 
+def _load_reviewed_draft(folder: Path, draft_id: str) -> dict:
+    try:
+        return json.loads(_reviewed_draft_path(folder, draft_id).read_text(encoding="utf-8"))
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "this draft has no saved chart") from None
+
+
+@router.get("/projects/{pid}/reviewed-drafts/{draft_id}")
+def reviewed_draft_preview(pid: str, draft_id: str):
+    from astrodx.chart.maidata import read_maidata
+    from astrodx.compose.pipeline import _preview
+
+    get_project_or_404(pid)
+    saved = _load_reviewed_draft(storage.project_dir(pid), draft_id)
+    document = read_maidata(saved["maidata"])
+    difficulty, = document.difficulties
+    return {"draft_id": draft_id, "seed": saved["seed"], "level": difficulty.level,
+            "notes": _preview(document.parse(difficulty))}
+
+
 @router.get("/projects/{pid}/reviewed-drafts/{draft_id}/export.adx")
 def export_reviewed_draft(pid: str, draft_id: str):
     project = get_project_or_404(pid)
     folder = storage.project_dir(pid)
-    try:
-        saved = json.loads(_reviewed_draft_path(folder, draft_id).read_text(encoding="utf-8"))
-    except (ValueError, FileNotFoundError):
-        raise HTTPException(404, "this draft has no saved chart") from None
+    saved = _load_reviewed_draft(folder, draft_id)
     name = f'{saved["title"]} - Seed {saved["seed"]} - {draft_id[:8]}'
     return _pack_export(folder, name, saved["maidata"], project.jacket, ".adx")
 

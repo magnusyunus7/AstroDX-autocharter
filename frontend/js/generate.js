@@ -15,6 +15,8 @@ export class GeneratePanel {
     this.timing = timing;
     this.project = null;
     this.result = null;
+    this.reviewPreview = null;
+    this.previewRequest = null;
     this.seed = null;
     this.generationAttempt = 0;
     this.densityRanges = [];
@@ -32,6 +34,7 @@ export class GeneratePanel {
     $("g-generate").onclick = () => this.generate();
     $("g-reroll").onclick = () => this.generate({ reroll: true });
     $("g-review-save").onclick = () => this.saveFeedback();
+    $("g-close-draft-preview").onclick = () => this._closeDraftPreview();
     $("g-timing-method").onchange = () => this._showSetup();
     $("g-festival").onchange = () => this._showSetup();
     $("g-pacing-form").onsubmit = (event) => { event.preventDefault(); this.addDensityRange(); };
@@ -48,6 +51,7 @@ export class GeneratePanel {
   async load(project) {
     this.project = project;
     this.result = null;
+    this._closeDraftPreview();
     this.seed = null;
     this.densityRanges = [];
     $("g-pacing-form").reset();
@@ -158,10 +162,11 @@ export class GeneratePanel {
     const ok = !!this.project?.timing?.confirmed && !this.timing.dirty;
     $("g-generate").disabled = !ok;
     $("g-reroll").disabled = !ok || !this.result;
+    $("g-export").textContent = this.reviewPreview ? "Export current ADX" : "Export ADX";
     $("g-export").classList.toggle("disabled", !this.result);
     if (this.result) $("g-export").href = api.exportUrl(this.project.id);
     else $("g-export").removeAttribute("href");
-    const review = !!this.result?.draft_id;
+    const review = !!this.result?.draft_id && !this.reviewPreview;
     $("g-review-tools").hidden = !review;
     if (review) $("g-report").href = api.generationReportUrl(this.project.id);
     if (!ok && !this.result) this._info("Confirm the timing to generate a chart.");
@@ -219,6 +224,7 @@ export class GeneratePanel {
       if (this.project !== p) return;
       this.result = next;
       this.seed = next.seed;
+      this._closeDraftPreview();
       if (JSON.stringify(this.densityRanges) === JSON.stringify(density_ranges)) this._renderDensityRanges();
       $("g-review-status").textContent = "";
       this._summary();
@@ -275,6 +281,15 @@ export class GeneratePanel {
       note.textContent = entry.note;
       row.append(jump, draft);
       if (entry.draft_available) {
+        if (entry.draft_id !== current) {
+          const preview = document.createElement("button");
+          preview.type = "button";
+          preview.className = "small-btn";
+          preview.disabled = !this.feedbackAudioReady;
+          preview.textContent = "Preview draft";
+          preview.onclick = () => this._previewReviewed(entry);
+          row.append(" · ", preview);
+        }
         const download = document.createElement("a");
         download.className = "small";
         download.href = api.reviewedDraftUrl(this.project.id, entry.draft_id);
@@ -289,11 +304,41 @@ export class GeneratePanel {
     $("g-feedback-list").replaceChildren(...rows);
   }
 
+  async _previewReviewed(entry) {
+    const request = {};
+    this.previewRequest = request;
+    const status = $("g-draft-preview-status");
+    $("g-draft-preview").hidden = false;
+    status.textContent = "Loading reviewed draft…";
+    try {
+      const preview = await api.reviewedDraft(this.project.id, entry.draft_id);
+      if (this.previewRequest !== request) return;
+      this.reviewPreview = preview;
+      status.textContent = `Reviewed chart preview · Lv ${preview.level} · Seed ${preview.seed} · Draft ${preview.draft_id.slice(0, 8)}`;
+      this._cancel();
+      this.sync();
+      this.tl.centerOn(entry.seconds);
+      this.player.seek(entry.seconds);
+    } catch (error) {
+      if (this.previewRequest === request) status.textContent = error.message;
+    }
+  }
+
+  _closeDraftPreview() {
+    this.previewRequest = null;
+    this.reviewPreview = null;
+    $("g-draft-preview").hidden = true;
+    this._cancel();
+    this.sync();
+    this.tl.draw();
+  }
+
   async saveFeedback() {
     const input = $("g-review-note");
     const status = $("g-review-status");
     const button = $("g-review-save");
     const note = input.value.trim();
+    if (this.reviewPreview) return;
     if (!this.result?.draft_id || !note) {
       status.textContent = "Enter a playtest note first.";
       return;
@@ -348,16 +393,17 @@ export class GeneratePanel {
 
   // ------------------------------------------------------------ notes lane
   _draw(g, { w, h, tl }) {
-    if (!this.result || !this.showNotes) return;
+    const chart = this.reviewPreview ?? this.result;
+    if (!chart || !this.showNotes) return;
     const y0 = h - LANE_H - 4;                       // lane at the bottom of the waveform
     g.fillStyle = "#0d0e11cc";
     g.fillRect(0, y0 - 2, w, LANE_H + 4);
     g.font = "10px ui-monospace, Consolas, monospace";
     g.textBaseline = "middle";
     g.fillStyle = "#ff8ad8";
-    g.fillText("chart", 4, y0 + LANE_H / 2);
+    g.fillText(this.reviewPreview ? "reviewed" : "chart", 4, y0 + LANE_H / 2);
     const t0 = tl.start, t1 = tl.start + tl.viewSec;
-    for (const n of this.result.notes) {
+    for (const n of chart.notes) {
       const end = n.end ?? n.t;
       if (end < t0 - 0.1 || n.t > t1 + 0.1) continue;
       const x = Math.round(tl.timeToX(n.t));
@@ -388,11 +434,12 @@ export class GeneratePanel {
 
   _tick() {
     const p = this.player;
-    if (!this.hitSounds || !this.result || !p.playing || !p.ctx) return;
+    const chart = this.reviewPreview ?? this.result;
+    if (!this.hitSounds || !chart || !p.playing || !p.ctx) return;
     if (p.epoch !== this._epoch) { this._cancel(); this._epoch = p.epoch; }
     const now = p.ctx.currentTime, horizon = now + LOOKAHEAD;
     const tNow = p.scheduledTime;
-    const notes = this.result.notes;
+    const notes = chart.notes;
     let lo = 0, hi = notes.length;                    // first note at/after tNow
     while (lo < hi) { const m = (lo + hi) >> 1; if (notes[m].t < tNow - 0.01) lo = m + 1; else hi = m; }
     this._pending = this._pending.filter((o) => o._end > now);

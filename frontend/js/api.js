@@ -33,6 +33,8 @@ export const api = {
   generationSetup: async () => (await req("GET", "/api/generation-setup")).json(),
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
   exportUrl: (id) => `/api/projects/${id}/export.adx`,
+  reviewedDraft: async (id, draftId) =>
+    (await req("GET", `/api/projects/${id}/reviewed-drafts/${encodeURIComponent(draftId)}`)).json(),
   reviewedDraftUrl: (id, draftId) => `/api/projects/${id}/reviewed-drafts/${encodeURIComponent(draftId)}/export.adx`,
   generationReportUrl: (id) => `/api/projects/${id}/generation-report`,
   generationFeedback: async (id) =>

@@ -346,6 +346,19 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     def reviewed(draft_id):
         return client.get(f"/api/projects/{pid}/reviewed-drafts/{draft_id}/export.adx")
 
+    def preview(draft_id):
+        return client.get(f"/api/projects/{pid}/reviewed-drafts/{draft_id}")
+
+    earlier = preview(current["draft_id"])
+    later = preview(rerolled["draft_id"])
+    assert earlier.status_code == later.status_code == 200
+    assert earlier.json() == {"draft_id": current["draft_id"], "seed": 0, "level": "13+",
+                              "notes": current["notes"]}
+    assert later.json() == {"draft_id": rerolled["draft_id"], "seed": 1, "level": "13+",
+                            "notes": rerolled["notes"]}
+    assert preview("f" * 32).status_code == 404
+    assert preview("unknown").status_code == 404
+
     first_export = reviewed(current["draft_id"])
     second_export = reviewed(rerolled["draft_id"])
     assert first_export.status_code == second_export.status_code == 200
