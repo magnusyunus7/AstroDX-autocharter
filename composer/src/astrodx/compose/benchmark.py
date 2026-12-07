@@ -108,10 +108,10 @@ def _profile(timed, duration):
 def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="ffmpeg", timing_method="trained"):
     if not corpus.is_dir():
         raise ValueError("paired corpus must be an existing directory")
-    if timing_method not in {"trained", "audio_rules"}:
-        raise ValueError("timing method must be trained or audio_rules")
+    if timing_method not in {"auto", "trained", "audio_rules"}:
+        raise ValueError("timing method must be auto, trained or audio_rules")
     examples, _, skipped, unpaired = _examples(corpus, cache, tuple(sorted({4, 5, slot})), ffmpeg)
-    trained = timing_method == "trained"
+    trained = timing_method != "audio_rules"
     requested, training, excluded = _partition(examples, titles, minimum_training_songs=3 if trained else 0)
     cases = _paired_charts(corpus, requested, slot)
     model = fit(training) if trained else None
@@ -125,7 +125,7 @@ def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="f
                 audio, title=title + " comparison draft", level=parse_level(difficulty.level), slot=slot,
                 tempo=reference.chart.tempo, first=reference.first or 0.0, model=model_path, library=library,
                 cache=cache / f"{key}-slot{slot}.npz", ffmpeg=ffmpeg, candidates=candidates,
-                source_title=title, excluded_sources=excluded,
+                source_title=title, excluded_sources=excluded, automatic_timing=timing_method == "auto",
             )
             document = read_maidata(draft.text)
             generated = document.parse(document.difficulties[0])
@@ -136,6 +136,8 @@ def benchmark(corpus, library, cache, titles, *, slot=5, candidates=2, ffmpeg="f
             draft_pairs = draft_profile["paired_slide_head_seconds"]
             songs.append({
                 "title": title, "level": difficulty.level, "reference": ref_profile, "draft": draft_profile,
+                "used_timing_method": draft.report["timing_method"],
+                "timing_fallback": draft.report["timing_fallback"],
                 "timing_at_50ms": matching_metrics(draft_times, ref_times),
                 "paired_slides_at_50ms": {
                     **matching_metrics(draft_pairs, ref_pairs),
@@ -160,7 +162,7 @@ def main():
     parser.add_argument("--slot", type=int, choices=range(1, 7), default=5)
     parser.add_argument("--candidates", type=int, choices=range(1, 6), default=2)
     parser.add_argument("--ffmpeg", default="ffmpeg")
-    parser.add_argument("--timing-method", choices=("trained", "audio_rules"), default="trained")
+    parser.add_argument("--timing-method", choices=("auto", "trained", "audio_rules"), default="trained")
     args = parser.parse_args()
     if args.out.resolve() == args.library.resolve():
         parser.error("report path must differ from the motif library")

@@ -77,10 +77,44 @@ def _candidate_modes(candidates, festival, slide_patterns):
     return [(False, False)] + [requested] * max(1, candidates - 1)
 
 
+def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic):
+    def plan(selected_model, **pacing):
+        feature_level, multiplier = difficulty_settings(level, selected_model)
+        timed = plan_audio_timing(grid, selected_model, level, feature_level, source=source,
+                                 active_multiplier=multiplier, **pacing)
+        return timed, multiplier
+
+    pacing = {"density_windows": density_windows, "density_ramps": density_ramps}
+    if not automatic or model is None:
+        timed, multiplier = plan(model, **pacing)
+        return timed, model, multiplier, None
+
+    lower, upper = model["training_level_range"]
+    if not lower <= level <= upper:
+        timed, multiplier = plan(None, **pacing)
+        return timed, None, multiplier, "outside_training_range"
+
+    trained, trained_multiplier = plan(model)
+    audio, audio_multiplier = plan(None)
+    # A large difference in active-hit budgets is an extrapolation signal.
+    # Deliberate edits to a break or build should never drive this decision.
+    trained_hits, audio_hits = (
+        sum(moment["phrase"] == "active" for moment in candidate["moments"])
+        for candidate in (trained, audio)
+    )
+    fallback = max(trained_hits, audio_hits) > 1.5 * min(trained_hits, audio_hits)
+    selected = None if fallback else model
+    timed, multiplier = (audio, audio_multiplier) if fallback else (trained, trained_multiplier)
+    if density_windows or density_ramps:
+        timed, multiplier = plan(selected, **pacing)
+    return timed, selected, multiplier, "model_pacing" if fallback else None
+
+
 def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: float,
             model: Path | None, library: Path, cache: Path, ffmpeg: str, seed: int = 0,
             candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(),
-            phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=()) -> Draft:
+            phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=(),
+            automatic_timing: bool = False) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
@@ -94,7 +128,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     if not title or not 1 <= slot <= 6:
         raise ValueError("provide a title and a difficulty slot from 1 to 6")
     model_data = json.loads(model.read_text(encoding="utf-8")) if model is not None else None
-    feature_level, density_multiplier = difficulty_settings(level, model_data)
+    feature_level, _ = difficulty_settings(level, model_data)
     metadata, cache_hit = build_features(audio, cache, tempo, first, ffmpeg=ffmpeg)
     duration = metadata["duration_seconds"]
     with np.load(cache, allow_pickle=False) as arrays:
@@ -107,9 +141,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
     slide_support = lru_cache(maxsize=8192)(slide_accents.score)
     hold_support = lru_cache(maxsize=8192)(slide_accents.hold_score)
-    when = plan_audio_timing(
-        grid, model_data, level, feature_level, source=source_title or title, active_multiplier=density_multiplier,
-        density_windows=density_windows, density_ramps=density_ramps,
+    when, model_data, density_multiplier, timing_fallback = _choose_timing(
+        grid, model_data, level, source_title or title, density_windows, density_ramps, automatic=automatic_timing,
     )
     repeat_accents = frozenset(
         Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
@@ -167,6 +200,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     training_range = model_data["training_level_range"] if model_data is not None else None
     report = {
         "timing_method": "audio_rules" if model_data is None else "trained",
+        "timing_fallback": timing_fallback,
         "level_in_training_range": training_range[0] <= level <= training_range[1] if training_range else None,
         "training_level_range": training_range,
         "active_density_multiplier": round(density_multiplier, 4), "tempo_map": [[str(beat), bpm] for beat, bpm in tempo],

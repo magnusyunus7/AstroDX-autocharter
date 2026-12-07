@@ -1,13 +1,36 @@
 import unittest
 from fractions import Fraction
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from astrodx.chart.ir import ChartData, Hold, Path, Segment, Slide, Tap, Touch
 from astrodx.chart.maidata import TimedChart
 from astrodx.compose.benchmark import _partition, _profile
+from astrodx.compose.pipeline import _choose_timing
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_automatic_timing_checks_model_pacing_before_manual_edits(self):
+        model = {"training_level_range": [13.5, 14.5]}
+        overrides = ((1, 5, 0),)
+        for level, trained_hits, automatic, expected in (
+            (14, 160, True, "model_pacing"),
+            (14, 120, True, None),
+            (14, 160, False, None),
+            (13, 120, True, "outside_training_range"),
+        ):
+            with self.subTest(level=level, trained_hits=trained_hits, automatic=automatic):
+                def plan(_, selected, *args, density_windows=(), **kwargs):
+                    hits = trained_hits if selected is model else 100
+                    return {"moments": [{"phrase": "active"}] * hits, "edits": density_windows}
+
+                with patch("astrodx.compose.pipeline.plan_audio_timing", side_effect=plan):
+                    timed, selected, _, reason = _choose_timing(None, model, level, "song", overrides, (),
+                                                               automatic=automatic)
+                self.assertIs(selected, None if expected else model)
+                self.assertEqual(reason, expected)
+                self.assertEqual(timed["edits"], overrides)
+
     def test_note_type_pacing_counts_chord_contacts_in_their_own_lanes(self):
         timed = TimedChart(ChartData([(Fraction(0), 120)], [
             Tap(Fraction(0), 1), Touch(Fraction(0), "C"),

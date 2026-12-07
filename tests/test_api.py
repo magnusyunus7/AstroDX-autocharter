@@ -271,6 +271,7 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     )
     def compose_with_tempo(*args, **kwargs):
         assert kwargs["model"] == (model if used_model else None)
+        assert kwargs["automatic_timing"] is (timing_method in (None, "auto"))
         assert kwargs["tempo"] == [(Fraction(0), 120), (Fraction(3, 2), 90)]
         assert kwargs["density_ramps"] == [(0.5, 1.5, 0.0, 1.75)]
         if kwargs["seed"]:

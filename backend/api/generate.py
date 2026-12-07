@@ -140,6 +140,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
                         model=model, library=library,
                         cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0,
                         festival=body.festival, slide_patterns=body.slide_patterns,
+                        automatic_timing=body.timing_method == "auto",
                         density_ramps=[(item.start, item.end, item.begin, item.finish)
                                        for item in body.density_ranges])
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:

@@ -377,7 +377,11 @@ export class GeneratePanel {
       const warning = report.level_in_training_range === false ? " · level outside the timing model’s training range" : "";
       const method = report.timing_method === "audio_rules" ? " · audio rules" :
         report.timing_method === "trained" ? " · trained timing" : "";
-      this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${method}${warning}`, "ok-text");
+      const fallback = {
+        outside_training_range: " (level outside model range)",
+        model_pacing: " (model pacing differed substantially)",
+      }[report.timing_fallback] ?? "";
+      this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${method}${fallback}${warning}`, "ok-text");
       return;
     }
     const slotName = { 4: "Expert", 5: "Master", 6: "Re:Master" }[this.result.slot];
