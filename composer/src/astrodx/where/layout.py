@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import cached_property, lru_cache
-from itertools import chain, groupby, islice, product
+from itertools import chain, groupby, islice, pairwise, product
 from math import dist, isfinite
 
 from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, valid_grand_v
@@ -1031,8 +1031,12 @@ def _accented_slide_releases(layout, timing, quiet, cutoff, slide_support, landi
 
 def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
     technique_beats = {beat for technique in layout.techniques for beat in technique.beats}
-    for start in starts:
-        stop = start + 4
+    starts = tuple(starts)
+    three_cells = ((beat, 3) for beat in starts if beat + 2 in starts)
+    opportunities = chain(three_cells, ((beat, 2) for beat in starts))
+    for start, cell_count in opportunities:
+        cells = tuple(start + 2 * i for i in range(cell_count))
+        stop = start + 2 * cell_count
         if any(start <= beat < stop for beat in quiet | technique_beats):
             continue
         left, right = timing.audio_seconds(start), timing.audio_seconds(stop)
@@ -1040,7 +1044,7 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
             continue
         old = tuple(note for note in layout.notes if start <= note.beat < stop)
         old_beats = {note.beat for note in old}
-        if any(sum(cell <= beat < cell + 2 for beat in old_beats) < 4 for cell in (start, start + 2)):
+        if any(sum(cell <= beat < cell + 2 for beat in old_beats) < 4 for cell in cells):
             continue
         if any(action.kind in {"slide", "hold"} and action.end > right
                for note in old for action in _moment_actions(note, timing)):
@@ -1056,24 +1060,26 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
         variants = [
             [(notes, actions) for notes in paired_slide_cells(cell)
              if fits(actions := _actions(notes, timing))]
-            for cell in (start, start + 2)
+            for cell in cells
         ]
-        for (first, first_actions), (second, second_actions) in product(*variants):
-            if all(a.start == b.start and a.paths == b.paths for a, b in zip(first, second, strict=True)):
+        for combination in islice(product(*variants), 2048):
+            if any(all(a.start == b.start and a.paths == b.paths for a, b in zip(first, second, strict=True))
+                   for (first, _), (second, _) in pairwise(combination)):
                 continue
-            if not fits(first_actions + second_actions):
+            if not fits([action for _, actions in combination for action in actions]):
                 continue
-            notes = tuple(ChartData(timing.chart.tempo, [*kept, *first, *second]).canonical().notes)
+            slides = [note for notes, _ in combination for note in notes]
+            notes = tuple(ChartData(timing.chart.tempo, [*kept, *slides]).canonical().notes)
             if _fit_repeats(tap_history(()), notes, repeat_accents) is None:
                 continue
             actions = _actions(notes, timing, layout.techniques)
             if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
                 continue
             _, hands, schedule = schedules[0]
-            added = {note.beat for note in (*first, *second)}
+            added = {note.beat for note in slides}
             return replace(layout, notes=notes, hands=hands, schedule=schedule), {
                 "name": "paired_slides", "seconds": round(left, 3), "end_seconds": round(right, 3),
-                "stars": len(first) + len(second),
+                "stars": len(slides),
                 "released_anchors": [str(beat) for beat in sorted(old_beats - added)],
                 "added_anchors": [str(beat) for beat in sorted(added - old_beats)],
             }

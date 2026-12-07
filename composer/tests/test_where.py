@@ -88,6 +88,22 @@ class ArrangementTests(unittest.TestCase):
         _, protected = arrange(plan, tempo, 0, 6, slide_patterns=True, paired_slide_starts=(Fraction(0),))
         self.assertFalse(protected["slide_patterns"])
 
+    def test_sustained_cue_can_use_three_distinct_paired_slide_cells(self):
+        tempo = [(Fraction(0), 60)]
+        ticks = (0, 12, 24, 48, 96, 108, 120, 144, 192, 204, 216, 240)
+        windows = []
+        for bar, part in enumerate((ticks[:8], ticks[8:])):
+            windows.append(window(bar, [(tick, tick / 48) for tick in part],
+                                  [[tap(i % 4)] for i in range(len(part))]))
+        windows.append(window(2, [(384, 8)], [[tap(1), tap(5)]]))
+        timed, report = arrange(document(*windows), tempo, 0, 9, slide_patterns=True,
+                                paired_slide_starts=(Fraction(0), Fraction(2)))
+        burst, = report["slide_patterns"]
+        self.assertEqual((burst["stars"], burst["end_seconds"]), (18, 6))
+        self.assertEqual([note.beat for note in timed.chart.notes if isinstance(note, Tap)],
+                         [Fraction(8), Fraction(8)])
+        self.assertTrue(timed.roundtrip())
+
     def test_mid_bar_tempo_change_starts_a_line_with_the_current_divisor(self):
         for divisor in ("8", "1000"):
             with self.subTest(divisor=divisor):
