@@ -487,6 +487,23 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(bool(pads[2] & pads[3]), protect_second)
                 self.assertEqual(report["spaced_rapid_taps"], 1 if protect_second else 2)
 
+    def test_unaccented_repeat_at_end_of_motif_can_move_before_next_window(self):
+        body = window(0, [(tick, tick / 160) for tick in (96, 120, 144, 168)],
+                      [[tap(0)], [tap(3)], [tap(5)], [tap(5)]])
+        following = window(1, [(192, 1.2)], [[tap(6)]])
+        tempo = [(Fraction(0), 200)]
+        for audible in (False, True):
+            with self.subTest(audible=audible):
+                chart, report = arrange(
+                    document(body, following), tempo, 0, 2,
+                    repeat_accents=frozenset({Fraction(7, 2)}),
+                    repeat_pair_support=lambda *_: audible,
+                )
+                notes = chart.chart.notes
+                self.assertEqual([note.beat for note in notes], [2, Fraction(5, 2), 3, Fraction(7, 2), 4])
+                self.assertEqual(notes[2].button == notes[3].button, audible)
+                self.assertEqual(report["spaced_rapid_taps"], int(not audible))
+
     def test_recent_motif_varies_only_an_unprotected_interior_tap(self):
         primary = [[tap(0)], [{**tap(2), "flags": "x"}], [tap(3)], [tap(5)]]
         invalid = [[{"kind": "hold", "ring_offset": 0, "duration_ticks": 1536}], *primary[1:]]

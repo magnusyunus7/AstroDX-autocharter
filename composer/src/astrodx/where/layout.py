@@ -879,7 +879,7 @@ def _quiet_contact_variations(anchors, groups, quiet):
 
 def _rapid_tap_variations(anchors, groups, repeat_accents, repeat_pair_support=None):
     """Vary a fast return on an unaccented tap without changing its note type or time."""
-    for index in range(1, len(anchors) - 1):
+    for index in range(1, len(anchors)):
         beat, seconds = anchors[index]
         previous = anchors[index - 1][1]
         if seconds - previous >= RAPID_TAP_GAP_SECONDS:
