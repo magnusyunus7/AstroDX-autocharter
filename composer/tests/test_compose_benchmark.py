@@ -32,6 +32,19 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(profile["chords_per_five_seconds"], {"slide+slide": [1, 0], "hold+slide": [0, 1]})
         self.assertEqual(profile["paired_slide_head_seconds"], [0.0])
 
+    def test_rapid_ring_repeats_exclude_touch_and_headless_slides(self):
+        route = Path((Segment("-", 4, length=Fraction(1, 2)),))
+        timed = TimedChart(ChartData([(Fraction(0), 120)], [
+            Tap(Fraction(19, 2), 1), Touch(Fraction(19, 2), "C"),
+            Tap(Fraction(39, 4), 1), Touch(Fraction(39, 4), "C"),
+            Slide(Fraction(10), 1, (route,), head="none"), Tap(Fraction(10), 2),
+            Hold(Fraction(41, 4), 2, Fraction(1, 2)), Tap(Fraction(12), 2),
+        ]), 0.0, {})
+        _, profile = _profile(timed, 10)
+
+        self.assertEqual(profile["rapid_ring_repeats"], 2)
+        self.assertEqual(profile["rapid_ring_repeats_per_five_seconds"], [1, 1])
+
     def test_holdout_excludes_all_versions_in_the_same_song_group(self):
         examples = [SimpleNamespace(song=title, group=group) for title, group in [
             ("Example [DX]", "a"), ("Alternate title", "a"), ("Different song", "b"),

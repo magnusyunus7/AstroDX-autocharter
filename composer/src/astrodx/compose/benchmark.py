@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from astrodx.chart.ir import Slide
+from astrodx.chart.ir import Hold, Slide, Tap
 from astrodx.chart.maidata import read_maidata
 from astrodx.dataset.audit import _title_key
 from astrodx.when.command import EXCLUDED, _examples, _write_json
@@ -66,11 +66,17 @@ def _profile(timed, duration):
     kinds = Counter()
     by_kind_and_bin = Counter()
     contacts_by_beat = defaultdict(list)
+    ring_by_time = defaultdict(set)
     for note in notes:
         kind = type(note).__name__.lower()
         kinds[kind] += 1
         contacts_by_beat[note.beat].append(kind)
-        by_kind_and_bin[kind, int(times[note.beat] // 5)] += 1
+        time = times[note.beat]
+        by_kind_and_bin[kind, int(time // 5)] += 1
+        if isinstance(note, (Tap, Hold)):
+            ring_by_time[time].add(note.button)
+        elif isinstance(note, Slide) and note.head in {"star", "tap", "sudden"}:
+            ring_by_time[time].add(note.start)
     shapes = Counter(segment.shape for note in notes if isinstance(note, Slide)
                      for path in note.paths for segment in path.segments)
     chords = Counter()
@@ -84,11 +90,17 @@ def _profile(timed, duration):
     paired_slide_heads = sorted(times[beat] for beat, contacts in contacts_by_beat.items()
                                 if contacts == ["slide", "slide"])
     bins = Counter(int(seconds // 5) for seconds in anchors)
+    rapid_pads = Counter()
+    for previous, current in zip(anchors, anchors[1:]):
+        if current - previous < 0.16:
+            rapid_pads[int(current // 5)] += len(ring_by_time[previous] & ring_by_time[current])
     windows = range(math.ceil(duration / 5))
     return anchors, {"anchors": len(anchors), "notes": dict(kinds), "slide_shapes": dict(shapes),
                      "chords": sum(chords.values()), "chord_types": dict(chords),
                      "paired_slide_head_seconds": paired_slide_heads,
                      "anchors_per_five_seconds": [bins[i] for i in windows],
+                     "rapid_ring_repeats": sum(rapid_pads.values()),
+                     "rapid_ring_repeats_per_five_seconds": [rapid_pads[i] for i in windows],
                      "notes_per_five_seconds": {kind: [by_kind_and_bin[kind, i] for i in windows] for kind in kinds},
                      "chords_per_five_seconds": {chord: [chords_by_bin[chord, i] for i in windows] for chord in chords}}
 
