@@ -30,6 +30,11 @@ class SlideAccents:
         self.onset_reference = max(1e-6, float(np.quantile(onset, 0.8)))
         self.energy_reference = max(1e-6, float(np.quantile(rms, 0.75)))
 
+    def landing_strength(self, beat, seconds, wait_beats, travel_beats):
+        bpm = self.tempo_bpms[max(0, bisect_right(self.tempo_beats, beat) - 1)]
+        end = seconds + (wait_beats + travel_beats) * 60 / bpm
+        return _local_peak(self.frames, self.onset, end) / self.onset_reference
+
     def hold_score(self, beat, seconds, length):
         """Prefer an audible attack with sound that persists through the hold."""
         attack = _local_peak(self.frames, self.onset, seconds) / self.onset_reference

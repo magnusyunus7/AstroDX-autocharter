@@ -456,6 +456,24 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(sum(note.beat == Fraction(13, 2) for note in timed.chart.notes), 2)
                 self.assertEqual(report["placed_anchors"], len(anchors))
 
+    def test_slide_release_can_follow_a_slow_triplet_accent(self):
+        slide = {"kind": "slide", "ring_offset": 0, "end_ring_offset": 2, "shape": "-",
+                 "duration_ticks": 96, "wait_ticks": 192}
+        for bpm, early_tick, expected in ((60, 16, Fraction(1, 3)), (60, 24, Fraction(1, 4)),
+                                           (120, 16, Fraction(1, 2))):
+            with self.subTest(bpm=bpm, early_tick=early_tick):
+                ticks = (0, early_tick, 48, 120)
+                anchors = [(tick, tick * 60 / (48 * bpm)) for tick in ticks]
+                section = window(0, anchors, [[slide], [tap(6)], [tap(7)], [tap(4)]])
+                timed, report = arrange(
+                    document(section), [(Fraction(0), bpm)], 0, 5,
+                    landing_support=lambda beat, _, wait, duration: 2.0 * (beat == 0 and duration == Fraction(1, 3)),
+                )
+                note = timed.chart.notes[0]
+                self.assertIsInstance(note, Slide)
+                self.assertEqual(note.paths[0].travel_beats, expected)
+                self.assertEqual(report["placed_anchors"], len(anchors))
+
     def test_chord_accents_need_a_spaced_active_tap(self):
         anchors = [(0, 0), (48, 0.5), (96, 1.0), (108, 1.125), (144, 1.5)]
         for accent, quiet, count in ((1, False, 2), (1, True, 1), (2, False, 1)):

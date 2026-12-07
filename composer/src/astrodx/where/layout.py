@@ -26,6 +26,7 @@ MOTIF_VARIATION_LIMIT = 8
 RAPID_TAP_VARIATION_LIMIT = 6
 RAPID_TAP_GAP_SECONDS = 0.16
 MOTIF_VARIATION_EXTRA_COST = 0.25
+TRIPLET_SLIDE_DURATIONS = (Fraction(1, 6), Fraction(1, 3))
 
 
 @dataclass(frozen=True)
@@ -330,7 +331,9 @@ def _make_notes(anchors, groups, motif_scale, rotation, mirror, timing, simplify
                             raise ValueError("a festival slide needs two segments")
                     else:
                         if gesture["shape"] != "V":
-                            duration = slide_duration(duration, timing.chart.bpm_at(beat), beat in short)
+                            bpm = timing.chart.bpm_at(beat)
+                            if not (bpm < 90 and gesture.get("triplet_release") and duration in TRIPLET_SLIDE_DURATIONS):
+                                duration = slide_duration(duration, bpm, beat in short)
                         records = [{**gesture, "duration_ticks": duration * motif_scale}]
                     source = button
                     segments = []
@@ -796,6 +799,37 @@ def _slide_route_alternatives(anchors, groups, timing, motif_scale, quiet):
                 yield alternative
 
 
+def _aligned_triplet_slides(anchors, groups, timing, motif_scale, landing_support):
+    if min(timing.chart.bpm_at(beat) for beat, _ in anchors) >= 90:
+        return
+    notes = iter(_make_notes(anchors, groups, motif_scale, 0, 1, timing, False, frozenset()))
+    alternatives = []
+    for index, ((beat, seconds), group) in enumerate(zip(anchors, groups, strict=True)):
+        local = anchors[max(0, index - 2):index + 3]
+        ternary = any((right[0] - left[0]).denominator in (3, 6, 12) for left, right in zip(local, local[1:]))
+        for position, _ in enumerate(group):
+            note = next(notes)
+            if not ternary or not isinstance(note, Slide) or timing.chart.bpm_at(beat) >= 90:
+                continue
+            path = note.paths[0]
+            if len(path.segments) != 1 or path.segments[0].shape == "V" or path.travel_beats > QUICK_SLIDE:
+                continue
+            old_support = landing_support(beat, seconds, path.wait, path.travel_beats)
+            for duration in TRIPLET_SLIDE_DURATIONS:
+                if (duration * motif_scale).denominator != 1:
+                    continue
+                support = landing_support(beat, seconds, path.wait, duration)
+                if support >= 1.25 and support - old_support >= 0.45:
+                    alternatives.append((support - old_support, index, position, duration))
+
+    for _, index, position, duration in sorted(alternatives, reverse=True)[:4]:
+        row = list(groups[index])
+        row[position] = {**row[position], "duration_ticks": int(motif_scale * duration), "triplet_release": True}
+        variant = list(groups)
+        variant[index] = row
+        yield variant
+
+
 def _place_accent_slide(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                         slide_support, repeat_accents, next_anchors):
     if len(anchors) < 3:
@@ -877,7 +911,7 @@ def _place_accent_chord(states, choices, anchors, groups, timing, motif_scale, b
 
 
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
-            repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset()):
+            repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -1047,6 +1081,16 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                         break
             recent_movement_reuses += int(recent_uses[key] > 0)
             recent_motifs.append((bar + span, key))
+        if accent_groups is not None and landing_support is not None and not quiet:
+            for alternate in _aligned_triplet_slides(anchors, accent_groups, timing, motif_scale, landing_support):
+                adjusted = _layout_candidates(
+                    states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,
+                    "triplet_slide_release", repeat_accents=repeat_accents, next_anchors=next_anchors,
+                )
+                if (adjusted and adjusted[0].dropped <= choices[0].dropped
+                        and adjusted[0].cost <= choices[0].cost + MOTIF_VARIATION_EXTRA_COST):
+                    choices, accent_groups = adjusted, alternate
+                    break
         if accent_groups is not None:
             accented = []
             if slide_support is not None:
