@@ -36,7 +36,7 @@ class WriteError(ValueError):
 
 
 def fmt_bpm(v: float) -> str:
-    return repr(v).removesuffix(".0")
+    return repr(float(v)).removesuffix(".0")
 
 
 def fmt_len(beats: Fraction) -> str:
@@ -60,7 +60,7 @@ def _path(start: int, p: Path, bpm: float) -> str:
         out.append(str(seg.end))
         if seg.length is not None:
             if first_bracket and p.wait != ONE:
-                sec = float(p.wait) * 60.0 / bpm
+                sec = float(p.wait) * 60.0 / float(bpm)
                 out.append(f"[{sec!r}##{fmt_len(seg.length)}]")
             else:
                 out.append(f"[{fmt_len(seg.length)}]")

@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from astrodx.chart.ir import same_notes
-from astrodx.chart.maidata import read_maidata
+from astrodx.chart.ir import ChartData, Path as SlidePath, Segment, Slide, same_notes
+from astrodx.chart.maidata import Difficulty, Maidata, TimedChart, read_maidata
 from astrodx.chart.parse import ParseError
 from astrodx.dataset.alignment import FRAME_SECONDS, assess
 from astrodx.dataset.audit import assign_splits
@@ -29,6 +29,23 @@ class ChartFoundation(unittest.TestCase):
         self.assertEqual(decoded.first, chart.first)
         self.assertEqual(decoded.chart.tempo, chart.chart.tempo)
         self.assertTrue(same_notes(decoded.chart.notes, chart.chart.notes))
+
+    def test_detected_numeric_timing_exports_as_simai_numbers(self):
+        bpm, first = np.float64(157.3333), np.float64(0.0275)
+        path = SlidePath((Segment("-", 4, length=Fraction(1, 2)),), wait=Fraction(3, 4))
+        slide = Slide(Fraction(0), 1, (path,))
+        timed = TimedChart(ChartData([(Fraction(0), bpm)], [slide]), first, {})
+        document = Maidata("", "Detected timing", first, None, ())
+
+        text = document.export_difficulty(Difficulty(5, "13+", ""), timed)
+        self.assertIn("&first=0.0275", text)
+        self.assertIn("(157.3333)", text)
+        reproduced = read_maidata(text)
+        [difficulty] = reproduced.difficulties
+        parsed = reproduced.parse(difficulty)
+        self.assertEqual(parsed.first, first)
+        self.assertEqual(parsed.chart.tempo, timed.chart.tempo)
+        self.assertTrue(same_notes(parsed.chart.notes, timed.chart.notes))
 
     def test_duplicate_header_and_unusable_offset(self):
         with self.assertRaises(ParseError):

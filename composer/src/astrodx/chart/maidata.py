@@ -37,7 +37,7 @@ class Maidata:
         """Write one playable difficulty with its title, level, and audio offset."""
         header = [f"&title={self.title}", f"&lv_{difficulty.slot}={difficulty.level}"]
         if timed.first is not None:
-            header.append(f"&first={timed.first!r}")
+            header.append(f"&first={float(timed.first)!r}")
         return "\n".join(header + [f"&inote_{difficulty.slot}=", timed.roundtrip(), ""])
 
 
