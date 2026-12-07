@@ -11,7 +11,7 @@ from astrodx.when.command import plan_audio_timing
 from astrodx.when.model import (bar_budget, evaluate, fit, keep_unedited_timing, matching_metrics,
                                 probabilities, rank_slow_attacks, select)
 
-from astrodx.when.rules import _slower_pulse_offsets, audio_rule_timing
+from astrodx.when.rules import _faster_binary_pulse, _slower_pulse_offsets, audio_rule_timing
 
 def make_grid(times, bars=None, features=None):
     times = np.asarray(times, dtype=np.float64)
@@ -88,6 +88,25 @@ class WhenTests(unittest.TestCase):
         grid = replace(grid, tempo_bpm=bpm)
         scores, _ = audio_rule_timing(grid)
         self.assertLess(scores[slower].sum(), 0.60 * scores[~slower].sum())
+
+    def test_half_tempo_grid_follows_sustained_binary_pulse(self):
+        phases = np.array([0, 6, 12, 18, 24, 30, 36, 42])
+        ticks = (48 * np.arange(96)[:, None] + phases).ravel()
+        bpm = np.repeat([81.5, 85], len(ticks) // 2)
+        pulse = np.tile([1.0, 0.2, 0.45, 0.2, 0.95, 0.2, 0.45, 0.2], (48, 1))
+        slow = np.tile([1.0, 0.2, 0.45, 0.2, 0.25, 0.2, 0.45, 0.2], (48, 1))
+        attacks = np.vstack([pulse, slow]).ravel()
+        np.testing.assert_array_equal(_faster_binary_pulse(ticks, bpm, attacks), bpm == 81.5)
+        self.assertFalse(_faster_binary_pulse(ticks[:128], bpm[:128], attacks[:128]).any())
+        self.assertFalse(_faster_binary_pulse(ticks, bpm, np.ones(len(ticks))).any())
+        grid = replace(make_grid(ticks / 48, features=attacks[:, None]), onset=attacks, tempo_bpm=bpm)
+        baseline = replace(grid, onset=np.zeros(len(ticks)))
+        scores, _ = audio_rule_timing(grid)
+        unadjusted, _ = audio_rule_timing(baseline)
+        active = bpm == 81.5
+        self.assertGreater(scores[active].sum(), 1.25 * unadjusted[active].sum())
+        np.testing.assert_array_equal(scores[~active], unadjusted[~active])
+        np.testing.assert_array_equal(grid.tempo_bpm, bpm)
 
     def test_audio_rules_scale_difficulty_and_preserve_manual_rests_without_a_model(self):
         seconds = np.arange(128) / 16

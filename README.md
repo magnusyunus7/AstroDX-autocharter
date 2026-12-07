@@ -106,8 +106,9 @@ highlight its range in the waveform and overview and fill the BPM field.
 either edge. Listen for the transition, enter its chart beat, and choose
 **Set tempo**.
 Brief changes and changes between equivalent beat rates can be missed.
-Audio-rules pacing can use the slower pulse in a strongly alternating triplet
-passage while retaining the BPM and subdivisions you confirmed.
+Audio-rules pacing can follow the slower pulse in an alternating triplet
+passage or a faster pulse when both halves of each beat have sustained attacks.
+The export keeps the BPM and subdivisions you confirmed.
 
 In **Edit tempo changes**, open **Measure passage BPM** to estimate the tempo
 of a steady section at least five seconds long. Pick a result to fill the BPM

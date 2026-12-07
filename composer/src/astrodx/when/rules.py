@@ -56,6 +56,34 @@ def doubled_pulse_starts(grid):
     return frozenset(int(tick // GRID) for tick in ticks[paired])
 
 
+def _faster_binary_pulse(ticks, bpm, onset):
+    """Find long half-tempo sections with a sustained attack on both halves of the beat."""
+    supported = np.zeros(len(ticks), dtype=bool)
+    reference = max(1e-6, float(np.quantile(onset, 0.9)))
+    changes = np.r_[0, np.flatnonzero(bpm[1:] != bpm[:-1]) + 1, len(ticks)]
+    for start, end in zip(changes, changes[1:]):
+        if not 74 <= bpm[start] < 90:
+            continue
+        attacks = onset[start:end]
+        if np.ptp(attacks) <= 0.10 * reference:
+            continue
+        beats, phase = np.divmod(ticks[start:end], GRID)
+        blocks = np.r_[0, np.flatnonzero(np.diff(beats // 16)) + 1, len(beats)]
+        evidence = []
+        for left, right in zip(blocks, blocks[1:]):
+            positions = phase[left:right]
+            samples = attacks[left:right]
+            whole = samples[positions == 0]
+            half = samples[positions == GRID // 2]
+            if min(len(whole), len(half)) < 12:
+                continue
+            pulse, offbeat = whole.mean(), half.mean()
+            evidence.append(min(pulse, offbeat) >= max(0.64 * reference, 0.82 * max(pulse, offbeat)))
+        if len(evidence) >= 3 and np.mean(evidence) >= 0.70:
+            supported[start:end] = True
+    return supported
+
+
 def audio_rule_timing(grid, level=REFERENCE_LEVEL):
     """Score reference-level hits before the active-passage difficulty step."""
     if not len(grid.seconds):
@@ -65,15 +93,18 @@ def audio_rule_timing(grid, level=REFERENCE_LEVEL):
     attacks = grid.features[:, ATTACK_COLUMN]
     offsets = _slower_pulse_offsets(ticks, grid.tempo_bpm, attacks)
     slower = offsets >= 0
+    faster = _faster_binary_pulse(ticks, grid.tempo_bpm, grid.onset)
+    subdivisions = np.where(faster, 2, 1)
     stretch = np.where(slower, 2, 1)
-    phase = ticks - np.maximum(0, offsets)
+    phase = ticks * subdivisions - np.maximum(0, offsets)
 
     scale = max(0.01, float(np.quantile(attacks, 0.9)))
     strength = np.clip(attacks / scale, 0, 1.35)
     meter = (0.48 * (phase % (stretch * (GRID // 3)) == 0)
              + 0.40 * (phase % (stretch * (GRID // 4)) == 0)
              + 0.23 * (phase % (stretch * (GRID // 2)) == 0))
-    ranking_grid = replace(grid, tempo_bpm=grid.tempo_bpm / stretch) if np.any(slower) else grid
+    pacing_bpm = grid.tempo_bpm * subdivisions / stretch
+    ranking_grid = replace(grid, tempo_bpm=pacing_bpm) if np.any(slower | faster) else grid
     ranking = rank_slow_attacks(ranking_grid, 0.38 * strength + 0.62 * meter)
 
     # Bound the pace in both beat and real time so tempo changes cannot
@@ -81,7 +112,7 @@ def audio_rule_timing(grid, level=REFERENCE_LEVEL):
     steps = max(0, min(5, level - 10))
     hits_per_beat = 1.25 + 0.45 * steps
     hits_per_second = 3.0 + 0.65 * steps
-    target = np.minimum(hits_per_beat / stretch, hits_per_second * 60 / grid.tempo_bpm)
+    target = np.minimum(hits_per_beat * subdivisions / stretch, hits_per_second * 60 / grid.tempo_bpm)
     peak = np.zeros(beat_ids[-1] + 1)
     np.maximum.at(peak, beat_ids, strength)
     target *= 0.54 + 0.46 * np.minimum(1, peak[beat_ids])
