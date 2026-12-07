@@ -11,6 +11,7 @@ from astrodx.when.command import plan_audio_timing
 from astrodx.when.model import (bar_budget, evaluate, fit, keep_unedited_timing, matching_metrics,
                                 probabilities, rank_slow_attacks, select)
 
+from astrodx.when.rules import _slower_pulse_offsets, audio_rule_timing
 
 def make_grid(times, bars=None, features=None):
     times = np.asarray(times, dtype=np.float64)
@@ -64,6 +65,29 @@ class WhenTests(unittest.TestCase):
                                       scores)
         np.testing.assert_array_equal(rank_slow_attacks(replace(grid, density_scale=np.full(len(beats), 0.45)), scores),
                                       scores)
+
+    def test_doubled_triplet_grid_uses_slower_pacing_without_touching_straight_sections(self):
+        phases = np.array([0, 12, 16, 24, 32, 36])
+        ticks = (48 * np.arange(96)[:, None] + phases).ravel()
+        triplets = np.tile([0.8, 0.12, 0.9, 0.12, 0.9, 0.12], (48, 1))
+        triplets[1::2, 0] = 0.45
+        straight = np.tile([0.8, 0.55, 0.15, 0.75, 0.15, 0.55], (48, 1))
+        straight[1::2, 0] = 0.45
+        values = np.vstack([triplets, straight]).ravel()
+        bpm = np.repeat([114, 115], 48 * len(phases))
+        offsets = _slower_pulse_offsets(ticks, bpm, values)
+        np.testing.assert_array_equal(offsets, np.where(bpm == 114, 0, -1))
+        self.assertTrue((_slower_pulse_offsets(ticks[:96], bpm[:96], values[:96]) == -1).all())
+        self.assertTrue((_slower_pulse_offsets(ticks, np.full(len(ticks), 150), values) == -1).all())
+        shifted = np.vstack([np.roll(triplets, 1, axis=0), straight]).ravel()
+        np.testing.assert_array_equal(_slower_pulse_offsets(ticks, bpm, shifted), np.where(bpm == 114, 48, -1))
+        slower = offsets >= 0
+
+        beats = ticks / 48
+        grid = make_grid(beats, features=values[:, None])
+        grid = replace(grid, tempo_bpm=bpm)
+        scores, _ = audio_rule_timing(grid)
+        self.assertLess(scores[slower].sum(), 0.60 * scores[~slower].sum())
 
     def test_audio_rules_scale_difficulty_and_preserve_manual_rests_without_a_model(self):
         seconds = np.arange(128) / 16

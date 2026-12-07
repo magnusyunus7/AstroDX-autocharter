@@ -1,10 +1,49 @@
 """Choose timing from audio attacks and the confirmed beat grid."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from .data import ATTACK_COLUMN, GRID
 from .density import REFERENCE_LEVEL
 from .model import rank_slow_attacks
+
+
+def _slower_pulse_offsets(ticks, bpm, attacks):
+    """Find the downbeat shift in doubled triplet grids, or -1 for ordinary pacing."""
+    offsets = np.full(len(ticks), -1, dtype=int)
+    changes = np.r_[0, np.flatnonzero(bpm[1:] != bpm[:-1]) + 1, len(ticks)]
+    for start, end in zip(changes, changes[1:]):
+        if not 90 <= bpm[start] <= 125:
+            continue
+        segment = slice(start, end)
+        beats, phase = np.divmod(ticks[segment], GRID)
+        onset = attacks[segment]
+        blocks = np.r_[0, np.flatnonzero(np.diff(beats // 16)) + 1, len(beats)]
+        evidence = []
+        for left, right in zip(blocks, blocks[1:]):
+            positions = phase[left:right]
+            whole = positions == 0
+            if np.count_nonzero(whole) < 12:
+                continue
+            samples = onset[left:right]
+            triplets = samples[np.isin(positions, (GRID // 3, 2 * GRID // 3))]
+            straight = samples[np.isin(positions, (GRID // 4, GRID // 2, 3 * GRID // 4))]
+            even = beats[left:right][whole] % 2 == 0
+            pulses = samples[whole]
+            if len(triplets) and len(straight) and np.any(even) and not np.all(even):
+                triplet = float(triplets.mean())
+                even_attack, odd_attack = pulses[even].mean(), pulses[~even].mean()
+                evidence.append((triplet >= max(0.35, 1.25 * straight.mean()),
+                                 even_attack, odd_attack))
+        # Require sustained triplets and a consistently stronger alternate beat.
+        if len(evidence) < 3:
+            continue
+        votes, even, odd = np.asarray(evidence).T
+        even, odd = np.median(even), np.median(odd)
+        if votes.mean() >= 0.70 and max(even, odd) >= 1.18 * max(0.01, min(even, odd)):
+            offsets[segment] = 0 if even > odd else GRID
+    return offsets
 
 
 def audio_rule_timing(grid, level=REFERENCE_LEVEL):
@@ -13,22 +52,26 @@ def audio_rule_timing(grid, level=REFERENCE_LEVEL):
         return np.array([]), np.array([])
     ticks = np.rint(grid.beats * GRID).astype(int)
     _, beat_ids = np.unique(ticks // GRID, return_inverse=True)
-    phase = ticks % GRID
-
     attacks = grid.features[:, ATTACK_COLUMN]
+    offsets = _slower_pulse_offsets(ticks, grid.tempo_bpm, attacks)
+    slower = offsets >= 0
+    stretch = np.where(slower, 2, 1)
+    phase = ticks - np.maximum(0, offsets)
+
     scale = max(0.01, float(np.quantile(attacks, 0.9)))
     strength = np.clip(attacks / scale, 0, 1.35)
-    meter = (0.48 * (phase % (GRID // 3) == 0)
-             + 0.40 * (phase % (GRID // 4) == 0)
-             + 0.23 * (phase % (GRID // 2) == 0))
-    ranking = rank_slow_attacks(grid, 0.38 * strength + 0.62 * meter)
+    meter = (0.48 * (phase % (stretch * (GRID // 3)) == 0)
+             + 0.40 * (phase % (stretch * (GRID // 4)) == 0)
+             + 0.23 * (phase % (stretch * (GRID // 2)) == 0))
+    ranking_grid = replace(grid, tempo_bpm=grid.tempo_bpm / stretch) if np.any(slower) else grid
+    ranking = rank_slow_attacks(ranking_grid, 0.38 * strength + 0.62 * meter)
 
     # Bound the pace in both beat and real time so tempo changes cannot
     # make the same difficulty suddenly require twice as many hits.
     steps = max(0, min(5, level - 10))
     hits_per_beat = 1.25 + 0.45 * steps
     hits_per_second = 3.0 + 0.65 * steps
-    target = np.minimum(hits_per_beat, hits_per_second * 60 / grid.tempo_bpm)
+    target = np.minimum(hits_per_beat / stretch, hits_per_second * 60 / grid.tempo_bpm)
     peak = np.zeros(beat_ids[-1] + 1)
     np.maximum.at(peak, beat_ids, strength)
     target *= 0.54 + 0.46 * np.minimum(1, peak[beat_ids])
