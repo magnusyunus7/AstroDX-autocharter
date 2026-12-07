@@ -515,9 +515,11 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(report["placed_anchors"], len(anchors))
 
     def test_chord_accents_need_a_spaced_active_tap(self):
-        anchors = [(0, 0), (48, 0.5), (96, 1.0), (108, 1.125), (144, 1.5)]
-        for accent, quiet, count in ((1, False, 2), (1, True, 1), (2, False, 1)):
-            with self.subTest(accent=accent, quiet=quiet):
+        for accent, quiet, next_tick, count in (
+            (1, False, 108, 2), (1, True, 108, 1), (2, False, 108, 2), (2, False, 104, 1),
+        ):
+            with self.subTest(accent=accent, quiet=quiet, next_tick=next_tick):
+                anchors = [(tick, tick / 96) for tick in (0, 48, 96, next_tick, 144)]
                 section = window(0, anchors, [[tap(0)], [tap(1)], [tap(2)], [tap(3)], [tap(4)]])
                 if quiet:
                     section["phrase_by_anchor"] = ["active", "break", "active", "active", "active"]

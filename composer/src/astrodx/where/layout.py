@@ -917,7 +917,7 @@ def _place_accent_chord(states, choices, anchors, groups, timing, motif_scale, b
         if beat not in chord_accents or len(group) != 1 or group[0]["kind"] != "tap":
             continue
         gap = min(seconds - anchors[index - 1][1], anchors[index + 1][1] - seconds)
-        if gap >= 0.145 and all(abs(seconds - chord) > 0.50 for chord in existing):
+        if gap + EPSILON >= CONTACT and all(abs(seconds - chord) > 0.50 for chord in existing):
             accents.append((gap, index))
 
     for _, index in sorted(accents, reverse=True)[:2]:
