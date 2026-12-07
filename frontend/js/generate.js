@@ -217,7 +217,17 @@ export class GeneratePanel {
         (entry.draft_id === current ? " · Current draft" : "");
       const note = document.createElement("p");
       note.textContent = entry.note;
-      row.append(jump, draft, note);
+      row.append(jump, draft);
+      if (entry.draft_available) {
+        const download = document.createElement("a");
+        download.className = "small";
+        download.href = api.reviewedDraftUrl(this.project.id, entry.draft_id);
+        download.download = "";
+        download.textContent = "Download draft";
+        download.setAttribute("aria-label", `Download draft ${entry.draft_id.slice(0, 8)}`);
+        row.append(" · ", download);
+      }
+      row.append(note);
       return row;
     });
     $("g-feedback-list").replaceChildren(...rows);

@@ -250,6 +250,11 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
         assert kwargs["model"] == (model if used_model else None)
         assert kwargs["tempo"] == [(Fraction(0), 120), (Fraction(3, 2), 90)]
         assert kwargs["density_ramps"] == [(0.5, 1.5, 0.0, 1.75)]
+        if kwargs["seed"]:
+            reroll_report = {**report, "seed": kwargs["seed"]}
+            return pipeline.Draft(draft.text.replace("{4}1,", "{4}2,"),
+                                  [{**draft.preview[0], "buttons": [2]}], reroll_report,
+                                  {**draft.trace, "report": reroll_report})
         return draft
 
     monkeypatch.setattr(pipeline, "compose", compose_with_tempo)
@@ -313,6 +318,25 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
     assert client.put(f"/api/projects/{pid}/timing", json={**timing, "first": 0.125}).status_code == 200
     assert client.get(f"/api/projects/{pid}/generated").json() is None
     assert client.get(feedback).json() == [second_note.json(), first_note.json()]
+    assert first_note.json()["draft_available"] and second_note.json()["draft_available"]
+
+    def reviewed(draft_id):
+        return client.get(f"/api/projects/{pid}/reviewed-drafts/{draft_id}/export.adx")
+
+    first_export = reviewed(current["draft_id"])
+    second_export = reviewed(rerolled["draft_id"])
+    assert first_export.status_code == second_export.status_code == 200
+    assert f'Seed%200%20-%20{current["draft_id"][:8]}' in first_export.headers["content-disposition"]
+    assert f'Seed%201%20-%20{rerolled["draft_id"][:8]}' in second_export.headers["content-disposition"]
+    for export, expected_chart in [(first_export, draft.text), (second_export, expected.replace("{4}1,", "{4}2,"))]:
+        with zipfile.ZipFile(io.BytesIO(export.content)) as bundle:
+            assert bundle.testzip() is None
+            chart_path = next(name for name in bundle.namelist() if name.endswith("/maidata.txt"))
+            assert bundle.read(chart_path).decode("utf-8") == expected_chart
+            assert bundle.read(chart_path.replace("maidata.txt", "track.mp3")) == mp3.read_bytes()
+    assert reviewed("f" * 32).status_code == 404
+    assert reviewed("unknown").status_code == 404
+
     assert client.put(f"/api/projects/{pid}/timing", json=timing).status_code == 200
     recovered = client.post(feedback, json={"draft_id": rerolled["draft_id"], "seconds": 2,
                                              "note": "Saved after recovery"})

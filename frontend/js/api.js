@@ -32,6 +32,7 @@ export const api = {
   generate: async (id, body) => (await req("POST", `/api/projects/${id}/generate`, body)).json(),
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
   exportUrl: (id) => `/api/projects/${id}/export.adx`,
+  reviewedDraftUrl: (id, draftId) => `/api/projects/${id}/reviewed-drafts/${encodeURIComponent(draftId)}/export.adx`,
   generationReportUrl: (id) => `/api/projects/${id}/generation-report`,
   generationFeedback: async (id) =>
     (await req("GET", `/api/projects/${id}/generation-feedback`)).json(),

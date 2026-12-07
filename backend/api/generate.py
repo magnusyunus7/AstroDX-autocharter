@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import uuid
@@ -51,6 +52,7 @@ class SavedFeedback(FeedbackIn):
     seed: int
     slot: int
     level: str
+    draft_available: bool = False
 
 
 def _gen_path(pid: str) -> Path:
@@ -77,8 +79,7 @@ def _uses_project_timing(project, saved):
             and [[str(beat), bpm] for beat, bpm in timing.chart_tempo()] == report["tempo_map"])
 
 
-def _save(pid, record):
-    destination = _gen_path(pid)
+def _save_json(destination: Path, record: dict):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as handle:
         path = Path(handle.name)
         try:
@@ -143,7 +144,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
               "density_ranges": [item.model_dump() for item in body.density_ranges],
               "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace,
               "timing_snapshot": p.timing.model_dump(mode="json")}
-    _save(pid, result)
+    _save_json(_gen_path(pid), result)
     return _public(result)
 
 
@@ -167,6 +168,19 @@ def _feedback_path(pid: str) -> Path:
     return storage.project_dir(pid) / "generation-feedback.jsonl"
 
 
+def _reviewed_draft_path(folder: Path, draft_id: str) -> Path:
+    if not re.fullmatch(r"[a-f0-9]{32}", draft_id):
+        raise ValueError("invalid draft id")
+    return folder / "reviewed-drafts" / (draft_id + ".json")
+
+
+def _draft_available(folder: Path, draft_id: str) -> bool:
+    try:
+        return _reviewed_draft_path(folder, draft_id).is_file()
+    except ValueError:
+        return False
+
+
 @router.get("/projects/{pid}/generation-feedback")
 def list_generation_feedback(pid: str) -> list[SavedFeedback]:
     get_project_or_404(pid)
@@ -174,15 +188,18 @@ def list_generation_feedback(pid: str) -> list[SavedFeedback]:
         lines = _feedback_path(pid).read_bytes().split(b"\n")
     except FileNotFoundError:
         return []
+    folder = storage.project_dir(pid)
     notes = []
     for line in reversed(lines):
         if not line:
             continue
         try:
-            notes.append(SavedFeedback.model_validate_json(line))
+            entry = SavedFeedback.model_validate_json(line)
         except ValidationError:
             # An interrupted append can leave an incomplete record.
             continue
+        entry.draft_available = _draft_available(folder, entry.draft_id)
+        notes.append(entry)
     return notes
 
 
@@ -195,6 +212,11 @@ def generation_feedback(pid: str, body: FeedbackIn):
     note = body.note.strip()
     if not note or body.seconds > project.duration:
         raise HTTPException(400, "enter a note and a timestamp inside the song")
+    snapshot = _reviewed_draft_path(storage.project_dir(pid), body.draft_id)
+    if not snapshot.is_file():
+        snapshot.parent.mkdir(exist_ok=True)
+        _save_json(snapshot, {"title": result["title"], "seed": result["seed"],
+                              "maidata": with_artist(result["maidata"], project.artist)})
     data = {"draft_id": body.draft_id, "seconds": round(body.seconds, 3), "note": note,
             "seed": result["seed"], "slot": result["slot"], "level": result["level"]}
     line = (json.dumps(data, ensure_ascii=False) + "\n").encode("utf-8")
@@ -204,7 +226,33 @@ def generation_feedback(pid: str, body: FeedbackIn):
             if out.read(1) != b"\n":
                 line = b"\n" + line
         out.write(line)
-    return data
+    return {**data, "draft_available": True}
+
+
+def _pack_export(folder: Path, title: str, maidata: str, jacket: str | None, extension: str):
+    from astrodx.where.__main__ import pack
+
+    with tempfile.NamedTemporaryFile(suffix=extension, delete=False) as handle:
+        path = Path(handle.name)
+    try:
+        pack(path, title, folder / "track.mp3", maidata, folder / jacket if jacket else None)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return FileResponse(path, media_type="application/zip", filename=safe_name(title) + extension,
+                        background=BackgroundTask(path.unlink, missing_ok=True))
+
+
+@router.get("/projects/{pid}/reviewed-drafts/{draft_id}/export.adx")
+def export_reviewed_draft(pid: str, draft_id: str):
+    project = get_project_or_404(pid)
+    folder = storage.project_dir(pid)
+    try:
+        saved = json.loads(_reviewed_draft_path(folder, draft_id).read_text(encoding="utf-8"))
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "this draft has no saved chart") from None
+    name = f'{saved["title"]} - Seed {saved["seed"]} - {draft_id[:8]}'
+    return _pack_export(folder, name, saved["maidata"], project.jacket, ".adx")
 
 
 def _export(pid, extension):
@@ -214,19 +262,8 @@ def _export(pid, extension):
     if result and "maidata" in result:
         if not _uses_project_timing(p, result):
             raise HTTPException(409, "timing changed since generation; generate a new chart")
-        from astrodx.where.__main__ import pack
-
-        title = result["title"]
-        with tempfile.NamedTemporaryFile(suffix=extension, delete=False) as handle:
-            path = Path(handle.name)
-        try:
-            pack(path, title, folder / "track.mp3", with_artist(result["maidata"], p.artist),
-                 folder / p.jacket if p.jacket else None)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return FileResponse(path, media_type="application/zip", filename=safe_name(title) + extension,
-                            background=BackgroundTask(path.unlink, missing_ok=True))
+        return _pack_export(folder, result["title"], with_artist(result["maidata"], p.artist),
+                            p.jacket, extension)
     if not (folder / "maidata.txt").is_file():
         raise HTTPException(404, "generate a chart first")
     text = with_artist((folder / "maidata.txt").read_text(encoding="utf-8"), p.artist)
