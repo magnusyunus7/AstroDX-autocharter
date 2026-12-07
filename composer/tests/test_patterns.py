@@ -3,10 +3,11 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
-from astrodx.chart.ir import ChartData, Hold, Path as SlidePath, Segment, Slide, Tap, Touch
+from astrodx.chart.ir import GRID, ChartData, Hold, Path as SlidePath, Segment, Slide, Tap, Touch
 from astrodx.patterns.library import mine
 from astrodx.patterns.motifs import BAR_TICKS, Gesture, extract_motifs
 from astrodx.patterns.retrieve import fits_window, retrieve
+from astrodx.patterns.starter import StarterPatterns
 from astrodx.where.layout import motif_window_checker
 
 
@@ -75,6 +76,35 @@ class MotifTests(unittest.TestCase):
         self.assertFalse(fits_window([[hold], [hold]], [0, 192], 1))
         self.assertFalse(fits_window([[hold], [tap]], [0, 191], 1))
         self.assertFalse(fits_window([[hold]], [BAR_TICKS - 191], 1))
+
+
+class StarterPatternTests(unittest.TestCase):
+    def test_mixed_inner_touch_keeps_the_original_slide_and_hit_times(self):
+        ticks = tuple(GRID * index // 2 for index in range(8))
+        options = {motif["motif_id"]: motif["gestures_by_anchor"]
+                   for motif in StarterPatterns(14).find(1, ticks, 16)}
+        variations = {name: groups for name, groups in options.items() if name.startswith("starter/mixed-touch-")}
+        self.assertTrue(variations)
+        for name, variation in variations.items():
+            original = options[name.replace("mixed-touch", "mixed")]
+            changed = [i for i, groups in enumerate(zip(original, variation, strict=True)) if groups[0] != groups[1]]
+            self.assertEqual(len(changed), 1)
+            index = changed[0]
+            self.assertEqual(original[index][0]["kind"], "tap")
+            self.assertEqual(variation[index], [
+                {"kind": "touch", "sensor_group": "B", "ring_offset": original[index][0]["ring_offset"]}
+            ])
+            for left, group in zip(ticks, original, strict=True):
+                if group[0]["kind"] == "slide":
+                    self.assertFalse(left + 3 * GRID // 4 <= ticks[index] <= left + 7 * GRID // 4)
+
+    def test_mixed_inner_touch_needs_space_and_stays_out_of_easier_levels(self):
+        roomy = tuple(GRID * index // 2 for index in range(8))
+        close = tuple(GRID * index // 4 for index in range(16))
+        for level, ticks in ((11, roomy), (14, close)):
+            with self.subTest(level=level, ticks=ticks):
+                self.assertFalse(any("mixed-touch" in motif["motif_id"]
+                                     for motif in StarterPatterns(level).find(1, ticks, 16)))
 
 
 class LibraryTests(unittest.TestCase):

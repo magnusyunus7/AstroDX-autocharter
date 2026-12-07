@@ -89,4 +89,20 @@ class StarterPatterns:
                     j = available_holds[phase % len(available_holds)]
                     mixed[j] = [{**groups[j][0], "kind": "hold", "duration_ticks": GRID // 4}]
                 add(f"mixed-{phase}", "slide", mixed)
+                if self.level < 12:
+                    continue
+                # Keep an inward accent away from the slide sweep and adjacent hits.
+                touch_slots = [
+                    j for j in free
+                    if 0 < j < len(ticks) - 1
+                    and len(mixed[j]) == 1 and mixed[j][0]["kind"] == "tap"
+                    and min(ticks[j] - ticks[j - 1], ticks[j + 1] - ticks[j]) >= GRID // 2
+                    and all(not ticks[head] + 3 * GRID // 4 <= ticks[j] <= ticks[head] + 7 * GRID // 4
+                            for head in heads)
+                ]
+                if touch_slots:
+                    j = max(touch_slots, key=lambda j: min(ticks[j] - ticks[j - 1], ticks[j + 1] - ticks[j]))
+                    variation = mixed.copy()
+                    variation[j] = [{"kind": "touch", "sensor_group": "B", "ring_offset": mixed[j][0]["ring_offset"]}]
+                    add(f"mixed-touch-{phase}", "slide", variation)
         return sorted(result, key=lambda motif: 0 if motif["family"] == "slide" else 1)[:top]
