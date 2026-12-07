@@ -96,7 +96,7 @@ def technique_options(name, anchors, timing, boundary, scale):
     return islice(variants(anchors, timing, boundary, scale), 18)
 
 
-def paired_slide_cells(beat):
+def paired_slide_cells(beat, step=1, duration=SHORT_SLIDE):
     """Offer mirrored, opposing routes with staggered body travel."""
     shapes = (
         ((0, 2), (0, 3), (1, -3)),
@@ -107,11 +107,12 @@ def paired_slide_cells(beat):
     waits = (Fraction(5, 6), Fraction(11, 12), Fraction(23, 24))
     for shape, rotation, mirror in product(shapes, range(4), (1, -1)):
         notes = []
-        for i, ((head, step), wait) in enumerate(zip(shape, waits, strict=True)):
+        for i, ((head, route), wait) in enumerate(zip(shape, waits, strict=True)):
             for pad in (head, head + 4):
                 start = (rotation + pad * mirror) % 8 + 1
-                end = (rotation + (pad + step) * mirror) % 8 + 1
-                notes.append(Slide(beat + Fraction(i, 3), start, (Path((Segment("-", end, length=SHORT_SLIDE),), wait),)))
+                end = (rotation + (pad + route) * mirror) % 8 + 1
+                notes.append(Slide(beat + Fraction(i * step, 3), start,
+                                   (Path((Segment("-", end, length=duration),), wait * step),)))
         yield tuple(notes)
 
 

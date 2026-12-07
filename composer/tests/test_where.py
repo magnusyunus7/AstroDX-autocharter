@@ -119,6 +119,25 @@ class ArrangementTests(unittest.TestCase):
         _, protected = arrange(plan, tempo, 0, 6, slide_patterns=True, paired_slide_starts=(Fraction(0),))
         self.assertFalse(protected["slide_patterns"])
 
+    def test_paired_slides_follow_a_doubled_pulse_with_confirmed_grid_durations(self):
+        beat_seconds = 60 / 114
+        tempo = [(Fraction(0), 114)]
+        ticks = (0, 24, 48, 96, 192, 216, 240, 288)
+        windows = [window(bar, [(tick, tick / 48 * beat_seconds) for tick in part],
+                          [[tap(i % 4)] for i in range(len(part))])
+                   for bar, part in enumerate((ticks[:4], ticks[4:]))]
+        windows.append(window(2, [(384, 8 * beat_seconds)], [[tap(1), tap(5)]]))
+        timed, report = arrange(document(*windows), tempo, 0, 6, slide_patterns=True,
+                                paired_slide_starts={Fraction(0): 2}, slide_support=lambda *args: 0)
+        burst, = report["slide_patterns"]
+        self.assertEqual(burst["stars"], 12)
+        slides = [note for note in timed.chart.notes if isinstance(note, Slide)]
+        self.assertEqual({note.beat for note in slides},
+                         {Fraction(0), Fraction(2, 3), Fraction(4, 3), Fraction(4), Fraction(14, 3), Fraction(16, 3)})
+        self.assertEqual({note.paths[0].travel_beats for note in slides}, {Fraction(1, 4)})
+        self.assertEqual(timed.chart.tempo, tempo)
+        self.assertTrue(timed.roundtrip())
+
     def test_sustained_cue_can_use_three_distinct_paired_slide_cells(self):
         tempo = [(Fraction(0), 60)]
         ticks = (0, 12, 24, 48, 96, 108, 120, 144, 192, 204, 216, 240)

@@ -19,6 +19,7 @@ from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
 from astrodx.when.data import candidate_grid, difficulty_grid
 from astrodx.when.density import REFERENCE_LEVEL, difficulty_settings
+from astrodx.when.rules import doubled_pulse_starts
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange, motif_window_checker
 from astrodx.where.rules import musical_end
@@ -190,7 +191,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         protected.extend((directive.start, directive.end) for directive in phrases)
         last_beat = Fraction(when["moments"][-1]["beat_tick"], when["ticks_per_beat"])
         timing = TimedChart(ChartData(tempo, []), first, {})
-        paired_starts = slide_accents.paired_slide_starts(timing, last_beat, end, protected)
+        paired_starts = slide_accents.paired_slide_starts(timing, last_beat, end, protected, doubled_pulse_starts(grid))
     modes = _candidate_modes(candidates, festival, slide_patterns)
     check_window = motif_window_checker(tempo, first)
     alternatives = {

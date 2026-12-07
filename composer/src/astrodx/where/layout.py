@@ -1157,12 +1157,15 @@ def _finish_slow_chords(layout, timing, quiet, chord_accents):
 
 def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
     technique_beats = {beat for technique in layout.techniques for beat in technique.beats}
-    starts = tuple(starts)
-    three_cells = ((beat, 3) for beat in starts if beat + 2 in starts)
-    opportunities = chain(three_cells, ((beat, 2) for beat in starts))
-    for start, cell_count in opportunities:
-        cells = tuple(start + 2 * i for i in range(cell_count))
-        stop = start + 2 * cell_count
+    steps = starts if isinstance(starts, Mapping) else dict.fromkeys(starts, 1)
+    three_cells = ((beat, step, 3) for beat, step in steps.items() if steps.get(beat + 2 * step) == step)
+    opportunities = chain(three_cells, ((beat, step, 2) for beat, step in steps.items()))
+    for start, step, cell_count in opportunities:
+        width = 2 * step
+        cells = tuple(start + width * i for i in range(cell_count))
+        stop = start + width * cell_count
+        if any(start < beat < stop for beat, _ in timing.chart.tempo):
+            continue
         if any(start <= beat < stop for beat in quiet | technique_beats):
             continue
         left, right = timing.audio_seconds(start), timing.audio_seconds(stop)
@@ -1170,7 +1173,7 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
             continue
         old = tuple(note for note in layout.notes if start <= note.beat < stop)
         old_beats = {note.beat for note in old}
-        if any(sum(cell <= beat < cell + 2 for beat in old_beats) < 4 for cell in cells):
+        if any(sum(cell <= beat < cell + width for beat in old_beats) < 4 for cell in cells):
             continue
         if any(action.kind in {"slide", "hold"} and action.end > right
                for note in old for action in _moment_actions(note, timing)):
@@ -1183,8 +1186,9 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
             local = sorted(context + actions, key=lambda action: (action.start, action.end, action.button))
             return not has_pad_conflict(local) and bool(_schedule(local, EMPTY_HANDS))
 
+        duration = slide_duration(QUICK_SLIDE, timing.chart.bpm_at(start))
         variants = [
-            [(notes, actions) for notes in paired_slide_cells(cell)
+            [(notes, actions) for notes in paired_slide_cells(cell, step, duration)
              if fits(actions := _actions(notes, timing))]
             for cell in cells
         ]

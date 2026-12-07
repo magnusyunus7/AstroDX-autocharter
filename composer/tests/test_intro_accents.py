@@ -23,6 +23,22 @@ class OpeningAndAccentTests(unittest.TestCase):
         self.assertEqual(scales[1000], 0.37)
         self.assertEqual(scales[2200], 1)
 
+    def test_paired_slide_cues_on_doubled_pulses_respect_manual_pacing(self):
+        timing = TimedChart(ChartData([(Fraction(0), 114)], []), 0, {})
+        frames = np.arange(2400) / 200
+        onset = np.full(len(frames), 0.05)
+        for cell in range(0, 16, 4):
+            for step, attack in ((0, .25), (Fraction(2, 3), .25), (Fraction(4, 3), .25), (Fraction(8, 3), .6)):
+                seconds = timing.audio_seconds(cell + step)
+                onset[np.abs(frames - seconds) < .012] = attack
+        accents = SlideAccents(frames, onset, np.ones(len(frames)), timing.chart.tempo)
+        doubled = frozenset(range(0, 16, 2))
+        self.assertFalse(accents.paired_slide_starts(timing, 16, 12, ()))
+        cues = accents.paired_slide_starts(timing, 16, 12, (), doubled)
+        self.assertEqual(cues, {Fraction(0): 2, Fraction(4): 2, Fraction(8): 2})
+        protected = ((0, timing.audio_seconds(4)),)
+        self.assertNotIn(Fraction(0), accents.paired_slide_starts(timing, 16, 12, protected, doubled))
+
     def test_repeated_lane_requires_an_attack_standing_out_from_its_surroundings(self):
         frames = np.arange(400) / 100
         onset = np.full(400, 0.02)

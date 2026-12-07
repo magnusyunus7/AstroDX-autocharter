@@ -46,6 +46,16 @@ def _slower_pulse_offsets(ticks, bpm, attacks):
     return offsets
 
 
+def doubled_pulse_starts(grid):
+    """Return chart beats on the supported slower downbeat grid."""
+    ticks = np.rint(grid.beats * GRID).astype(int)
+    if not len(ticks):
+        return frozenset()
+    offsets = _slower_pulse_offsets(ticks, grid.tempo_bpm, grid.features[:, ATTACK_COLUMN])
+    paired = (offsets >= 0) & ((ticks - offsets) % (2 * GRID) == 0)
+    return frozenset(int(tick // GRID) for tick in ticks[paired])
+
+
 def audio_rule_timing(grid, level=REFERENCE_LEVEL):
     """Score reference-level hits before the active-passage difficulty step."""
     if not len(grid.seconds):
