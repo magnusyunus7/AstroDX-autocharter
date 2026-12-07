@@ -280,6 +280,24 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(report["simplified_contacts"], 0)
                 self.assertEqual(report["adjustments"], [{"bar": bar, "reason": "alternate_motif"}])
 
+    def test_spaces_an_unaccented_rapid_tap_in_a_chord(self):
+        anchors = [(0, 0.0), (24, 0.15), (48, 0.30), (72, 0.45)]
+        for protect in ("none", "accent", "flag", "break"):
+            with self.subTest(protect=protect):
+                repeated = {**tap(0), "flags": "x"} if protect == "flag" else tap(0)
+                section = window(0, anchors, [[tap(0)], [repeated, tap(4)], [tap(3)], [tap(6)]])
+                if protect == "break":
+                    section["phrase_by_anchor"] = ["break"] * len(anchors)
+                accents = frozenset({Fraction(1, 2)}) if protect == "accent" else frozenset()
+                timed, report = arrange(document(section), [(Fraction(0), 200)], 0, 2,
+                                        repeat_accents=accents)
+                actual = timed.chart.notes
+                self.assertEqual([note.beat for note in actual],
+                                 [Fraction(0), Fraction(1, 2), Fraction(1, 2), Fraction(1), Fraction(3, 2)])
+                self.assertEqual(report["note_types"], {"tap": 5})
+                self.assertEqual(report["spaced_rapid_taps"], int(protect == "none"))
+                self.assertEqual(actual[0].button in {note.button for note in actual[1:3]}, protect != "none")
+
     def test_recent_motif_varies_only_an_unprotected_interior_tap(self):
         primary = [[tap(0)], [{**tap(2), "flags": "x"}], [tap(3)], [tap(5)]]
         invalid = [[{"kind": "hold", "ring_offset": 0, "duration_ticks": 1536}], *primary[1:]]

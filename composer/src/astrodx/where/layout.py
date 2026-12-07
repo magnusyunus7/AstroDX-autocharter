@@ -23,6 +23,8 @@ GRAND_V_MIN_TRAVEL_SECONDS = 0.27
 LAYOUT_BEAM = 4
 HAND_BEAM = 4
 MOTIF_VARIATION_LIMIT = 8
+RAPID_TAP_VARIATION_LIMIT = 6
+RAPID_TAP_GAP_SECONDS = 0.16
 MOTIF_VARIATION_EXTRA_COST = 0.25
 
 
@@ -720,6 +722,13 @@ def _simplified_contacts(windows, notes, adjustments, scale):
     return lost
 
 
+def _move_tap(groups, index, position, lane):
+    alternate = list(groups)
+    alternate[index] = list(groups[index])
+    alternate[index][position] = {**groups[index][position], "ring_offset": lane}
+    return alternate
+
+
 def _tap_variations(anchors, groups, repeat_accents):
     """Move one plain interior tap, keeping chords, sustains and accents intact."""
     for index, (beat, _) in enumerate(anchors[1:-1], 1):
@@ -731,9 +740,25 @@ def _tap_variations(anchors, groups, repeat_accents):
         for step in (1, -1, 2, -2):
             lane = (tap["ring_offset"] + step) % 8
             if lane not in nearby:
-                alternate = list(groups)
-                alternate[index] = [{**tap, "ring_offset": lane}]
-                yield alternate
+                yield _move_tap(groups, index, 0, lane)
+
+
+def _rapid_tap_variations(anchors, groups, repeat_accents):
+    """Vary a fast return on an unaccented tap without changing its note type or time."""
+    for index in range(1, len(anchors) - 1):
+        beat, seconds = anchors[index]
+        if beat in repeat_accents or seconds - anchors[index - 1][1] >= RAPID_TAP_GAP_SECONDS:
+            continue
+        previous_pads = {note["ring_offset"] for note in groups[index - 1] if note["kind"] != "touch"}
+        for position, tap in enumerate(groups[index]):
+            if tap["kind"] != "tap" or tap.get("flags") or tap["ring_offset"] not in previous_pads:
+                continue
+            nearby = previous_pads | {note["ring_offset"] for row in groups[index:index + 2]
+                                      for note in row if note["kind"] != "touch"}
+            for step in (1, -1, 2, -2):
+                lane = (tap["ring_offset"] + step) % 8
+                if lane not in nearby:
+                    yield _move_tap(groups, index, position, lane)
 
 
 def _single_slide_to_tap_alternatives(anchors, groups, quiet):
@@ -832,6 +857,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     recent_motifs = []
     recent_movement_reuses = 0
     varied_recent_motifs = 0
+    spaced_rapid_taps = 0
     minimum_bar = 0
     last_technique = {name: -float("inf") for name in ("continuous", "umiyuri")}
     windows = plan["windows"]
@@ -949,6 +975,19 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 if choices:
                     accent_groups, accent_adjustment = alternate, reason
                     break
+        if accent_groups is not None and not quiet:
+            variations = _rapid_tap_variations(anchors, accent_groups, repeat_accents)
+            for alternate in islice(variations, RAPID_TAP_VARIATION_LIMIT):
+                spaced = _layout_candidates(
+                    states, anchors, alternate, timing, motif_scale, boundary, bar, quiet,
+                    accent_adjustment or "spaced_rapid_tap", repeat_accents=repeat_accents,
+                    next_anchors=next_anchors,
+                )
+                if (spaced and spaced[0].dropped <= choices[0].dropped
+                        and spaced[0].cost <= choices[0].cost + MOTIF_VARIATION_EXTRA_COST):
+                    accent_groups, choices = alternate, spaced
+                    spaced_rapid_taps += 1
+                    break
         if track_movement and accent_groups is not None:
             key = movement_signature(accent_groups)
             if recent_uses[key]:
@@ -991,6 +1030,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         "trimmed_tail_anchors": trimmed, "audible_cutoff_seconds": round(cutoff, 6),
         "simplified_contacts": _simplified_contacts(windows, chart.notes, best.adjustments, scale),
         "recent_movement_reuses": recent_movement_reuses, "varied_recent_motifs": varied_recent_motifs,
+        "spaced_rapid_taps": spaced_rapid_taps,
         "note_types": dict(Counter(type(note).__name__.lower() for note in chart.notes)),
         "festival_slides": sum(isinstance(note, Slide) and len(note.paths[0].segments) == 2
                                  for note in chart.notes),
