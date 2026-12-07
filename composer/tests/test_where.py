@@ -33,6 +33,24 @@ def tap(offset):
 
 
 class ArrangementTests(unittest.TestCase):
+    def test_slow_accent_pair_keeps_the_head_and_leaves_a_rest_transition_untouched(self):
+        tempo = [(Fraction(0), 60)]
+        lead = window(0, [(168, 3.5)], [[tap(1)]])
+        part = window(1, [(192, 4), (216, 4.5)], [[tap(0)], [tap(2)]])
+        plan = document(lead, part)
+        accents = {Fraction(4): 1.8}
+        plain, _ = arrange(plan, tempo, 0, 6, chord_accents=accents)
+        timed, report = arrange(plan, tempo, 0, 6, chord_accents=accents, slow_chords=True)
+        partner, = set(timed.chart.notes) - set(plain.chart.notes)
+        self.assertIsInstance(partner, Tap)
+        self.assertEqual(partner.beat, 4)
+        self.assertTrue(set(plain.chart.notes) <= set(timed.chart.notes))
+        self.assertEqual(sum(n.beat == 4 for n in timed.chart.notes), 2)
+        self.assertEqual(report["adjustments"], [{"bar": 1, "reason": "slow_accent_chord"}])
+        lead["phrase_by_anchor"] = ["break"]
+        protected, _ = arrange(plan, tempo, 0, 6, chord_accents=accents, slow_chords=True)
+        self.assertEqual(sum(n.beat == 4 for n in protected.chart.notes), 1)
+
     def test_exports_offsets_tempo_changes_and_simultaneous_hits(self):
         tempo = [(Fraction(0), 120.0), (Fraction(4), 180.0)]
         plan = document(window(0, [(0, 0.125)], [[tap(0), tap(4)]]),

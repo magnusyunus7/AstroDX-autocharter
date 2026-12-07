@@ -1059,6 +1059,51 @@ def _accented_slide_releases(layout, timing, quiet, cutoff, slide_support, landi
     return layout
 
 
+def _finish_slow_chords(layout, timing, quiet, chord_accents):
+    """Add an answering contact to a strong, unpaired attack in a slow phrase."""
+    moments = [(timing.audio_seconds(beat), tuple(notes))
+               for beat, notes in groupby(layout.notes, key=lambda note: note.beat)]
+    chords = [seconds for seconds, notes in moments if len(notes) > 1]
+    candidates = []
+    for (left, before), (seconds, current), (right, after) in zip(moments, moments[1:], moments[2:]):
+        tap = current[0]
+        if len(current) != 1 or not isinstance(tap, Tap) or tap.star or tap.ex or tap.brk:
+            continue
+        if timing.chart.bpm_at(tap.beat) >= 90 or any(row[0].beat in quiet for row in (before, current, after)):
+            continue
+        strength = chord_accents.get(tap.beat, 0)
+        if strength < 1.45 or min(seconds - left, right - seconds) < 0.11:
+            continue
+        if any(abs(seconds - chord) < 0.72 for chord in chords):
+            continue
+        occupied = {note.start if isinstance(note, Slide) else note.button
+                    for note in (*before, *after) if isinstance(note, (Tap, Hold, Slide))}
+        candidates.append((strength, seconds, tap, occupied))
+
+    added = []
+    for _, seconds, tap, occupied in sorted(candidates, key=lambda item: (-item[0], item[1])):
+        if any(abs(seconds - other) < 2.2 for other in added):
+            continue
+        context = [note for note in layout.notes if abs(timing.audio_seconds(note.beat) - seconds) < 5]
+        for step in (4, 3, -3):
+            button = (tap.button - 1 + step) % 8 + 1
+            if button in occupied:
+                continue
+            partner = Tap(tap.beat, button)
+            if not _notes_fit_two_hands([*context, partner], timing):
+                continue
+            ordered = ChartData(timing.chart.tempo, [*layout.notes, partner]).canonical().notes
+            actions = _actions(ordered, timing, layout.techniques)
+            if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+                continue
+            _, hands, schedule = schedules[0]
+            layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
+                             adjustments=layout.adjustments + ((int(tap.beat // 4), "slow_accent_chord"),))
+            added.append(seconds)
+            break
+    return layout
+
+
 def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
     technique_beats = {beat for technique in layout.techniques for beat in technique.beats}
     starts = tuple(starts)
@@ -1118,7 +1163,7 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
 
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
             repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None,
-            paired_slide_starts=(), repeat_pair_support=None):
+            paired_slide_starts=(), repeat_pair_support=None, slow_chords=False):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -1350,9 +1395,11 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     if slide_patterns and paired_slide_starts:
         best, paired_slides = _fit_paired_slides(best, timing, paired_slide_starts, protected_beats,
                                                cutoff, repeat_accents)
+    reserved = protected_beats | {beat for item in best.techniques for beat in item.beats}
     if slide_support is not None and landing_support is not None:
-        reserved = protected_beats | {beat for item in best.techniques for beat in item.beats}
         best = _accented_slide_releases(best, timing, reserved, cutoff, slide_support, landing_support)
+    if slow_chords and isinstance(chord_accents, Mapping):
+        best = _finish_slow_chords(best, timing, reserved, chord_accents)
     _verify(best, timing, cutoff, repeat_accents)
     technique_report = [{"name": item.name, "seconds": round(timing.audio_seconds(item.beats[0]), 3),
                          "stars": len(item.beats) if item.name == "continuous" else len(item.beats) // 3}

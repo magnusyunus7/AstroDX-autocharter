@@ -201,6 +201,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                                          repeat_pair_support=accents.supports_repeat_pair,
                                          slide_support=slide_support if level >= 13 else None,
                                          chord_accents=chord_accents, paired_slide_starts=paired_starts,
+                                         slow_chords=level >= 14,
                                          landing_support=slide_accents.landing_strength if level >= 13 else None)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
