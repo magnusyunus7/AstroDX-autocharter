@@ -190,6 +190,18 @@ class WhatTests(unittest.TestCase):
                 self.assertGreater(reward(level, 2), reward(level, 1))
                 self.assertAlmostEqual(reward(level, 3), reward(level, 2))
 
+    def test_master_levels_prefer_motifs_that_move_across_the_ring(self):
+        anchors = [(i * 6, i * 0.15) for i in range(6)]
+        stepping = candidate(1, [[tap(i % 2)] for i in range(6)])
+        crossing = candidate(2, [[tap(i % 2 * 4)] for i in range(6)])
+        for level, expected in ((12, None), (14, 2)):
+            with self.subTest(level=level):
+                payload = retrieval(window(0, anchors, [stepping, crossing]))
+                payload["level"] = level
+                selected = select_patterns(payload)["windows"][0]["selected"]["motif_id"]
+                if expected is not None:
+                    self.assertEqual(selected, expected)
+
     def test_automatic_phrases_yield_to_manual_directives(self):
         section = window(0, [(0, 0), (48, 0.5)], [])
         section["anchors"][0]["phrase"] = "break"

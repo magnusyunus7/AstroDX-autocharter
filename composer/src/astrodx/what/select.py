@@ -17,6 +17,10 @@ JOINED_MOTIF_COST = 0.12
 TURN_ACCENT_MIN_GAP = 0.15
 PATTERN_REUSE_COST = 0.17
 MASTER_CHORD_RATE = 0.25
+FAST_PAIR_SECONDS = 0.2
+WIDE_JUMP_LEVEL = 13.5
+WIDE_JUMP_RATE = 0.2
+WIDE_JUMP_REWARD = 0.5
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,7 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     occupied = []
     pending_heads = {}
     previous_buttons = set()
+    previous_lanes = []
     previous_time = -1.0
     counts = Counter()
     groups = motif["gestures_by_anchor"]
@@ -96,6 +101,12 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
                 counts["spacious_slide_slots"] += 1
             counts["active_slides"] += sum(gesture["kind"] == "slide" for gesture in group)
         buttons = {(note.get("sensor_group"), note["ring_offset"]) for note in group}
+        lanes = [note["ring_offset"] for note in group if note["kind"] != "touch"]
+        if phrase == "active" and len(lanes) == 1 and len(previous_lanes) == 1 and seconds - previous_time < FAST_PAIR_SECONDS:
+            counts["fast_pairs"] += 1
+            jump = abs(lanes[0] - previous_lanes[0]) % 8
+            counts["wide_jumps"] += min(jump, 8 - jump) >= 3
+        previous_lanes = lanes
         if seconds - previous_time < 0.16:
             counts["rapid_same_button_hits"] += len(buttons & previous_buttons)
         previous_time, previous_buttons = seconds, buttons
@@ -147,6 +158,10 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost -= 0.65 * min(1.6, counts["hold_audio_support"])
     cost = _mix_cost(cost, target_level, active, counts)
     cost -= 0.29 * min(2.0, counts["chord_audio_support"])
+    if target_level >= WIDE_JUMP_LEVEL:
+        # Master phrases move across the ring: about a fifth of quick single-hit
+        # moves in authored charts jump three or more positions.
+        cost -= WIDE_JUMP_REWARD * min(counts["wide_jumps"], WIDE_JUMP_RATE * counts["fast_pairs"])
     # Keep room for ring movement in closely spaced active phrases.
     if (target_level >= 13.5 and 4 <= active == len(anchors)
             and anchors[-1]["seconds"] - anchors[0]["seconds"] <= 0.28 * (active - 1)):
