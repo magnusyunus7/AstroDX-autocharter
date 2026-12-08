@@ -112,7 +112,10 @@ astrodx-when plan reports/when-model.json data/Song.features.npz --level 13+ --o
 
 The output specifies times, chart beats, estimated confidences, and bar budgets.
 The current planner uses DSP and a shared fixed subdivision vocabulary. Phase 1
-MERT caches and section timestamps are available for later experiments.
+MERT caches and section timestamps are available for later experiments. In
+leave-one-song-out tests on ten paired Master charts, MERT vectors did not help
+timing: alone they ranked hits below the DSP features (AUC 0.89 against 0.95),
+and added to them they lowered guided timing F1 from 0.643 to 0.638.
 
 Without a model, the audio rules also write streams for Master levels. Each beat is
 scored by its attacks between the hits of the fastest binary subdivision that
