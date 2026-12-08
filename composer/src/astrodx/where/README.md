@@ -28,6 +28,8 @@ archive in AstroDX, or use the ZIP extension to extract its level folder manuall
   below. This arranger uses a full beat above 160. Allow the sliding hand
   recovery time before a two-hand chord, even away from the landing pad.
 - Keep taps and stars clear of the pads the slide hand is passing through.
+  A pad stays reserved for 0.1 s after the star passes it, because a tap there
+  is already open for early judgment and the sliding hand would splash it.
   Continuous slides reserve their full sweep across each handoff. Extra taps
   move to clear pads while keeping their timing anchors.
 - Straight and curved slides must span at least two positions. Auto curves (^)
@@ -38,6 +40,8 @@ archive in AstroDX, or use the ZIP extension to extract its level folder manuall
   sixteenth notes apart, after normal placements fail.
 - Runs of four or more taps on one pad require evenly spaced attacks that
   stand out in the audio. One interleaved tap still counts as part of the run.
-  Longer repeats are capped at six hits.
+  Longer repeats are capped at six hits. A chord that strikes the repeated pad
+  continues the run, and a lone hold, slide, or touch played by the other hand
+  does not reset it.
 - Single taps in breaks and pre-drops get a preference for different buttons. The
   export trims late timing moments after a sustained near-silent tail starts.

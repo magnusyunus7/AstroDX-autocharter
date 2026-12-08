@@ -350,6 +350,17 @@ class ArrangementTests(unittest.TestCase):
         self.assertTrue(has_pad_conflict([slide, collision]))
         self.assertFalse(has_pad_conflict([slide, late]))
 
+    def test_tap_just_behind_a_passing_star_is_a_splash(self):
+        # 120 BPM: the star waits one beat (0.5 s), then crosses 8 a third of the way to 2.
+        doc = read_maidata("&inote_5=(120){8}7^2[4:1],,,,,,,,\nE\n")
+        timed = doc.parse(doc.difficulties[0])
+        _, slide = _moment_actions(timed.chart.notes[0], timed)
+        crossing = 0.5 + 0.5 / 3
+        early_window = Action(crossing + 0.08, crossing + 0.17, 7, 7, "tap")
+        clear = Action(crossing + 0.12, crossing + 0.21, 7, 7, "tap")
+        self.assertTrue(has_pad_conflict([slide, early_window]))
+        self.assertFalse(has_pad_conflict([slide, clear]))
+
     def test_umiyuri_requires_the_star_hand_to_tap_and_return(self):
         ticks = (0, 16, 32, 108, 124, 140)
         moments = [(tick, tick / 120) for tick in ticks]
@@ -973,6 +984,23 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(buttons[:3], [buttons[0]] * 3)
         self.assertNotEqual(buttons[4], buttons[0])
         self.assertEqual(report["placed_anchors"], len(lanes))
+
+    def test_holds_and_chords_do_not_hide_a_same_pad_run(self):
+        hold = {"kind": "hold", "ring_offset": 2, "duration_ticks": 24}
+        groups = [[tap(6)], [tap(6)], [hold], [tap(6)], [tap(6), hold], [tap(6)], [tap(6)], [tap(6)]]
+        anchors = [(i * 24, i / 4) for i in range(len(groups))]
+        timed, report = arrange(document(window(0, anchors, groups)), [(Fraction(0), 120)], 0, 3)
+        run = longest = 0
+        last = None
+        for beat in sorted({note.beat for note in timed.chart.notes}):
+            taps = [note.button for note in timed.chart.notes if note.beat == beat and isinstance(note, Tap)]
+            if len(taps) != 1:
+                continue
+            run = run + 1 if taps[0] == last else 1
+            last = taps[0]
+            longest = max(longest, run)
+        self.assertLess(longest, 4)
+        self.assertEqual(report["placed_anchors"], len(groups))
 
     def test_spaced_taps_in_breaks_vary_buttons(self):
         windows = [window(bar, [(bar * 192, bar * 2)], [[tap(0)]]) for bar in range(4)]

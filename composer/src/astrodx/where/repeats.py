@@ -18,14 +18,35 @@ def tap_groups(notes):
         start = stop
 
 
+def run_contact(group, recent=()):
+    """How a group of simultaneous notes affects a repeated-lane run.
+
+    Returns ("tap", tap) for a lone tap, ("chord", tap) when a chord keeps
+    striking a recently repeated lane (or holds one tap with holds, slides or
+    touches), ("pass", None) for a lone hold, slide or touch that the other
+    hand plays without ending the run, and ("clear", None) otherwise.
+    """
+    taps = [note for note in group if isinstance(note, Tap)]
+    if len(group) == 1:
+        return ("tap", taps[0]) if taps else ("pass", None)
+    if len(taps) == 1:
+        return "chord", taps[0]
+    lanes = [earlier.button for earlier in list(recent)[-2:]]
+    match = [note for note in taps if note.button in lanes]
+    if match:
+        return "chord", min(match, key=lambda note: lanes[::-1].index(note.button))
+    return "clear", None
+
+
 def tap_history(notes):
-    """Keep only the recent single taps that can extend the next run."""
-    notes = notes[-2 * MAX_RUN:]
+    """Keep only the recent taps that can extend the next run."""
+    notes = notes[-4 * MAX_RUN:]
     recent = deque(maxlen=2 * MAX_RUN)
     for start, stop in tap_groups(notes):
-        if stop - start == 1 and isinstance(notes[start], Tap):
-            recent.append(notes[start])
-        else:
+        mode, tap = run_contact(notes[start:stop], recent)
+        if tap is not None:
+            recent.append(tap)
+        elif mode == "clear":
             recent.clear()
     return recent
 

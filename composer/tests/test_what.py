@@ -2,7 +2,9 @@ import unittest
 from fractions import Fraction
 
 from astrodx.where.layout import check_retrieved_motifs
-from astrodx.what.select import Directive, select_patterns
+from collections import Counter
+
+from astrodx.what.select import MASTER_CHORD_RATE, Directive, _mix_cost, select_patterns
 
 
 def tap(lane):
@@ -176,6 +178,17 @@ class WhatTests(unittest.TestCase):
         crowded = retrieval(window(0, [(0, 0), (4, 0.05), (8, 0.1)], [crowded_pair]))
         selected = select_patterns(crowded)
         self.assertEqual(selected["metrics"]["selected"].get("active_chords", 0), 0)
+
+    def test_master_levels_keep_rewarding_chords_at_the_authored_rate(self):
+        def reward(level, chords):
+            counts = Counter(active_chord_slots=8, active_chords=chords)
+            return -_mix_cost(0.0, level, 8, counts)
+
+        self.assertEqual(MASTER_CHORD_RATE * 8, 2)
+        for level in (13.7, 14, 14.5):
+            with self.subTest(level=level):
+                self.assertGreater(reward(level, 2), reward(level, 1))
+                self.assertAlmostEqual(reward(level, 3), reward(level, 2))
 
     def test_automatic_phrases_yield_to_manual_directives(self):
         section = window(0, [(0, 0), (48, 0.5)], [])

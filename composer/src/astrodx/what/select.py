@@ -16,6 +16,7 @@ MOTIF_ADAPTATION_COST = 1.25
 JOINED_MOTIF_COST = 0.12
 TURN_ACCENT_MIN_GAP = 0.15
 PATTERN_REUSE_COST = 0.17
+MASTER_CHORD_RATE = 0.25
 
 
 @dataclass(frozen=True)
@@ -167,7 +168,9 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
 def _mix_cost(cost, level, active, counts):
     # Authored charts at easier levels give chords more space. Reward rhythmically
     # reachable chords and preserve room for slides where the reference mix supports them.
-    chord_rate = min(0.42, max(0.16, 0.42 - 0.052 * (level - 10)))
+    # Authored Master charts from 13+ to 14+ keep about a quarter of their hits
+    # as chords, so the allowance stops shrinking at that rate.
+    chord_rate = min(0.42, max(MASTER_CHORD_RATE, 0.42 - 0.052 * (level - 10)))
     chord_target = min(counts["active_chord_slots"], chord_rate * active)
     chord_weight = max(0.15, 0.44 - 0.10 * (level - 10))
     slide_target = active * (0.18 if 13.5 <= level < 14 else 0.13)

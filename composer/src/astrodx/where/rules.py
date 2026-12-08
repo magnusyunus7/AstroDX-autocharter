@@ -12,6 +12,7 @@ QUICK_SLIDE = Fraction(1, 2)       # [8:1]
 SHORT_SLIDE = Fraction(1, 4)       # [16:1]
 HOLD_HAND_RECOVERY = 0.075
 SLIDE_HAND_RECOVERY = 0.11         # seconds after completing a slide
+SPLASH_TRAIL = 0.10                # seconds a passed pad stays unsafe for a tap (early judgment)
 
 
 def slide_duration(duration, bpm, force_short=False):

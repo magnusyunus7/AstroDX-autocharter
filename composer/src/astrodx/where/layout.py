@@ -12,10 +12,11 @@ from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.motifs import MIRROR, PATTERN_MEMORY_BARS, SIMPLE_SLIDES, movement_signature
 
-from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
+from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAND_RECOVERY, SPLASH_TRAIL,
+                    forced_short_anchors, has_pad_conflict,
                     slide_duration, slide_landing_gap)
 
-from .repeats import repeat_allowed, tap_history, tap_groups
+from .repeats import repeat_allowed, run_contact, tap_history, tap_groups
 from .techniques import paired_slide_cells, preserve_surroundings, technique_options
 from .touch import point, slide_touch_ranges, turn_fraction
 
@@ -151,7 +152,9 @@ def _segment_sweep(segment, source, start, end):
         margin = min(per_pad / 2, max(CONTACT / 2, per_pad / 3))
         for step in range(1, steps):
             center = start + step * per_pad
-            yield (source + step * direction) % 8, center - margin, center + margin
+            # A tap on this pad shortly after the star passes is already open for
+            # early judgment, so the sliding hand would splash it.
+            yield (source + step * direction) % 8, center - margin, center + max(margin, SPLASH_TRAIL)
     if segment.shape == "V":
         mid = segment.mid - 1
         turn = start + (end - start) * turn_fraction(source, mid, target)
@@ -646,12 +649,14 @@ def _fit_repeats(history, notes, accents, timing=None, carried=()):
     recent = history.copy()
     varied = list(notes)
     for start, stop in tap_groups(notes):
-        if stop - start != 1 or not isinstance(varied[start], Tap):
+        mode, tap = run_contact(varied[start:stop], recent)
+        if mode == "clear":
             recent.clear()
             continue
-        tap = varied[start]
+        if mode == "pass":
+            continue
         if not repeat_allowed(tap, recent, accents):
-            if timing is None:
+            if timing is None or mode == "chord":
                 return None
             latest = recent[-1].button if recent else tap.button
             for button in sorted(range(1, 9), key=lambda b: (
