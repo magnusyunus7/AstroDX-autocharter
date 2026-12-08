@@ -53,3 +53,6 @@ archive in AstroDX, or use the ZIP extension to extract its level folder manuall
   near 0.6 divided by its active hits per second (at most 35%), so sparser
   songs carry more slides. Below 90 BPM the star waits half a beat. Slide pairs
   never cross.
+- From level 13, tap chords where the sound sustains become hold pairs or a
+  hold and a tap, half a beat to a beat long, until about 10% of hit times
+  start a hold. Most authored Master holds start inside a chord.

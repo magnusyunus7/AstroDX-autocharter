@@ -10,7 +10,7 @@ import numpy as np
 from astrodx.chart.ir import Hold, Slide, Tap, Touch
 from astrodx.chart.maidata import read_maidata
 from astrodx.where.__main__ import export_text, pack
-from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _LayoutTiming, _finish_spaced_slides, _moment_actions, _paths_cross,
+from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _LayoutTiming, _finish_chord_holds, _finish_spaced_slides, _moment_actions, _paths_cross,
                                  _place_extra_taps,
                                  _schedule, _single_taps, arrange)
 from astrodx.where.techniques import Technique
@@ -1030,6 +1030,19 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(sorted(note.beat for note in slides), [Fraction(0), Fraction(4)])
         self.assertEqual(sorted({note.beat for note in result.notes}), [Fraction(i) for i in range(8)])
         self.assertTrue(all(reason == "spaced_slide" for _, reason in result.adjustments))
+
+    def test_sustained_chords_become_hold_chords_up_to_the_authored_share(self):
+        timed = read_maidata("&inote_5=(120){4}1/5,3,1/5,3,1/5,3,1/5,3," + chr(10) + "E" + chr(10))
+        chart = timed.parse(timed.difficulties[0])
+        timing = _LayoutTiming(chart.chart, 0, {})
+        layout = Layout(notes=tuple(chart.chart.notes))
+        support = lambda beat, seconds, length: 1.0 if beat == 4 else 0.2
+        # Eight hit times at a share of 0.125 ask for one hold chord, the best supported.
+        result = _finish_chord_holds(layout, timing, set(), support, 0.125, frozenset())
+        holds = [note for note in result.notes if isinstance(note, Hold)]
+        self.assertTrue(holds)
+        self.assertEqual({note.beat for note in holds}, {Fraction(4)})
+        self.assertEqual(sorted({note.beat for note in result.notes}), [Fraction(i) for i in range(8)])
 
     def test_slide_pairs_must_not_cross(self):
         self.assertTrue(_paths_cross((2, 4), (3, 1)))

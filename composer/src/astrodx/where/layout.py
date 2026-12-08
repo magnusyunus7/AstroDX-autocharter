@@ -1364,6 +1364,64 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff)
     return layout
 
 
+CHORD_HOLD_LENGTHS = (Fraction(1), Fraction(3, 4), Fraction(1, 2), Fraction(1, 3), Fraction(1, 4))
+CHORD_HOLD_SECONDS = (0.17, 0.6)
+
+
+def _finish_chord_holds(layout, timing, quiet, support, share, repeat_accents):
+    """Sustain chords where the sound carries until about `share` of hits hold.
+
+    Most holds in authored Master charts start inside a chord and last half a
+    beat to a beat. A tap chord becomes a hold pair, or a hold and a tap.
+    """
+    moments = [(timing.audio_seconds(beat), tuple(notes))
+               for beat, notes in groupby(layout.notes, key=lambda note: note.beat)]
+    active = [notes for _, notes in moments if notes[0].beat not in quiet]
+    have = sum(any(isinstance(note, Hold) for note in notes) for notes in active)
+    wanted = round(share * len(active)) - have
+    if wanted <= 0:
+        return layout
+    candidates = []
+    for seconds, notes in moments:
+        if notes[0].beat in quiet or len(notes) != 2:
+            continue
+        if not all(isinstance(note, Tap) and not (note.brk or note.ex or note.star) for note in notes):
+            continue
+        beat = notes[0].beat
+        spb = 60 / timing.chart.bpm_at(beat)
+        lengths = [length for length in CHORD_HOLD_LENGTHS
+                   if CHORD_HOLD_SECONDS[0] <= float(length) * spb <= CHORD_HOLD_SECONDS[1]]
+        scored = [(support(beat, seconds, length), length) for length in lengths]
+        scored = [(score, length) for score, length in scored if score > 0]
+        if scored:
+            best = max(score for score, _ in scored)
+            candidates.append((best, seconds, notes, [length for score, length in scored if score >= best - 0.15]))
+    for _, seconds, taps, lengths in sorted(candidates, key=lambda item: (-item[0], item[1])):
+        if wanted <= 0:
+            break
+        others = [note for note in layout.notes if note not in taps]
+        context = [note for note in others if abs(timing.audio_seconds(note.beat) - seconds) < 5]
+        options = [[Hold(tap.beat, tap.button, length) for tap in taps] for length in lengths]
+        options += [[Hold(taps[index].beat, taps[index].button, length), taps[1 - index]]
+                    for length in lengths for index in (0, 1)]
+        for notes in options:
+            if not _notes_fit_two_hands([*context, *notes], timing):
+                continue
+            ordered = ChartData(timing.chart.tempo, [*others, *notes]).canonical().notes
+            if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
+                continue
+            actions = _actions(ordered, timing, layout.techniques)
+            if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+                continue
+            _, hands, schedule = schedules[0]
+            reason = "chord_hold_pair" if all(isinstance(note, Hold) for note in notes) else "chord_hold"
+            layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
+                             adjustments=layout.adjustments + ((int(taps[0].beat // 4), reason),))
+            wanted -= 1
+            break
+    return layout
+
+
 def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
     technique_beats = {beat for technique in layout.techniques for beat in technique.beats}
     steps = starts if isinstance(starts, Mapping) else dict.fromkeys(starts, 1)
@@ -1428,7 +1486,8 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
             repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None,
             paired_slide_starts=(), repeat_pair_support=None, slow_chords=False,
-            spaced_chord_strength=None, spaced_chord_rate=0.0, spaced_slide_share=0.0):
+            spaced_chord_strength=None, spaced_chord_rate=0.0, spaced_slide_share=0.0,
+            hold_support=None, chord_hold_share=0.0):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -1687,6 +1746,8 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                                      repeat_accents)
     if slide_support is not None and spaced_slide_share > 0:
         best = _finish_spaced_slides(best, timing, reserved, slide_support, spaced_slide_share, cutoff)
+    if hold_support is not None and chord_hold_share > 0:
+        best = _finish_chord_holds(best, timing, reserved, hold_support, chord_hold_share, repeat_accents)
     _verify(best, timing, cutoff, repeat_accents)
     technique_report = [{"name": item.name, "seconds": round(timing.audio_seconds(item.beats[0]), 3),
                          "stars": len(item.beats) if item.name == "continuous" else len(item.beats) // 3}

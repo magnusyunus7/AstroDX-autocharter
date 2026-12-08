@@ -31,6 +31,8 @@ from .accents import BreakAccents, SlideAccents
 SPACED_CHORD_RATE = 0.45
 # Authored Master slide share is close to this divided by the active hits per second.
 SPACED_SLIDE_SHARE = 0.6
+# Share of hit times that start a hold in authored Master charts.
+CHORD_HOLD_SHARE = 0.10
 
 
 @dataclass
@@ -226,6 +228,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                                          spaced_chord_strength=accents.attack_strength if level >= 13 else None,
                                          spaced_chord_rate=SPACED_CHORD_RATE,
                                          spaced_slide_share=SPACED_SLIDE_SHARE if level >= 13 else 0.0,
+                                         hold_support=hold_support if level >= 13 else None,
+                                         chord_hold_share=CHORD_HOLD_SHARE,
                                          landing_support=slide_accents.landing_strength if level >= 13 else None)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
