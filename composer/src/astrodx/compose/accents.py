@@ -178,6 +178,12 @@ class BreakAccents:
         peak = float(onset.max(initial=0))
         return peak > self.strong_onset and self._stands_out(seconds, peak)
 
+    def attack_strength(self, seconds):
+        """Ungated attack and bass strength, for ranking hits within one song."""
+        attack = _local_peak(self.frames, self.onset, seconds) / self.strong_onset
+        bass = _local_peak(self.frames, self.bass, seconds) / self.bass_floor
+        return min(2.0, attack) + 0.35 * min(2.0, bass)
+
     def chord_confidence(self, seconds):
         """Rank eligible paired-hit cues by their attack and bass strength."""
         if not self.supports_break(seconds):

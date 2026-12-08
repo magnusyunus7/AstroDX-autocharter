@@ -10,7 +10,8 @@ import numpy as np
 from astrodx.chart.ir import Hold, Slide, Tap, Touch
 from astrodx.chart.maidata import read_maidata
 from astrodx.where.__main__ import export_text, pack
-from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _moment_actions, _place_extra_taps,
+from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _LayoutTiming, _finish_spaced_slides, _moment_actions, _paths_cross,
+                                 _place_extra_taps,
                                  _schedule, _single_taps, arrange)
 from astrodx.where.techniques import Technique
 from astrodx.where.rules import (SLIDE_HAND_RECOVERY, forced_short_anchors, has_pad_conflict,
@@ -1001,6 +1002,40 @@ class ArrangementTests(unittest.TestCase):
             longest = max(longest, run)
         self.assertLess(longest, 4)
         self.assertEqual(report["placed_anchors"], len(groups))
+
+    def test_strong_spaced_hits_become_chords_up_to_the_authored_share(self):
+        anchors = [(i * 48, i / 2) for i in range(8)]
+        groups = [[tap(i % 2 * 2)] for i in range(8)]
+        plain, _ = arrange(document(window(0, anchors[:4], groups[:4]), window(1, anchors[4:], groups[4:])),
+                           [(Fraction(0), 120)], 0, 5)
+        strength = lambda seconds: 2.0 if seconds in (0.5, 2.5) else 1.0
+        timed, report = arrange(document(window(0, anchors[:4], groups[:4]), window(1, anchors[4:], groups[4:])),
+                                [(Fraction(0), 120)], 0, 5, spaced_chord_strength=strength, spaced_chord_rate=0.25)
+        beats = [note.beat for note in timed.chart.notes]
+        chords = sorted({beat for beat in beats if beats.count(beat) > 1})
+        self.assertEqual(len(plain.chart.notes), 8)
+        self.assertEqual(chords, [Fraction(1), Fraction(5)])
+        self.assertEqual(sorted(set(beats)), [note.beat for note in plain.chart.notes])
+        self.assertEqual(report["placed_anchors"], 8)
+
+    def test_sparse_songs_launch_slides_from_supported_spaced_taps(self):
+        timed = read_maidata("&inote_5=(120){4}1,3,5,7,1,3,5,7,\nE\n")
+        chart = timed.parse(timed.difficulties[0])
+        timing = _LayoutTiming(chart.chart, 0, {})
+        layout = Layout(notes=tuple(chart.chart.notes))
+        support = lambda beat, seconds, wait, travel: 1.0 if beat in (0, 4) else 0.5
+        # Eight hits over 3.5 s: a share of 0.5 * 3.5 / 8 asks for two slides.
+        result = _finish_spaced_slides(layout, timing, set(), support, 0.5, 6.0)
+        slides = [note for note in result.notes if isinstance(note, Slide)]
+        self.assertEqual(sorted(note.beat for note in slides), [Fraction(0), Fraction(4)])
+        self.assertEqual(sorted({note.beat for note in result.notes}), [Fraction(i) for i in range(8)])
+        self.assertTrue(all(reason == "spaced_slide" for _, reason in result.adjustments))
+
+    def test_slide_pairs_must_not_cross(self):
+        self.assertTrue(_paths_cross((2, 4), (3, 1)))
+        self.assertTrue(_paths_cross((1, 4), (4, 6)))
+        self.assertFalse(_paths_cross((1, 4), (8, 5)))
+        self.assertFalse(_paths_cross((3, 5), (2, 8)))
 
     def test_spaced_taps_in_breaks_vary_buttons(self):
         windows = [window(bar, [(bar * 192, bar * 2)], [[tap(0)]]) for bar in range(4)]

@@ -45,3 +45,11 @@ archive in AstroDX, or use the ZIP extension to extract its level folder manuall
   does not reset it.
 - Single taps in breaks and pre-drops get a preference for different buttons. The
   export trims late timing moments after a sustained near-silent tail starts.
+- From level 13, spaced active hits are paired up to the share authored Master
+  charts use (about 45% of hits at least 0.25 s from both neighbours, 38% from
+  0.15 s), strongest attacks first, with chords kept under 27% of hit times.
+  Slides mirror into outward slide pairs and holds into hold pairs.
+- From level 13, spaced taps launch slides until the song's slide share is
+  near 0.6 divided by its active hits per second (at most 35%), so sparser
+  songs carry more slides. Below 90 BPM the star waits half a beat. Slide pairs
+  never cross.

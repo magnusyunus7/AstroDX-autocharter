@@ -1175,6 +1175,195 @@ def _finish_slow_chords(layout, timing, quiet, chord_accents):
     return layout
 
 
+# Authored Master charts play these shares of active hits as chords, by the
+# time to the nearer neighbouring hit (seconds).
+SPACED_CHORD_BANDS = ((0.25, 1.0), (0.15, 0.85))
+CHORD_SHARE_CAP = 0.27            # authored Master charts: chords per hit time
+MIRROR_SHAPE = {"cw": "ccw", "ccw": "cw", "-": "-", "^": "^"}
+
+
+def _mirror(button):
+    return 9 - button
+
+
+def _chord_partners(note, occupied):
+    """Partner gestures for a lone contact, mirrored across the ring when it moves."""
+    if isinstance(note, Slide) and len(note.paths) == 1:
+        path = note.paths[0]
+        if all(segment.shape in MIRROR_SHAPE and segment.mid is None for segment in path.segments):
+            start = _mirror(note.start)
+            if start != note.start and start not in occupied:
+                segments = tuple(replace(segment, shape=MIRROR_SHAPE[segment.shape], end=_mirror(segment.end))
+                                 for segment in path.segments)
+                yield Slide(note.beat, start, (replace(path, segments=segments),))
+    if isinstance(note, Hold):
+        button = _mirror(note.button)
+        if button != note.button and button not in occupied:
+            yield Hold(note.beat, button, note.length)
+    button = note.start if isinstance(note, Slide) else note.button
+    for step in (4, 3, -3, 2, -2):
+        partner = (button - 1 + step) % 8 + 1
+        if partner not in occupied:
+            yield Tap(note.beat, partner)
+
+
+def _finish_spaced_chords(layout, timing, quiet, strength, rate, repeat_accents):
+    """Pair the strongest spaced hits until about the authored share are chords.
+
+    Authored Master charts play close to half of their spaced active hits as
+    chords, slide pairs or hold pairs. `rate` is that share for the widest
+    gaps; closer hits use a smaller share. The strongest attacks go first.
+    """
+    moments = [(timing.audio_seconds(beat), tuple(notes))
+               for beat, notes in groupby(layout.notes, key=lambda note: note.beat)]
+    bands = [[0, 0, []] for _ in SPACED_CHORD_BANDS]
+    for index, (seconds, notes) in enumerate(moments):
+        before = seconds - moments[index - 1][0] if index else float("inf")
+        after = moments[index + 1][0] - seconds if index + 1 < len(moments) else float("inf")
+        gap = min(before, after)
+        band = next((bands[i] for i, (low, _) in enumerate(SPACED_CHORD_BANDS) if gap >= low), None)
+        if band is None or notes[0].beat in quiet:
+            continue
+        band[0] += 1
+        if len(notes) > 1:
+            band[1] += 1
+            continue
+        note = notes[0]
+        if isinstance(note, Touch) or getattr(note, "brk", False) or getattr(note, "ex", False):
+            continue
+        if isinstance(note, Tap) and note.star:
+            continue
+        neighbours = (*(moments[index - 1][1] if index else ()),
+                      *(moments[index + 1][1] if index + 1 < len(moments) else ()))
+        occupied = {item.start if isinstance(item, Slide) else item.button
+                    for item in neighbours if isinstance(item, (Tap, Hold, Slide))}
+        band[2].append((strength(seconds), seconds, note, occupied))
+    room = round(CHORD_SHARE_CAP * len(moments)) - sum(len(notes) > 1 for _, notes in moments)
+    for (_, share), (spaced, chords, candidates) in zip(SPACED_CHORD_BANDS, bands, strict=True):
+        wanted = round(rate * share * spaced) - chords
+        for _, seconds, note, occupied in sorted(candidates, key=lambda item: (-item[0], item[1])):
+            if wanted <= 0 or room <= 0:
+                break
+            context = [item for item in layout.notes if abs(timing.audio_seconds(item.beat) - seconds) < 5]
+            for partner in _chord_partners(note, occupied):
+                if not _notes_fit_two_hands([*context, partner], timing):
+                    continue
+                ordered = ChartData(timing.chart.tempo, [*layout.notes, partner]).canonical().notes
+                if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
+                    continue
+                actions = _actions(ordered, timing, layout.techniques)
+                if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+                    continue
+                _, hands, schedule = schedules[0]
+                kind = type(partner).__name__.lower()
+                layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
+                                 adjustments=layout.adjustments + ((int(note.beat // 4), f"spaced_{kind}_chord"),))
+                wanted -= 1
+                room -= 1
+                break
+    return layout
+
+
+SPACED_SLIDE_GAP = 0.15           # seconds to the neighbouring hits on both sides
+SLIDE_SHARE_CAP = 0.35
+
+
+def _spaced_slide_wait(bpm):
+    """Authored charts on a halved slow grid (below 90 BPM) launch after half a beat."""
+    return Fraction(1, 2) if bpm < 90 else Fraction(1)
+SPACED_SLIDE_ROUTES = ((2, "-"), (-2, "-"), (3, "-"), (-3, "-"), (2, "^"), (-2, "^"), (3, "^"), (-3, "^"))
+
+
+def _paths_cross(first, second):
+    """Two ring chords cross when exactly one end of the second lies strictly inside the first's arc."""
+    (a, b), (c, d) = first, second
+    if len({a, b, c, d}) < 4:
+        return True
+    inside = lambda x: 0 < (x - a) % 8 < (b - a) % 8
+    return inside(c) != inside(d)
+
+
+def _spaced_slide_options(taps, timing, rotation):
+    """Slides launched from these taps: one route, mirrored for a pair."""
+    bpm = timing.chart.bpm_at(taps[0].beat)
+    duration = slide_duration(QUICK_SLIDE, bpm)
+    routes = SPACED_SLIDE_ROUTES[rotation % len(SPACED_SLIDE_ROUTES):] + SPACED_SLIDE_ROUTES[:rotation % len(SPACED_SLIDE_ROUTES)]
+    for step, shape in routes:
+        slides = []
+        for index, tap in enumerate(taps):
+            direction = step if index == 0 else -step
+            end = (tap.button - 1 + direction) % 8 + 1
+            segment_shape = shape if shape == "-" else "^"
+            slides.append(Slide(tap.beat, tap.button,
+                                (Path((Segment(segment_shape, end, length=duration),), _spaced_slide_wait(bpm)),)))
+        if len(slides) == 2 and _paths_cross(*((slide.start, slide.paths[0].segments[-1].end) for slide in slides)):
+            continue
+        yield slides
+
+
+def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff):
+    """Launch slides from spaced taps until the song carries its share of slides.
+
+    Authored Master charts give sparser songs more slides: the share of hit
+    times carrying one is close to `density_share` divided by the active hits
+    per second. The best supported launches go first, and tap pairs become
+    mirrored slide pairs.
+    """
+    moments = [(timing.audio_seconds(beat), tuple(notes))
+               for beat, notes in groupby(layout.notes, key=lambda note: note.beat)]
+    active = [(seconds, notes) for seconds, notes in moments if notes[0].beat not in quiet]
+    if len(active) < 2:
+        return layout
+    seconds_active = max(1e-6, active[-1][0] - active[0][0])
+    target = min(SLIDE_SHARE_CAP, density_share * seconds_active / len(active))
+    have = sum(any(isinstance(note, Slide) for note in notes) for _, notes in active)
+    wanted = round(target * len(active)) - have
+    if wanted <= 0:
+        return layout
+    boundaries = sorted(timing.audio_seconds(beat) for beat, _ in timing.chart.tempo)
+    candidates = []
+    for index, (seconds, notes) in enumerate(moments):
+        before = seconds - moments[index - 1][0] if index else float("inf")
+        after = moments[index + 1][0] - seconds if index + 1 < len(moments) else float("inf")
+        if min(before, after) < SPACED_SLIDE_GAP or notes[0].beat in quiet or len(notes) > 2:
+            continue
+        if not all(isinstance(note, Tap) and not (note.brk or note.ex or note.star) for note in notes):
+            continue
+        beat = notes[0].beat
+        bpm = timing.chart.bpm_at(beat)
+        duration = slide_duration(QUICK_SLIDE, bpm)
+        wait = _spaced_slide_wait(bpm)
+        end = seconds + float(wait + duration) * 60 / bpm
+        if end >= cutoff or any(seconds < time <= end for time in boundaries):
+            continue
+        strength = support(beat, seconds, wait, duration)
+        if strength > 0:
+            candidates.append((strength, seconds, notes))
+    added = 0
+    for _, seconds, taps in sorted(candidates, key=lambda item: (-item[0], item[1])):
+        if wanted <= 0:
+            break
+        others = [note for note in layout.notes if note not in taps]
+        context = [note for note in others if abs(timing.audio_seconds(note.beat) - seconds) < 5]
+        for slides in _spaced_slide_options(taps, timing, added):
+            if not all(_slide_spans(slide, timing) for slide in slides):
+                continue
+            if not _notes_fit_two_hands([*context, *slides], timing):
+                continue
+            ordered = ChartData(timing.chart.tempo, [*others, *slides]).canonical().notes
+            actions = _actions(ordered, timing, layout.techniques)
+            if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+                continue
+            _, hands, schedule = schedules[0]
+            reason = "spaced_slide_pair" if len(slides) == 2 else "spaced_slide"
+            layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
+                             adjustments=layout.adjustments + ((int(taps[0].beat // 4), reason),))
+            wanted -= 1
+            added += 1
+            break
+    return layout
+
+
 def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
     technique_beats = {beat for technique in layout.techniques for beat in technique.beats}
     steps = starts if isinstance(starts, Mapping) else dict.fromkeys(starts, 1)
@@ -1238,7 +1427,8 @@ def _fit_paired_slides(layout, timing, starts, quiet, cutoff, repeat_accents):
 
 def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False,
             repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None,
-            paired_slide_starts=(), repeat_pair_support=None, slow_chords=False):
+            paired_slide_starts=(), repeat_pair_support=None, slow_chords=False,
+            spaced_chord_strength=None, spaced_chord_rate=0.0, spaced_slide_share=0.0):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -1492,6 +1682,11 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         best = _accented_slide_releases(best, timing, reserved, cutoff, slide_support, landing_support)
     if slow_chords and isinstance(chord_accents, Mapping):
         best = _finish_slow_chords(best, timing, reserved, chord_accents)
+    if spaced_chord_strength is not None and spaced_chord_rate > 0:
+        best = _finish_spaced_chords(best, timing, reserved, spaced_chord_strength, spaced_chord_rate,
+                                     repeat_accents)
+    if slide_support is not None and spaced_slide_share > 0:
+        best = _finish_spaced_slides(best, timing, reserved, slide_support, spaced_slide_share, cutoff)
     _verify(best, timing, cutoff, repeat_accents)
     technique_report = [{"name": item.name, "seconds": round(timing.audio_seconds(item.beats[0]), 3),
                          "stars": len(item.beats) if item.name == "continuous" else len(item.beats) // 3}

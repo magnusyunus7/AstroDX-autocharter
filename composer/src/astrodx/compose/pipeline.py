@@ -27,6 +27,12 @@ from astrodx.where.rules import musical_end
 from .accents import BreakAccents, SlideAccents
 
 
+# Share of isolated active hits that authored Master charts play as chords.
+SPACED_CHORD_RATE = 0.45
+# Authored Master slide share is close to this divided by the active hits per second.
+SPACED_SLIDE_SHARE = 0.6
+
+
 @dataclass
 class Draft:
     text: str
@@ -217,6 +223,9 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                                          slide_support=slide_support if level >= 13 else None,
                                          chord_accents=chord_accents, paired_slide_starts=paired_starts,
                                          slow_chords=level >= 14,
+                                         spaced_chord_strength=accents.attack_strength if level >= 13 else None,
+                                         spaced_chord_rate=SPACED_CHORD_RATE,
+                                         spaced_slide_share=SPACED_SLIDE_SHARE if level >= 13 else 0.0,
                                          landing_support=slide_accents.landing_strength if level >= 13 else None)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
