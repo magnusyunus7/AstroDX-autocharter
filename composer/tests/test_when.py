@@ -11,7 +11,7 @@ from astrodx.when.command import plan_audio_timing
 from astrodx.when.model import (bar_budget, evaluate, fit, keep_unedited_timing, matching_metrics,
                                 probabilities, rank_slow_attacks, select)
 
-from astrodx.when.rules import _faster_binary_pulse, _slower_pulse_offsets, audio_rule_timing
+from astrodx.when.rules import _faster_binary_pulse, _slower_pulse_offsets, audio_rule_timing, guided_ranking
 
 def make_grid(times, bars=None, features=None):
     times = np.asarray(times, dtype=np.float64)
@@ -128,6 +128,19 @@ class WhenTests(unittest.TestCase):
         self.assertLess(scores.sum(), 1.1 * plain.sum())
         triplet = np.isin(ticks % 48, (16, 32))
         self.assertGreater(ranking[streaming & sixteenth].min(), ranking[streaming & triplet].max())
+
+    def test_trained_guide_reorders_straight_positions_and_leaves_triplets(self):
+        ticks = np.array([0, 12, 16, 24, 32, 36])
+        grid = make_grid(ticks / 48)
+        ranking = np.array([1.0, 0.5, 0.6, 0.8, 0.6, 0.5])
+        learned = np.array([0.1, 1.0, 0.0, 0.1, 0.0, 0.1])
+        guided = guided_ranking(grid, ranking, learned)
+        scale = np.quantile(ranking, 0.95)
+        triplet = np.isin(ticks, (16, 32))
+        np.testing.assert_allclose(guided[triplet], ranking[triplet] / scale)
+        # The sixteenth the model favours moves above its unsupported neighbour.
+        self.assertGreater(guided[1], guided[5])
+        self.assertGreater(guided[0], guided[1])
 
     def test_audio_rules_scale_difficulty_and_preserve_manual_rests_without_a_model(self):
         seconds = np.arange(128) / 16

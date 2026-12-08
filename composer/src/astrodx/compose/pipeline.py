@@ -113,7 +113,8 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
         legacy = selected_model is not None and "difficulty_step" not in selected_model
         source_grid = difficulty_grid(grid, feature_level, reference_quiet=False) if legacy and at_level != level else grid
         timed = plan_audio_timing(source_grid, selected_model, at_level, feature_level, source=source,
-                                 active_multiplier=multiplier, **pacing)
+                                 active_multiplier=multiplier, guide=model if selected_model is None else None,
+                                 **pacing)
         return timed, multiplier
 
     pacing = {"density_windows": density_windows, "density_ramps": density_ramps}

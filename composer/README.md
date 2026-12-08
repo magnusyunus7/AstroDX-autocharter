@@ -122,6 +122,13 @@ full run on that subdivision. Calmer active beats give up hits to pay for it,
 so the total stays within about 5% of the plain pace. Streams start at level 12
 and reach full strength at 13+.
 
+When Automatic falls back to audio rules but a trained model is available, the
+model's hit probabilities make up a fifth of the ranking on straight
+subdivisions. The rules still set each bar's budget, and triplet positions keep
+the rule ranking. Leave-one-song-out tests on ten paired Master charts raised
+mean timing F1 from 0.641 to 0.645, with the largest gain on Restricted Access
+(0.553 to 0.581).
+
 Sustained drops in bass and overall energy reduce the timing budget so ongoing
 melody does not consume every available moment in a break. The rule compares
 each region with the same song's louder material. Use an explicit density window

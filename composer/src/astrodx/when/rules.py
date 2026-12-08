@@ -15,6 +15,9 @@ STREAM_LEVELS = (12.0, 13.5)
 STREAM_QUANTILES = (0.7, 0.95)
 STREAM_METER = 0.3
 STREAM_GROWTH = 0.05
+# Held-out songs gained when a trained model helped rank straight positions; it
+# placed triplets poorly, so those keep the rule ranking.
+GUIDE_WEIGHT = 0.2
 STREAM_FLOOR = 0.6
 
 
@@ -176,3 +179,11 @@ def audio_rule_timing(grid, level=REFERENCE_LEVEL, *, stream_level=None):
     weights = 0.17 + 0.83 * np.minimum(1, ranking) ** 2
     by_beat = np.bincount(beat_ids, weights=weights)[beat_ids]
     return np.minimum(1, weights * target / by_beat), ranking
+
+
+def guided_ranking(grid, ranking, probabilities):
+    """Blend trained hit probabilities into the rule ranking on straight subdivisions."""
+    straight = np.rint(grid.beats * GRID).astype(int) % (GRID // 4) == 0
+    rules = ranking / max(1e-6, float(np.quantile(ranking, 0.95)))
+    learned = probabilities / max(1e-6, float(np.quantile(probabilities, 0.95)))
+    return np.where(straight, (1 - GUIDE_WEIGHT) * rules + GUIDE_WEIGHT * learned, rules)
