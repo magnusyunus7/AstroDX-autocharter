@@ -10,7 +10,7 @@ import numpy as np
 from astrodx.chart.ir import Hold, Slide, Tap, Touch
 from astrodx.chart.maidata import read_maidata
 from astrodx.where.__main__ import export_text, pack
-from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _LayoutTiming, _finish_chord_holds, _finish_spaced_slides, _moment_actions, _paths_cross,
+from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _LayoutTiming, _accented_slide_releases, _finish_chord_holds, _fit_repeats, _finish_spaced_slides, _moment_actions, _paths_cross,
                                  _place_extra_taps,
                                  _schedule, _single_taps, arrange)
 from astrodx.where.techniques import Technique
@@ -1043,6 +1043,22 @@ class ArrangementTests(unittest.TestCase):
         self.assertTrue(holds)
         self.assertEqual({note.beat for note in holds}, {Fraction(4)})
         self.assertEqual(sorted({note.beat for note in result.notes}), [Fraction(i) for i in range(8)])
+
+    def test_landing_slides_keep_same_pad_runs_within_the_limit(self):
+        from astrodx.chart.ir import ChartData
+        from astrodx.where.repeats import tap_history
+        raw = [(Fraction(0), 2), (Fraction(0), 7), (Fraction(1, 4), 1), (Fraction(1, 3), 2),
+               (Fraction(1, 2), 8), (Fraction(3, 4), 1), (Fraction(1), 1), (Fraction(3, 2), 1), (Fraction(2), 2)]
+        chart = ChartData([(Fraction(0), 120)], [Tap(beat, button) for beat, button in raw])
+        timing = _LayoutTiming(chart, 0, {})
+        layout = Layout(notes=tuple(chart.notes))
+        accents = frozenset({Fraction(1, 2)})
+        self.assertIsNotNone(_fit_repeats(tap_history(()), layout.notes, accents))
+        # A slide head on pad 8 would no longer separate the run on pad 1.
+        landing = lambda beat, seconds, wait, travel: 2.0 if beat == Fraction(1, 2) else 0.0
+        result = _accented_slide_releases(layout, timing, set(), 30.0, landing, landing, accents)
+        self.assertIsNotNone(_fit_repeats(tap_history(()), result.notes, accents))
+        self.assertFalse(any(isinstance(note, Slide) for note in result.notes))
 
     def test_slide_pairs_must_not_cross(self):
         self.assertTrue(_paths_cross((2, 4), (3, 1)))

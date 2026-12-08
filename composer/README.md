@@ -114,6 +114,14 @@ The output specifies times, chart beats, estimated confidences, and bar budgets.
 The current planner uses DSP and a shared fixed subdivision vocabulary. Phase 1
 MERT caches and section timestamps are available for later experiments.
 
+Without a model, the audio rules also write streams for Master levels. Each beat is
+scored by its attacks between the hits of the fastest binary subdivision that
+stays playable (gaps of 0.065 to 0.115 seconds, so sixteenths near 160–220 BPM and
+eighths near 300 BPM). Beats in the top part of the song's range get up to a
+full run on that subdivision. Calmer active beats give up hits to pay for it,
+so the total stays within about 5% of the plain pace. Streams start at level 12
+and reach full strength at 13+.
+
 Sustained drops in bass and overall energy reduce the timing budget so ongoing
 melody does not consume every available moment in a break. The rule compares
 each region with the same song's louder material. Use an explicit density window

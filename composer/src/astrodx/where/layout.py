@@ -1080,7 +1080,7 @@ def _lighten_break_motifs(window):
             "fallbacks": [trim(option) for option in window.get("fallbacks", ())]}
 
 
-def _accented_slide_releases(layout, timing, quiet, cutoff, slide_support, landing_support):
+def _accented_slide_releases(layout, timing, quiet, cutoff, slide_support, landing_support, repeat_accents=frozenset()):
     """Give clear launch and landing cues a short slide without moving either head contact."""
     contacts = Counter(note.beat for note in layout.notes)
     heads = [timing.audio_seconds(note.beat) for note in layout.notes if isinstance(note, Slide)]
@@ -1122,6 +1122,9 @@ def _accented_slide_releases(layout, timing, quiet, cutoff, slide_support, landi
             actions = _actions(ordered, timing, layout.techniques)
             if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
                 continue
+            # A slide head no longer separates the taps around it, so a same-pad run can grow.
+            if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
+                break
             _, hands, schedule = schedules[0]
             layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
                              adjustments=layout.adjustments + ((int(tap.beat // 4), "accented_slide_landing"),))
@@ -1738,7 +1741,8 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                                                cutoff, repeat_accents)
     reserved = protected_beats | {beat for item in best.techniques for beat in item.beats}
     if slide_support is not None and landing_support is not None:
-        best = _accented_slide_releases(best, timing, reserved, cutoff, slide_support, landing_support)
+        best = _accented_slide_releases(best, timing, reserved, cutoff, slide_support, landing_support,
+                                        repeat_accents)
     if slow_chords and isinstance(chord_accents, Mapping):
         best = _finish_slow_chords(best, timing, reserved, chord_accents)
     if spaced_chord_strength is not None and spaced_chord_rate > 0:

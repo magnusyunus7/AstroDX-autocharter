@@ -108,6 +108,27 @@ class WhenTests(unittest.TestCase):
         np.testing.assert_array_equal(scores[~active], unadjusted[~active])
         np.testing.assert_array_equal(grid.tempo_bpm, bpm)
 
+    def test_sustained_fast_attacks_become_an_even_master_stream(self):
+        phases = np.array([0, 12, 16, 24, 32, 36])
+        ticks = (48 * np.arange(32)[:, None] + phases).ravel()
+        beats = ticks // 48
+        streaming = beats % 4 == 0
+        sixteenth = np.isin(ticks % 48, (12, 36))
+        attacks = np.where(ticks % 24 == 0, 1.0, 0.25)
+        attacks = np.where(sixteenth & streaming, 0.9, np.where(sixteenth, 0.1, attacks))
+        grid = replace(make_grid(ticks / 48 * 60 / 170, features=attacks[:, None]),
+                       beats=ticks / 48, tempo_bpm=np.full(len(ticks), 170.0))
+        plain, plain_rank = audio_rule_timing(grid)
+        scores, ranking = audio_rule_timing(grid, stream_level=14)
+        np.testing.assert_array_equal(audio_rule_timing(grid, stream_level=11)[0], plain)
+        self.assertGreater(scores[streaming].sum(), 1.5 * plain[streaming].sum())
+        # Calmer beats pay for the stream, so the song's total pace stays close.
+        self.assertLess(scores[~streaming].sum(), plain[~streaming].sum())
+        self.assertGreaterEqual(scores[~streaming].sum(), 0.6 * plain[~streaming].sum() - 1e-9)
+        self.assertLess(scores.sum(), 1.1 * plain.sum())
+        triplet = np.isin(ticks % 48, (16, 32))
+        self.assertGreater(ranking[streaming & sixteenth].min(), ranking[streaming & triplet].max())
+
     def test_audio_rules_scale_difficulty_and_preserve_manual_rests_without_a_model(self):
         seconds = np.arange(128) / 16
         grid = make_grid(seconds, bars=np.repeat(np.arange(4), 32),

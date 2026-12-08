@@ -5,8 +5,17 @@ from dataclasses import replace
 import numpy as np
 
 from .data import ATTACK_COLUMN, GRID
-from .density import REFERENCE_LEVEL
+from .density import ACTIVE_DENSITY, REFERENCE_LEVEL
 from .model import rank_slow_attacks
+
+# Authored Master charts run long streams on the fastest binary subdivision
+# that stays playable: sixteenths near 160-220 BPM, eighths near 300 BPM.
+STREAM_GAP_SECONDS = (0.065, 0.115)
+STREAM_LEVELS = (12.0, 13.5)
+STREAM_QUANTILES = (0.7, 0.95)
+STREAM_METER = 0.3
+STREAM_GROWTH = 0.05
+STREAM_FLOOR = 0.6
 
 
 def _slower_pulse_offsets(ticks, bpm, attacks):
@@ -84,7 +93,33 @@ def _faster_binary_pulse(ticks, bpm, onset):
     return supported
 
 
-def audio_rule_timing(grid, level=REFERENCE_LEVEL):
+def _stream_weights(ticks, bpm, strength, beat_ids, eligible, active):
+    """Weight beats by how strongly the audio sustains the fastest playable binary subdivision."""
+    weights = np.zeros(beat_ids[-1] + 1)
+    step = np.zeros(len(ticks), dtype=int)
+    low, high = STREAM_GAP_SECONDS
+    for subdivision in (4, 2):
+        gap = 60 / bpm / subdivision
+        fits = eligible & (step == 0) & (gap >= low) & (gap <= high)
+        step[fits] = GRID // subdivision
+    phase = ticks % GRID
+    spacing = np.maximum(step, 1)
+    offbeat = (step > 0) & (phase % spacing == 0) & (phase % (2 * spacing) != 0)
+    if not offbeat.any():
+        return weights, step
+    counts = np.bincount(beat_ids[offbeat], minlength=len(weights))
+    sums = np.bincount(beat_ids[offbeat], weights=strength[offbeat], minlength=len(weights))
+    valid = counts > 0
+    evidence = sums[valid] / counts[valid]
+    lively = np.zeros(len(weights), dtype=bool)
+    lively[beat_ids[active]] = True
+    reference = sums[valid & lively] / counts[valid & lively] if np.any(valid & lively) else evidence
+    floor, ceiling = np.quantile(reference, STREAM_QUANTILES)
+    weights[valid] = np.clip((evidence - floor) / max(1e-6, ceiling - floor), 0, 1)
+    return weights, step
+
+
+def audio_rule_timing(grid, level=REFERENCE_LEVEL, *, stream_level=None):
     """Score reference-level hits before the active-passage difficulty step."""
     if not len(grid.seconds):
         return np.array([]), np.array([])
@@ -103,6 +138,18 @@ def audio_rule_timing(grid, level=REFERENCE_LEVEL):
     meter = (0.48 * (phase % (stretch * (GRID // 3)) == 0)
              + 0.40 * (phase % (stretch * (GRID // 4)) == 0)
              + 0.23 * (phase % (stretch * (GRID // 2)) == 0))
+    active = np.ones(len(ticks), dtype=bool) if grid.density_scale is None else grid.density_scale >= ACTIVE_DENSITY
+    stream = np.zeros(len(ticks))
+    stream_step = np.zeros(len(ticks), dtype=int)
+    if stream_level is not None:
+        lowest, full = STREAM_LEVELS
+        scale = min(1.0, max(0.0, (stream_level - lowest) / (full - lowest)))
+        if scale > 0:
+            beat_weights, stream_step = _stream_weights(ticks, grid.tempo_bpm, strength, beat_ids,
+                                                        ~slower & ~faster, active)
+            stream = scale * beat_weights[beat_ids]
+            # Sustained fast attacks favor an even run over scattered triplet positions.
+            meter += STREAM_METER * stream * ((stream_step > 0) & (ticks % np.maximum(stream_step, 1) == 0))
     pacing_bpm = grid.tempo_bpm * subdivisions / stretch
     ranking_grid = replace(grid, tempo_bpm=pacing_bpm) if np.any(slower | faster) else grid
     ranking = rank_slow_attacks(ranking_grid, 0.38 * strength + 0.62 * meter)
@@ -116,6 +163,15 @@ def audio_rule_timing(grid, level=REFERENCE_LEVEL):
     peak = np.zeros(beat_ids[-1] + 1)
     np.maximum.at(peak, beat_ids, strength)
     target *= 0.54 + 0.46 * np.minimum(1, peak[beat_ids])
+    run = np.where(stream_step > 0, GRID / np.maximum(stream_step, 1), 0)
+    extra = stream * np.maximum(0, run - target)
+    if np.any(extra):
+        # Streams take hits from calmer active beats so the song keeps room to breathe.
+        share = 1 / np.bincount(beat_ids)[beat_ids]
+        calm = target * (1 - stream) * active
+        excess = (extra * share).sum() - STREAM_GROWTH * (target * share * active).sum()
+        relief = min(1 - STREAM_FLOOR, max(0.0, excess) / max(1e-9, (calm * share).sum()))
+        target = target + extra - relief * calm
 
     weights = 0.17 + 0.83 * np.minimum(1, ranking) ** 2
     by_beat = np.bincount(beat_ids, weights=weights)[beat_ids]

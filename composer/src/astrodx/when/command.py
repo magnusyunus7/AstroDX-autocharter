@@ -26,9 +26,9 @@ def _write_json(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _timing_scores(grid, model):
+def _timing_scores(grid, model, level=None):
     if model is None:
-        return audio_rule_timing(grid)
+        return audio_rule_timing(grid, stream_level=level)
     scores = probabilities(grid, model)
     priorities = scores if model.get("structure_only") else rank_slow_attacks(grid, scores)
     return scores, priorities
@@ -52,9 +52,9 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
     paced = replace(grid, density_scale=np.where(in_range, manual, grid.density_scale))
     if calibrated:
         paced = difficulty_grid(paced, feature_level)
-    baseline = _choose_timing(original, *_timing_scores(original, model), active_multiplier,
+    baseline = _choose_timing(original, *_timing_scores(original, model, level), active_multiplier,
                               model=model, feature_level=feature_level)
-    selected = _choose_timing(paced, *_timing_scores(paced, model), active_multiplier,
+    selected = _choose_timing(paced, *_timing_scores(paced, model, level), active_multiplier,
                               model=model, feature_level=feature_level)
     kept = keep_unedited_timing(grid.seconds, baseline, selected, in_range)
     return _plan(paced, model, level, source=source, selected=kept)
@@ -62,7 +62,7 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
 
 def _plan(grid, model, level, *, source, ranking="learned", selected=None,
           active_multiplier=1.0, feature_level=None) -> dict:
-    scores, priorities = _timing_scores(grid, model)
+    scores, priorities = _timing_scores(grid, model, level)
     bars, offsets = np.unique(grid.bars, return_index=True)
     if selected is None:
         selected = _choose_timing(grid, scores, priorities, active_multiplier,
