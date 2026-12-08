@@ -140,8 +140,10 @@ class WhatTests(unittest.TestCase):
         holds = [{"kind": "hold", "ring_offset": i, "duration_ticks": 48} for i in range(4)]
         touches = [{"kind": "touch", "ring_offset": i, "sensor_group": "B"} for i in range(4)]
         mixed = candidate(2, [[holds[0]], [tap(1)], [touches[2]], [tap(3)]], 0.12)
-        for dense in (holds, touches):
-            for seconds_per_beat, expected in ((0.20, 2), (0.45, 1)):
+        # At Master levels a window made only of holds exceeds the authored hold share
+        # even with audible support, so the mix wins at either tempo.
+        for dense, slow in ((holds, 2), (touches, 1)):
+            for seconds_per_beat, expected in ((0.20, 2), (0.45, slow)):
                 with self.subTest(kind=dense[0]["kind"], seconds_per_beat=seconds_per_beat):
                     concentrated = candidate(1, [[note] for note in dense])
                     anchors = [(48 * i, seconds_per_beat * i) for i in range(4)]

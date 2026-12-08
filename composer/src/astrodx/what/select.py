@@ -21,6 +21,9 @@ FAST_PAIR_SECONDS = 0.2
 WIDE_JUMP_LEVEL = 13.5
 WIDE_JUMP_RATE = 0.2
 WIDE_JUMP_REWARD = 0.5
+HOLD_SHARE_LEVEL = 13
+HOLD_SHARE = 0.2
+HOLD_EXCESS_COST = 0.45
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,10 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
         # Master phrases move across the ring: about a fifth of quick single-hit
         # moves in authored charts jump three or more positions.
         cost -= WIDE_JUMP_REWARD * min(counts["wide_jumps"], WIDE_JUMP_RATE * counts["fast_pairs"])
+    if target_level >= HOLD_SHARE_LEVEL:
+        # Authored Master charts hold about a tenth of their hits; sustained audio
+        # should not turn whole phrases into hold runs.
+        cost += HOLD_EXCESS_COST * max(0, counts["active_holds"] - HOLD_SHARE * active)
     # Keep room for ring movement in closely spaced active phrases.
     if (target_level >= 13.5 and 4 <= active == len(anchors)
             and anchors[-1]["seconds"] - anchors[0]["seconds"] <= 0.28 * (active - 1)):
