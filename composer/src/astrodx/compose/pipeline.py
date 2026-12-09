@@ -25,6 +25,7 @@ from astrodx.when.density import REFERENCE_LEVEL, difficulty_settings
 from astrodx.when.rules import doubled_pulse_starts
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange, arrangeable, motif_window_checker
+from astrodx.where.transform import scale_note
 from astrodx.where.rules import musical_end
 
 from .accents import BreakAccents, SlideAccents
@@ -37,12 +38,15 @@ SPACED_SLIDE_SHARE = 0.6
 # Share of hit times that start a hold in authored Master charts.
 CHORD_HOLD_SHARE = 0.10
 # A reference phrase is reused when it sounds this close (cosine of index-standardized
-# MERT phrase vectors), its chart is within a level and 6% of the tempo, and its
+# MERT phrase vectors), its chart is within 1.5 levels and 8% of the tempo, and its
 # note positions agree this much (Jaccard) with the planned hit times.
-RETRIEVE_SIMILARITY = 0.45
-RETRIEVE_AGREEMENT = 0.5
-RETRIEVE_LEVELS = 1.0
-RETRIEVE_TEMPO = 0.06
+RETRIEVE_SIMILARITY = 0.40
+RETRIEVE_AGREEMENT = 0.4
+RETRIEVE_LEVELS = 1.5
+RETRIEVE_TEMPO = 0.08
+RETRIEVE_SEARCH = 128              # nearest phrases examined per block
+RETRIEVE_CHOICES = 16              # candidates per block, tried in order until one fits
+RETRIEVE_SCALES = (1, 2, Fraction(1, 2))   # our tempo / reference tempo, timing kept in seconds
 
 
 @dataclass
@@ -161,43 +165,65 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
     return timed, selected, multiplier, "model_pacing" if fallback else None
 
 
+def _retrieved_choices(index, bars, bar, span, scale, ours, level, bpm, excluded):
+    """Reference phrases for our bars [bar, bar+span) whose chart runs at our tempo / `scale`."""
+    choices = []
+    for score, entry in index.query(bars[bar:bar + span].mean(0), top=RETRIEVE_SEARCH, exclude_titles=excluded):
+        if score < RETRIEVE_SIMILARITY:
+            break
+        if abs(entry["level"] - level) > RETRIEVE_LEVELS or abs(entry["bpm"] * scale / bpm - 1) > RETRIEVE_TEMPO:
+            continue
+        notes = phrase_notes(entry)
+        if not all(arrangeable(note) for note in notes):
+            continue
+        if scale != 1:
+            notes = [scale_note(note, scale) for note in notes]
+        theirs = {note.beat for note in notes}
+        agreement = len(ours & theirs) / len(ours | theirs)
+        if agreement < RETRIEVE_AGREEMENT:
+            continue
+        # Prefer the reference chart nearest in level when sound and rhythm tie.
+        rank = score * agreement - 0.05 * abs(entry["level"] - level)
+        timing = "" if scale == 1 else f" at {'double' if scale > 1 else 'half'} time"
+        choices.append((rank, {"notes": notes, "source_key": (entry["title"], entry["start_bar"]),
+                               "source": f"{entry['title']} [{entry['level']}] bar {entry['start_bar']}{timing}",
+                               "similarity": round(score, 3), "agreement": round(agreement, 3)}))
+    choices.sort(key=lambda item: -item[0])
+    return choices
+
+
 def _retrieved_plan(index, bars, when, level, tempo, excluded):
-    """Reference phrases that sound like each four-bar block and agree with its planned hits."""
+    """Ranked reference phrases that sound like each block and agree with its planned hits.
+
+    Reference phrases are four bars long. One charted at half our tempo covers
+    eight of our bars in the same seconds (and one at double tempo two), so it
+    is matched against those bars and its times are scaled to keep its rhythm
+    in seconds; very fast and very slow songs find references this way.
+    """
     chart = ChartData(tempo, [])
     planned = [Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]]
     plan = []
-    # Each reference phrase is used once (neighbouring start bars overlap, so they count
-    # as the same phrase); repeats inside the song come from the repeat plan instead.
-    used = set()
-    for bar in range(0, len(bars) - PHRASE_BARS + 1, PHRASE_BARS):
-        start, end = Fraction(4 * bar), Fraction(4 * (bar + PHRASE_BARS))
-        ours = {beat - start for beat in planned if start <= beat < end}
-        if len(ours) < 4 or any(start < beat < end for beat, _ in tempo) or not bars[bar:bar + PHRASE_BARS].any():
-            continue
-        bpm = chart.bpm_at(start)
+    bar = 0
+    while bar + 2 <= len(bars):
         best = None
-        for score, entry in index.query(bars[bar:bar + PHRASE_BARS].mean(0), top=24, exclude_titles=excluded):
-            if score < RETRIEVE_SIMILARITY:
-                break
-            if abs(entry["level"] - level) > RETRIEVE_LEVELS or abs(entry["bpm"] / bpm - 1) > RETRIEVE_TEMPO:
+        for scale in RETRIEVE_SCALES:
+            span = int(PHRASE_BARS * scale)
+            start, end = Fraction(4 * bar), Fraction(4 * (bar + span))
+            if bar + span > len(bars) or any(start < beat < end for beat, _ in tempo):
                 continue
-            if any((entry["title"], entry["start_bar"] + shift) in used for shift in range(-3, 4)):
+            ours = {beat - start for beat in planned if start <= beat < end}
+            if len(ours) < 4 or not bars[bar:bar + span].any():
                 continue
-            notes = phrase_notes(entry)
-            if not all(arrangeable(note) for note in notes):
-                continue
-            theirs = {note.beat for note in notes}
-            agreement = len(ours & theirs) / len(ours | theirs)
-            # Prefer the reference chart nearest in level when sound and rhythm tie.
-            rank = score * agreement - 0.05 * abs(entry["level"] - level)
-            if agreement >= RETRIEVE_AGREEMENT and (best is None or rank > best[0]):
-                best = (rank, score, agreement, entry, notes)
-        if best is not None:
-            _, score, agreement, entry, notes = best
-            used.add((entry["title"], entry["start_bar"]))
-            plan.append({"kind": "retrieved", "target_bar": bar, "bars": PHRASE_BARS, "notes": notes,
-                         "source": f"{entry['title']} [{entry['level']}] bar {entry['start_bar']}",
-                         "similarity": round(score, 3), "agreement": round(agreement, 3)})
+            choices = _retrieved_choices(index, bars, bar, span, scale, ours, level, chart.bpm_at(start), excluded)
+            if choices and (best is None or choices[0][0] > best[0]):
+                best = (choices[0][0], span, choices)
+        if best is None:
+            bar += PHRASE_BARS
+            continue
+        _, span, choices = best
+        plan.append({"kind": "retrieved", "target_bar": bar, "bars": span,
+                     "choices": [choice for _, choice in choices[:RETRIEVE_CHOICES]]})
+        bar += span
     return plan
 
 

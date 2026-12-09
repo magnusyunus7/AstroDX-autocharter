@@ -1,6 +1,7 @@
 """Optional frozen MERT features from a local checkpoint."""
 
 import hashlib
+import os
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,10 @@ def convolution_timing(kernels, strides) -> tuple[int, int]:
 
 
 def extract_mert(path: Path, ffmpeg: str, snapshot: Path, device: str) -> dict:
+    # The checkpoint's custom code is copied into a modules cache. Keep it beside
+    # the snapshot instead of the user's home folder unless the caller chose one.
+    os.environ.setdefault("HF_HOME", str(Path(snapshot).parent / ".hf"))
+    os.environ.setdefault("HF_MODULES_CACHE", str(Path(snapshot).parent / ".hf" / "modules"))
     try:
         import torch
         from transformers import AutoModel, Wav2Vec2FeatureExtractor

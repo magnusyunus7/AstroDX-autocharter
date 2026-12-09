@@ -29,6 +29,15 @@ MOTIF_VARIATION_LIMIT = 8
 RAPID_TAP_VARIATION_LIMIT = 6
 RAPID_TAP_GAP_SECONDS = 0.16
 QUICK_RETURN_COST = 0.22
+# Time a hand has between finishing one action and starting the next, when it must
+# move two or more buttons. In 103 authored Master charts (levels 13-15) the fastest
+# twentieth of such moves leave about 0.04 s (two buttons) and 0.06 s (three or
+# more), and a quarter leave under 0.10 s. Moves below the floor are unplayable;
+# moves under the comfortable gap cost more, so layouts keep room to shift hands.
+HAND_SHIFT_FLOOR = {2: 0.04}
+HAND_SHIFT_FAR_FLOOR = 0.06
+HAND_SHIFT_COMFORT = 0.10
+HAND_SHIFT_COST = 0.35
 MOTIF_VARIATION_EXTRA_COST = 0.25
 TRIPLET_SLIDE_DURATIONS = (Fraction(1, 6), Fraction(1, 3))
 SLOW_SLIDE_WAITS = (Fraction(1), Fraction(5, 6), Fraction(3, 4), Fraction(2, 3))
@@ -70,6 +79,10 @@ class Layout:
     adjustments: tuple = ()
     dropped: int = 0
     techniques: tuple = ()
+    # (beat, start button) of slides copied from authored charts: they keep the
+    # reference's shapes and speeds, so only shape validity is checked, not the
+    # limits that keep generated slides simple.
+    authored: frozenset = frozenset()
 
 
 class _LayoutTiming(TimedChart):
@@ -100,8 +113,15 @@ def _hand_cost(hands, action, side):
     travel = max(0, movement - 1) * TRAVEL_PER_BUTTON
     if action.start + EPSILON < hand.until + travel:
         return None
+    shift = 0.0
+    if hand.button != -1 and movement >= 2 and not (hand.sensor or action.sensor):
+        free = action.start - hand.until
+        if free + EPSILON < HAND_SHIFT_FLOOR.get(int(movement), HAND_SHIFT_FAR_FLOOR):
+            return None
+        # Farther moves need more room, so the cost grows with the distance.
+        shift = HAND_SHIFT_COST * (movement - 1) * max(0.0, HAND_SHIFT_COMFORT - free) / HAND_SHIFT_COMFORT
     away = action.sensor != "C" and (action.button >= 4) == (side == 1)
-    return 0.075 * movement + 0.18 * away
+    return 0.075 * movement + 0.18 * away + shift
 
 
 def _replace_hand(hands, side, action):
@@ -148,7 +168,7 @@ def _segment_sweep(segment, source, start, end):
     clockwise = (target - source) % 8
     if segment.shape in {"cw", "ccw", "^"}:
         direction = 1 if segment.shape == "cw" or (segment.shape == "^" and clockwise < 4) else -1
-        steps = ((target - source) * direction) % 8
+        steps = ((target - source) * direction) % 8 or 8   # back to its own pad: a full circle
         per_pad = (end - start) / steps
         margin = min(per_pad / 2, max(CONTACT / 2, per_pad / 3))
         for step in range(1, steps):
@@ -409,11 +429,21 @@ def _ordinary_slide_span(start, segment):
     return {"cw": clockwise, "ccw": counterclockwise}.get(segment.shape, min(clockwise, counterclockwise))
 
 
-def _slide_spans(note, timing):
+def _authored_key(note):
+    return (note.beat, note.start) if isinstance(note, Slide) else None
+
+
+def _slide_spans(note, timing, authored=frozenset()):
     if not isinstance(note, Slide):
         return True
     start = note.start
     path = note.paths[0]
+    if _authored_key(note) in authored:
+        for segment in path.segments:
+            if segment.shape == "V" and not valid_grand_v(start, segment.mid, segment.end):
+                return False
+            start = segment.end
+        return True
     total_span = 0
     for segment in path.segments:
         if segment.shape == "V":
@@ -818,7 +848,7 @@ def _verify(layout, timing, duration, repeat_accents):
         raise ValueError("arrangement contains no notes")
     if _fit_repeats(tap_history(()), layout.notes, repeat_accents) is None:
         raise ValueError("arrangement contains a long tap repeat without an audible pulse")
-    if not all(_slide_spans(note, timing) for note in layout.notes):
+    if not all(_slide_spans(note, timing, layout.authored) for note in layout.notes):
         raise ValueError("arrangement contains an invalid slide shape or a span that does not fit its duration")
     if has_pad_conflict(actions):
         raise ValueError("arrangement contains a slide-path clash, release collision, or duplicate contact")
@@ -1487,10 +1517,13 @@ def arrangeable(note):
     return isinstance(note, (Tap, Hold, Touch))
 
 
-def _transplant(layout, timing, start, end, phrase, repeat_accents):
-    """Replace the notes in [start, end) with `phrase`, or None if the result is unplayable."""
-    if not all(arrangeable(note) and _slide_spans(note, timing) for note in phrase):
+def _transplant(layout, timing, start, end, phrase, repeat_accents, authored=frozenset()):
+    """Replace the notes in [start, end) with `phrase`, or None if the result is unplayable.
+
+    `authored` holds the keys of phrase slides copied from authored charts."""
+    if not all(arrangeable(note) and _slide_spans(note, timing, authored) for note in phrase):
         return None
+    authored = frozenset(key for key in layout.authored if not start <= key[0] < end) | authored
     others = [note for note in layout.notes if not start <= note.beat < end]
     ordered = ChartData(timing.chart.tempo, [*others, *phrase]).canonical().notes
     actions = _actions(ordered, timing, layout.techniques)
@@ -1499,7 +1532,21 @@ def _transplant(layout, timing, start, end, phrase, repeat_accents):
     if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
         return None
     _, hands, schedule = schedules[0]
-    return replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule)
+    return replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule, authored=authored)
+
+
+def _playable_alone(phrase, timing, repeat_accents, authored):
+    """Cheap first check: the phrase on its own passes the slide, pad, repeat and hand rules.
+
+    Many authored phrases do not (a tap on a slide's landing, a fast hand
+    shift), and those would fail the full-chart check under every transform."""
+    if not all(arrangeable(note) and _slide_spans(note, timing, authored) for note in phrase):
+        return False
+    ordered = ChartData(timing.chart.tempo, list(phrase)).canonical().notes
+    actions = _actions(ordered, timing)
+    return (not has_pad_conflict(actions)
+            and _fit_repeats(tap_history(()), ordered, repeat_accents) is not None
+            and bool(_schedule(actions, EMPTY_HANDS)))
 
 
 def _steady(timing, start, end):
@@ -1511,13 +1558,16 @@ def _apply_reuse(layout, timing, reuse, repeat_accents, cutoff):
     """Copy earlier phrases onto repeated sections and retrieved phrases onto similar ones.
 
     Each item names a target bar range and either a source bar range in this
-    chart ("repeat") or notes from a reference chart counted from beat zero
-    ("retrieved"). Items run in order, so a repeat of a repeat copies the
-    finished copy. A phrase is used only if it keeps the generated density and
-    the whole chart stays playable with one of the allowed transforms.
+    chart ("repeat") or ranked choices of notes from reference charts counted
+    from beat zero ("retrieved"). Items run in order, so a repeat of a repeat
+    copies the finished copy. A phrase is used only if it keeps the generated
+    density and the whole chart stays playable with one of the allowed
+    transforms. Each reference phrase is used once per chart (start bars within
+    three bars count as the same phrase); repetition comes from the repeats.
     """
     report = []
     preferred = {}
+    used_sources = set()
     technique_beats = {beat for item in layout.techniques for beat in item.beats}
     for item in reuse:
         kind = item["kind"]
@@ -1534,30 +1584,55 @@ def _apply_reuse(layout, timing, reuse, repeat_accents, cutoff):
                     or any(source <= beat < source + 4 * item["bars"] for beat in technique_beats)):
                 continue
             raw = [note for note in layout.notes if source <= note.beat < source + 4 * item["bars"]]
-            shift = start - source
+            options = [(raw, start - source, {"source_bar": item["source_bar"], "similarity": item.get("similarity")})]
         else:
-            raw, shift = list(item["notes"]), start
+            options = []
+            for choice in item.get("choices", ()) or ({"notes": item["notes"], "source": item.get("source")},):
+                title, bar = choice.get("source_key", (None, None))
+                if title is not None and any((title, bar + shift) in used_sources for shift in range(-3, 4)):
+                    continue
+                meta = {key: choice[key] for key in ("source", "similarity", "agreement") if key in choice}
+                options.append((list(choice["notes"]), start, {**meta, "source_key": (title, bar)}))
         current = {note.beat for note in layout.notes if start <= note.beat < end}
-        copied = {note.beat + shift for note in raw}
-        if not raw or not current or not REUSE_DENSITY[0] <= len(copied) / len(current) <= REUSE_DENSITY[1]:
-            continue
         run = item.get("run")
-        order = list(REUSE_TRANSFORMS[kind])
-        if run in preferred:
-            order.remove(preferred[run])
-            order.insert(0, preferred[run])
-        for rotation, mirror in order:
-            phrase = transform_notes(raw, rotation=rotation, mirror=mirror, shift=shift)
-            placed = _transplant(layout, timing, start, end, phrase, repeat_accents)
-            if placed is None:
+        placed_entry = None
+        for raw, shift, meta in options:
+            copied = {note.beat + shift for note in raw}
+            if not raw or not current or not REUSE_DENSITY[0] <= len(copied) / len(current) <= REUSE_DENSITY[1]:
                 continue
-            preferred[run] = (rotation, mirror)
-            layout = replace(placed, adjustments=placed.adjustments + ((item["target_bar"], f"reused_{kind}"),))
-            entry = {"kind": kind, "target_bar": item["target_bar"], "bars": item["bars"],
-                     "rotation": rotation, "mirror": mirror}
-            entry.update({key: item[key] for key in ("source_bar", "source", "similarity") if key in item})
-            report.append(entry)
-            break
+            if kind == "retrieved":
+                shifted = transform_notes(raw, shift=shift)
+                keys = frozenset(_authored_key(note) for note in shifted if isinstance(note, Slide))
+                if not _playable_alone(shifted, timing, repeat_accents, keys):
+                    continue
+            order = list(REUSE_TRANSFORMS[kind])
+            if run in preferred:
+                order.remove(preferred[run])
+                order.insert(0, preferred[run])
+            for rotation, mirror in order:
+                phrase = transform_notes(raw, rotation=rotation, mirror=mirror, shift=shift)
+                # Retrieved notes all come from authored charts; a repeat copies
+                # whatever earlier notes were.
+                authored = frozenset(_authored_key(new) for old, new in zip(raw, phrase)
+                                     if isinstance(new, Slide)
+                                     and (kind == "retrieved" or _authored_key(old) in layout.authored))
+                placed = _transplant(layout, timing, start, end, phrase, repeat_accents, authored)
+                if placed is None:
+                    continue
+                if run is not None:
+                    preferred[run] = (rotation, mirror)
+                layout = replace(placed, adjustments=placed.adjustments + ((item["target_bar"], f"reused_{kind}"),))
+                placed_entry = {"kind": kind, "target_bar": item["target_bar"], "bars": item["bars"],
+                                "rotation": rotation, "mirror": mirror}
+                placed_entry.update({key: value for key, value in meta.items()
+                                     if key != "source_key" and value is not None})
+                if meta.get("source_key", (None,))[0] is not None:
+                    used_sources.add(meta["source_key"])
+                break
+            if placed_entry is not None:
+                break
+        if placed_entry is not None:
+            report.append(placed_entry)
     return layout, report
 
 

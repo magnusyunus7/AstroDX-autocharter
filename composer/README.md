@@ -153,6 +153,16 @@ slide with no trigger tap that would end on a hit (`{8}1^4[8:1],8,7,1`) keeps
 its star as a plain tap instead. On ten paired songs, 73% of generated slides
 now start from a tap (before: none) and none land on a hit untriggered.
 
+## Room to shift hands
+
+When a hand has to move two or more buttons between two actions, it needs
+time. In 103 authored Master charts (levels 13 to 15), the fastest twentieth
+of such moves leave about 0.04 s after the previous action for two buttons and
+0.06 s for three or more, and a quarter leave under 0.10 s. The arranger never
+goes below those floors and adds a cost below 0.10 s that grows with the
+distance, so it prefers layouts with room to shift. Across 20 drafts of the ten paired songs, the share of such
+moves under 0.10 s fell from 40-46% to 32-40% (official: 23-29%).
+
 ## Repeated sections and reused phrases
 
 These use the optional MERT snapshot in `data/mert/MERT-v1-95M` with the
@@ -181,23 +191,40 @@ python -m astrodx.phrases query data/phrase-index.npz "Song.mp3" --bpm 175
 
 When composing, each four-bar block looks up the closest reference phrases.
 One is copied in (unchanged, or mirrored or rotated to fit) when it sounds
-close enough, comes from a chart within one level and 6% of the tempo, and
-shares at least half of its note positions with the planned hit times, so the
-timing planner still decides the rhythm. Each reference phrase is used once
-per chart; repetition inside a song comes from the repeated sections. The index
-stores where each phrase came from (keep that folder or drive available), and
-the trace lists the source of every reused phrase.
+close enough, comes from a chart within 1.5 levels and 8% of the tempo, and
+shares at least 40% of its note positions with the planned hit times, so the
+timing planner still decides the rhythm. Up to 16 candidates are tried per
+block, best first. A chart at half our tempo also counts: its four bars cover
+eight of ours in the same seconds, so its times are doubled (and halved for a
+chart at double our tempo). This is how very fast songs such as 300 BPM ones
+find references.
+
+Copied phrases keep their slide shapes and speeds (fast cross-ring slides,
+circles, p/q loops), which the generator itself avoids. They must still pass
+the hand, pad, and run rules on their own and in the chart, so phrases with a
+tap on a slide's landing or too little time to move a hand are skipped. Each
+reference phrase is used once per chart; repetition inside a song comes from
+the repeated sections. The index stores where each phrase came from (keep that
+folder or drive available), and the trace lists the source of every reused
+phrase.
 
 The build caches one vector per bar for each song under `data/mert/bars`, so
 running it again over a larger collection only embeds the new songs (about
 six seconds per song on an RTX 3050). A title already indexed from an earlier
 folder is skipped.
 
-With 74 indexed songs, the closest-sounding phrase of another song at the same
-tempo and level (similarity 0.6 or more) shares 0.362 of the official note
-positions, against 0.307 for a random phrase. In leave-one-song-out drafts of
+An index of the full MaiSquared collection covers 1,703 songs (307,406 phrases,
+437 MB) and takes about two hours to build on an RTX 3050. It is not in the
+repository; build it locally. With the earlier 74-song index, the
+closest-sounding phrase of another song at the same tempo and level
+(similarity 0.6 or more) shares 0.362 of the official note positions, against
+0.307 for a random phrase. In leave-one-song-out drafts of
 the ten paired songs, 17 reference phrases passed all checks; timing F1 stayed
-at 0.634 and same-button F1 rose from 0.107 to 0.109.
+at 0.634 and same-button F1 rose from 0.107 to 0.109. With the full index and
+the rules above, the same 20 drafts reuse 196 phrases from 51 songs (16 of them
+at double or half time), and every song finds some except one whose tempo
+changes inside nearly every block. Timing F1 against the official charts is
+0.627 (0.635 without references): reused phrases follow other songs' charts.
 
 Across 20 drafts of the ten paired songs (levels 13+ and 14), mirrored repeats
 covered 178 bars and changed timing F1 against the official charts from 0.636

@@ -50,3 +50,22 @@ def transform_note(note, *, rotation: int = 0, mirror: bool = False, shift: Frac
 
 def transform_notes(notes, **kwargs):
     return [transform_note(note, **kwargs) for note in notes]
+
+
+def scale_note(note, factor: Fraction):
+    """The same note with every time and length multiplied by `factor` (beats from zero).
+
+    A phrase charted at half our tempo, scaled by 2, keeps its timing in seconds."""
+    beat = note.beat * factor
+    if isinstance(note, (Tap, Touch)):
+        return replace(note, beat=beat)
+    if isinstance(note, (Hold, TouchHold)):
+        return replace(note, beat=beat, length=note.length * factor)
+    if isinstance(note, Slide):
+        paths = tuple(replace(path, wait=path.wait * factor,
+                              segments=tuple(replace(segment, length=None if segment.length is None
+                                                     else segment.length * factor)
+                                             for segment in path.segments))
+                      for path in note.paths)
+        return replace(note, beat=beat, paths=paths)
+    raise TypeError(f"unsupported note {type(note).__name__}")

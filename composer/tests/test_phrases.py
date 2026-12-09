@@ -6,9 +6,10 @@ import numpy as np
 from astrodx.chart.ir import ChartData, Path, Segment, Slide, Tap, Touch, TouchHold
 from astrodx.phrases.repeats import repeat_plan, repeated_bars
 from astrodx.where.layout import (Layout, _LayoutTiming, _actions, _apply_reuse, _drop_untriggered_landings,
-                                  _finish_trigger_taps, _schedule, EMPTY_HANDS, arrangeable)
+                                  _finish_trigger_taps, _schedule, _slide_spans, EMPTY_HANDS, arrangeable)
 from astrodx.where.rules import has_pad_conflict
-from astrodx.where.transform import transform_note
+from astrodx.chart.ir import Hold
+from astrodx.where.transform import scale_note, transform_note
 
 TEMPO = [(Fraction(0), 120)]
 
@@ -98,6 +99,36 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(sorted((note.beat, note.button) for note in result.notes),
                          [(Fraction(4), 1), (Fraction(5), 3), (Fraction(6), 5), (Fraction(7), 7)])
         self.assertEqual(report[0]["source"], "Song bar 8")
+
+
+class RetrievedChoiceTests(unittest.TestCase):
+    def test_the_next_choice_is_tried_and_each_reference_phrase_is_used_once(self):
+        start = layout([Tap(Fraction(beat), 2 + beat % 2 * 4) for beat in (4, 5, 6, 7, 12, 13, 14, 15)])
+        dense = [Tap(Fraction(beat, 4), 1 + beat % 2 * 4) for beat in range(16)]
+        fitting = [Tap(Fraction(beat), button) for beat, button in ((0, 1), (1, 3), (2, 5), (3, 7))]
+        choice = lambda notes, key: {"notes": notes, "source": f"{key[0]} bar {key[1]}", "source_key": key}
+        reuse = [{"kind": "retrieved", "target_bar": 1, "bars": 1,
+                  "choices": [choice(dense, ("A", 0)), choice(fitting, ("B", 8))]},
+                 {"kind": "retrieved", "target_bar": 3, "bars": 1,
+                  "choices": [choice(fitting, ("B", 9)), choice(fitting, ("C", 2))]}]
+        _, report = _apply_reuse(start, timing(), reuse, frozenset(), cutoff=60.0)
+        self.assertEqual([entry["source"] for entry in report], ["B bar 8", "C bar 2"])
+
+
+class AuthoredSlideTests(unittest.TestCase):
+    def test_authored_slides_keep_shapes_the_generator_avoids(self):
+        circle = slide(0, 1, 1, shape="cw", length=Fraction(2))
+        quick_across = slide(0, 1, 5, length=Fraction(1, 2))
+        for note in (circle, quick_across):
+            self.assertFalse(_slide_spans(note, timing()))
+            self.assertTrue(_slide_spans(note, timing(), {(note.beat, note.start)}))
+        self.assertTrue(_actions([circle], timing()))
+
+    def test_scaling_keeps_times_in_seconds(self):
+        doubled = scale_note(slide(1, 1, 5, wait=Fraction(1), length=Fraction(1, 2)), 2)
+        self.assertEqual((doubled.beat, doubled.paths[0].wait, doubled.paths[0].segments[0].length),
+                         (Fraction(2), Fraction(2), Fraction(1)))
+        self.assertEqual(scale_note(Hold(Fraction(1), 3, Fraction(1)), Fraction(1, 2)).length, Fraction(1, 2))
 
 
 class UnsupportedNoteTests(unittest.TestCase):
