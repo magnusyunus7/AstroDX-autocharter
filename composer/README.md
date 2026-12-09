@@ -141,3 +141,56 @@ start of the full audio and a scale of zero leaves the window empty.
 ~~~powershell
 astrodx-when plan reports/when-model.json data/Song.features.npz --level 13+ --density-window 75 88 0.35 --out reports/Song.when.json
 ~~~
+
+
+## Slides that start from a tap
+
+A tap on a star's own pad at the moment the star starts to move is the press
+that drags it, as in `{4}1-5[8:1],1` or `{8}8-4[8:1],1/7,8`. Authored Master
+charts do this on about half their slides. When a single tap falls at a
+star's launch, the arranger moves it onto the star's pad. From level 13, a
+slide with no trigger tap that would end on a hit (`{8}1^4[8:1],8,7,1`) keeps
+its star as a plain tap instead. On ten paired songs, 73% of generated slides
+now start from a tap (before: none) and none land on a hit untriggered.
+
+## Repeated sections and reused phrases
+
+These use the optional MERT snapshot in `data/mert/MERT-v1-95M` with the
+`mert` extra (see Phase 1). Each song's embeddings are cached under
+`data/mert/embeddings`. `astrodx.compose` uses them by default when both are
+installed; pass `--no-repeats` or `--no-phrase-index` to turn either part off.
+
+Repeated sections: bars whose MERT vectors match the bars a fixed distance
+earlier (four bars in a row, at least eight bars apart) copy the finished
+earlier pattern, mirrored left to right first, then rotated or unchanged if
+the mirror does not fit the surrounding notes. A copy must keep the generated
+number of hit times within -33% to +50%, and the whole chart is checked for
+hand, pad, and run rules after each copy. A third chorus copies the second, so
+the mirror alternates. On ten paired Master charts, bars found this way share
+66% of their note positions in the official chart, against 37% for random bar
+pairs.
+
+Reused phrases work like retrieval for text, but the query is how four bars
+sound. Build an index from folders that hold a `maidata.txt` and its
+`track.mp3` (or `.wav`, `.ogg`):
+
+~~~powershell
+python -m astrodx.phrases build "path\to\songs" --out data/phrase-index.npz
+python -m astrodx.phrases query data/phrase-index.npz "Song.mp3" --bpm 175
+~~~
+
+When composing, each four-bar block looks up the closest reference phrases.
+One is copied in (unchanged, or mirrored or rotated to fit) when it sounds
+close enough, comes from a chart within one level and 6% of the tempo, and
+shares at least half of its note positions with the planned hit times, so the
+timing planner still decides the rhythm. The index stores where each phrase
+came from, and the trace lists the source of every reused phrase. Its value
+grows with the number of indexed songs: with only the ten paired songs, the
+nearest-sounding phrase of another song shares 0.375 of the official note
+positions against 0.305 for a random phrase, and in leave-one-song-out drafts
+no phrase from another song passed all four checks. Add charts with their
+audio, ideally near the target song's tempo and level, to make it useful.
+
+Across 20 drafts of the ten paired songs (levels 13+ and 14), mirrored repeats
+covered 178 bars and changed timing F1 against the official charts from 0.636
+to 0.633.

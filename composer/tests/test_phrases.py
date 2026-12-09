@@ -1,0 +1,130 @@
+import unittest
+from fractions import Fraction
+
+import numpy as np
+
+from astrodx.chart.ir import ChartData, Path, Segment, Slide, Tap, Touch, TouchHold
+from astrodx.phrases.repeats import repeat_plan, repeated_bars
+from astrodx.where.layout import (Layout, _LayoutTiming, _actions, _apply_reuse, _drop_untriggered_landings,
+                                  _finish_trigger_taps, _schedule, EMPTY_HANDS, arrangeable)
+from astrodx.where.rules import has_pad_conflict
+from astrodx.where.transform import transform_note
+
+TEMPO = [(Fraction(0), 120)]
+
+
+def timing():
+    return _LayoutTiming(ChartData(TEMPO, []), 0.0, {})
+
+
+def slide(beat, start, end, shape="-", wait=Fraction(1), length=Fraction(1, 2)):
+    return Slide(Fraction(beat), start, (Path((Segment(shape, end, length=length),), wait),))
+
+
+def layout(notes):
+    ordered = ChartData(TEMPO, list(notes)).canonical().notes
+    _, hands, schedule = _schedule(_actions(ordered, timing()), EMPTY_HANDS)[0]
+    return Layout(notes=tuple(ordered), hands=hands, schedule=schedule)
+
+
+class TransformTests(unittest.TestCase):
+    def test_mirror_swaps_left_and_right_and_turning_direction(self):
+        self.assertEqual(transform_note(Tap(Fraction(0), 1), mirror=True).button, 8)
+        mirrored = transform_note(slide(0, 1, 3, shape="cw"), mirror=True)
+        self.assertEqual((mirrored.start, mirrored.paths[0].segments[0].end, mirrored.paths[0].segments[0].shape),
+                         (8, 6, "ccw"))
+        self.assertEqual(transform_note(Touch(Fraction(0), "D2"), mirror=True).sensor, "D8")
+        self.assertEqual(transform_note(Touch(Fraction(0), "D1"), mirror=True).sensor, "D1")
+        self.assertEqual(transform_note(Touch(Fraction(0), "C"), mirror=True).sensor, "C")
+
+    def test_rotation_and_shift(self):
+        moved = transform_note(slide(1, 7, 1), rotation=4, shift=Fraction(8))
+        self.assertEqual((moved.beat, moved.start, moved.paths[0].segments[0].end), (Fraction(9), 3, 5))
+        self.assertEqual(transform_note(Touch(Fraction(0), "E8"), rotation=1).sensor, "E1")
+
+
+class TriggerTapTests(unittest.TestCase):
+    def test_a_tap_on_the_star_pad_at_launch_is_the_press_that_drags_it(self):
+        notes = [slide(0, 1, 5), Tap(Fraction(1), 1)]
+        actions = _actions(notes, timing())
+        self.assertFalse(any(action.kind == "tap" for action in actions))
+        self.assertFalse(has_pad_conflict(actions))
+        self.assertTrue(_schedule(actions, EMPTY_HANDS))
+
+    def test_the_lone_tap_at_launch_moves_onto_the_star_pad(self):
+        start = layout([slide(0, 1, 5), Tap(Fraction(1, 2), 7), Tap(Fraction(1), 3), Tap(Fraction(2), 6)])
+        result = _finish_trigger_taps(start, timing(), frozenset())
+        self.assertIn(Tap(Fraction(1), 1), result.notes)
+        self.assertNotIn(Tap(Fraction(1), 3), result.notes)
+        self.assertIn((0, "trigger_tap"), result.adjustments)
+
+    def test_a_slide_that_starts_on_its_own_and_lands_on_a_hit_becomes_a_tap(self):
+        # {8}1^4[8:1],8,7,1 : the hit at the slide's end lands with it.
+        start = layout([slide(0, 1, 4, shape="^"), Tap(Fraction(1, 2), 8),
+                        Tap(Fraction(1), 7), Tap(Fraction(3, 2), 1)])
+        dropped = _drop_untriggered_landings(start, timing(), frozenset())
+        self.assertFalse(any(isinstance(note, Slide) for note in dropped.notes))
+        self.assertIn(Tap(Fraction(0), 1), dropped.notes)
+
+    def test_a_triggered_slide_keeps_its_landing_hit(self):
+        start = layout([slide(0, 1, 4, shape="^"), Tap(Fraction(1), 1), Tap(Fraction(3, 2), 7)])
+        self.assertEqual(_drop_untriggered_landings(start, timing(), frozenset()).notes, start.notes)
+
+
+class ReuseTests(unittest.TestCase):
+    def test_a_repeated_section_reuses_the_earlier_phrase_mirrored(self):
+        phrase = [Tap(Fraction(beat), button) for beat, button in ((0, 1), (1, 2), (2, 3), (3, 4))]
+        later = [Tap(Fraction(16 + beat), 5) for beat in (0, 1, 2, 3)]
+        start = layout([*phrase, *later])
+        reuse = [{"kind": "repeat", "target_bar": 4, "source_bar": 0, "bars": 1, "run": 0}]
+        result, report = _apply_reuse(start, timing(), reuse, frozenset(), cutoff=60.0)
+        copied = sorted((note.beat, note.button) for note in result.notes if note.beat >= 16)
+        self.assertEqual(copied, [(Fraction(16), 8), (Fraction(17), 7), (Fraction(18), 6), (Fraction(19), 5)])
+        self.assertEqual(report[0]["mirror"], True)
+
+    def test_a_phrase_much_denser_than_the_plan_is_not_reused(self):
+        start = layout([Tap(Fraction(beat, 2), 1 + beat % 2 * 4) for beat in range(8)]
+                       + [Tap(Fraction(16), 5)])
+        reuse = [{"kind": "repeat", "target_bar": 4, "source_bar": 0, "bars": 1, "run": 0}]
+        result, report = _apply_reuse(start, timing(), reuse, frozenset(), cutoff=60.0)
+        self.assertEqual(report, [])
+        self.assertEqual(result.notes, start.notes)
+
+    def test_retrieved_notes_are_placed_at_their_target_bar(self):
+        start = layout([Tap(Fraction(beat), 2) for beat in (4, 5, 6, 7)])
+        notes = [Tap(Fraction(beat), button) for beat, button in ((0, 1), (1, 3), (2, 5), (3, 7))]
+        reuse = [{"kind": "retrieved", "target_bar": 1, "bars": 1, "notes": notes, "source": "Song bar 8"}]
+        result, report = _apply_reuse(start, timing(), reuse, frozenset(), cutoff=60.0)
+        self.assertEqual(sorted((note.beat, note.button) for note in result.notes),
+                         [(Fraction(4), 1), (Fraction(5), 3), (Fraction(6), 5), (Fraction(7), 7)])
+        self.assertEqual(report[0]["source"], "Song bar 8")
+
+
+class UnsupportedNoteTests(unittest.TestCase):
+    def test_a_retrieved_phrase_with_notes_outside_the_hand_model_is_left_out(self):
+        start = layout([Tap(Fraction(beat), 2) for beat in (4, 5, 6, 7)])
+        notes = [Tap(Fraction(0), 1), Tap(Fraction(1), 3), Tap(Fraction(2), 5),
+                 TouchHold(Fraction(3), "C", Fraction(1))]
+        reuse = [{"kind": "retrieved", "target_bar": 1, "bars": 1, "notes": notes, "source": "Song bar 8"}]
+        result, report = _apply_reuse(start, timing(), reuse, frozenset(), cutoff=60.0)
+        self.assertEqual((result.notes, report), (start.notes, []))
+        self.assertFalse(arrangeable(TouchHold(Fraction(0), "C", Fraction(1))))
+        self.assertTrue(arrangeable(slide(0, 1, 5)))
+
+
+class RepeatDetectionTests(unittest.TestCase):
+    def test_bars_that_repeat_a_passage_map_to_its_nearest_earlier_occurrence(self):
+        rng = np.random.default_rng(1)
+        verse, chorus = rng.normal(size=(8, 16)), rng.normal(size=(8, 16))
+        song = np.vstack([verse, chorus, rng.normal(size=(8, 16)), chorus, chorus])
+        matches = repeated_bars(song)
+        self.assertEqual(matches[24], (8, matches[24][1]))
+        self.assertEqual(matches[32][0], 24)
+        plan = repeat_plan(song)
+        self.assertEqual([(item["target_bar"], item["source_bar"], item["bars"]) for item in plan],
+                         [(24, 8, 4), (28, 12, 4), (32, 24, 4), (36, 28, 4)])
+        self.assertEqual(len({item["run"] for item in plan[:2]}), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

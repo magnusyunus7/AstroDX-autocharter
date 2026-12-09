@@ -15,13 +15,16 @@ from astrodx.audio.command import build_features
 from astrodx.chart.ir import ChartData, Hold, Slide, Touch
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.retrieve import retrieve
+from astrodx.phrases.embed import bar_bounds, bar_vectors, song_embeddings
+from astrodx.phrases.index import PHRASE_BARS, PhraseIndex, phrase_notes
+from astrodx.phrases.repeats import repeat_plan
 from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
 from astrodx.when.data import candidate_grid, difficulty_grid
 from astrodx.when.density import REFERENCE_LEVEL, difficulty_settings
 from astrodx.when.rules import doubled_pulse_starts
 from astrodx.where.__main__ import export_text
-from astrodx.where.layout import arrange, motif_window_checker
+from astrodx.where.layout import arrange, arrangeable, motif_window_checker
 from astrodx.where.rules import musical_end
 
 from .accents import BreakAccents, SlideAccents
@@ -33,6 +36,13 @@ SPACED_CHORD_RATE = 0.45
 SPACED_SLIDE_SHARE = 0.6
 # Share of hit times that start a hold in authored Master charts.
 CHORD_HOLD_SHARE = 0.10
+# A reference phrase is reused when it sounds this close (cosine of index-standardized
+# MERT phrase vectors), its chart is within a level and 6% of the tempo, and its
+# note positions agree this much (Jaccard) with the planned hit times.
+RETRIEVE_SIMILARITY = 0.45
+RETRIEVE_AGREEMENT = 0.5
+RETRIEVE_LEVELS = 1.0
+RETRIEVE_TEMPO = 0.06
 
 
 @dataclass
@@ -151,11 +161,58 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
     return timed, selected, multiplier, "model_pacing" if fallback else None
 
 
+def _retrieved_plan(index, bars, when, level, tempo, excluded):
+    """Reference phrases that sound like each four-bar block and agree with its planned hits."""
+    chart = ChartData(tempo, [])
+    planned = [Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]]
+    plan = []
+    for bar in range(0, len(bars) - PHRASE_BARS + 1, PHRASE_BARS):
+        start, end = Fraction(4 * bar), Fraction(4 * (bar + PHRASE_BARS))
+        ours = {beat - start for beat in planned if start <= beat < end}
+        if len(ours) < 4 or any(start < beat < end for beat, _ in tempo) or not bars[bar:bar + PHRASE_BARS].any():
+            continue
+        bpm = chart.bpm_at(start)
+        best = None
+        for score, entry in index.query(bars[bar:bar + PHRASE_BARS].mean(0), top=24, exclude_titles=excluded):
+            if score < RETRIEVE_SIMILARITY:
+                break
+            if abs(entry["level"] - level) > RETRIEVE_LEVELS or abs(entry["bpm"] / bpm - 1) > RETRIEVE_TEMPO:
+                continue
+            notes = phrase_notes(entry)
+            if not all(arrangeable(note) for note in notes):
+                continue
+            theirs = {note.beat for note in notes}
+            agreement = len(ours & theirs) / len(ours | theirs)
+            # Prefer the reference chart nearest in level when sound and rhythm tie.
+            rank = score * agreement - 0.05 * abs(entry["level"] - level)
+            if agreement >= RETRIEVE_AGREEMENT and (best is None or rank > best[0]):
+                best = (rank, score, agreement, entry, notes)
+        if best is not None:
+            _, score, agreement, entry, notes = best
+            plan.append({"kind": "retrieved", "target_bar": bar, "bars": PHRASE_BARS, "notes": notes,
+                         "source": f"{entry['title']} [{entry['level']}] bar {entry['start_bar']}",
+                         "similarity": round(score, 3), "agreement": round(agreement, 3)})
+    return plan
+
+
+def _phrase_reuse(audio, tempo, first, duration, when, level, *, mert_model, mert_device, ffmpeg,
+                  phrase_index, repeat_sections, excluded):
+    seconds, frames = song_embeddings(audio, mert_model, ffmpeg=ffmpeg, device=mert_device)
+    bars = bar_vectors(seconds, frames, bar_bounds(tempo, first, duration))
+    reuse = []
+    if phrase_index is not None:
+        reuse.extend(_retrieved_plan(PhraseIndex(phrase_index), bars, when, level, tempo, excluded))
+    if repeat_sections:
+        reuse.extend(repeat_plan(bars))
+    return reuse
+
+
 def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: float,
             model: Path | None, library: Path | None, cache: Path, ffmpeg: str, seed: int = 0,
             candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(),
             phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=(),
-            automatic_timing: bool = False) -> Draft:
+            automatic_timing: bool = False, mert_model: Path | None = None, mert_device: str | None = None,
+            phrase_index: Path | None = None, repeat_sections: bool = True) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
@@ -165,6 +222,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         raise ValueError("festival slides require a festival motif library")
     if model is not None and not model.is_file():
         raise ValueError("the timing model file does not exist")
+    if phrase_index is not None and (mert_model is None or not phrase_index.is_file()):
+        raise ValueError("reusing indexed phrases needs the phrase index file and a MERT snapshot")
     if audio.suffix.lower() != ".mp3":
         raise ValueError("supply an MP3 for export")
     title = " ".join(title.split())
@@ -202,6 +261,11 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         last_beat = Fraction(when["moments"][-1]["beat_tick"], when["ticks_per_beat"])
         timing = TimedChart(ChartData(tempo, []), first, {})
         paired_starts = slide_accents.paired_slide_starts(timing, last_beat, end, protected, doubled_pulse_starts(grid))
+    reuse = []
+    if mert_model is not None and (repeat_sections or phrase_index is not None):
+        reuse = _phrase_reuse(audio, tempo, first, duration, when, level, mert_model=mert_model,
+                              mert_device=mert_device, ffmpeg=ffmpeg, phrase_index=phrase_index,
+                              repeat_sections=repeat_sections, excluded=(source_title or title, *excluded_sources))
     modes = _candidate_modes(candidates, festival, slide_patterns)
     check_window = motif_window_checker(tempo, first)
     alternatives = {
@@ -231,7 +295,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                                          spaced_slide_share=SPACED_SLIDE_SHARE if level >= 13 else 0.0,
                                          hold_support=hold_support if level >= 13 else None,
                                          chord_hold_share=CHORD_HOLD_SHARE,
-                                         landing_support=slide_accents.landing_strength if level >= 13 else None)
+                                         landing_support=slide_accents.landing_strength if level >= 13 else None,
+                                         reuse=reuse)
             timed, removed_breaks = accents.filter(timed)
             diagnostics["removed_weak_break_flags"] = removed_breaks
             text = export_text(title, slot, level, timed)
@@ -265,6 +330,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         "active_density_multiplier": round(density_multiplier, 4), "tempo_map": [[str(beat), bpm] for beat, bpm in tempo],
         "first_seconds": first, "audio_duration_seconds": duration, "feature_cache_hit": cache_hit,
         "timing_model_song_groups": len((model_data or {}).get("training_song_groups", ())),
+        "phrase_reuse_planned": {"repeats": sum(item["kind"] == "repeat" for item in reuse),
+                                 "retrieved": sum(item["kind"] == "retrieved" for item in reuse)},
         "seed": seed, "selected_candidate": number, "candidates": results,
         "simai_round_trip_passed": True, **diagnostics,
     }

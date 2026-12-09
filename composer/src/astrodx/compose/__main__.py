@@ -8,10 +8,24 @@ from fractions import Fraction
 from pathlib import Path
 
 from astrodx.audio.timing import chart_timing
+from astrodx.phrases.embed import default_snapshot
 from astrodx.when.data import parse_level
 from astrodx.where.__main__ import pack
 
 from .pipeline import compose
+
+
+def _usable_snapshot():
+    """The default MERT snapshot, if it and the optional PyTorch extra are installed."""
+    snapshot = default_snapshot()
+    if snapshot is None:
+        return None
+    try:
+        import torch  # noqa: F401
+        import transformers  # noqa: F401
+    except ImportError:
+        return None
+    return snapshot
 
 
 def main():
@@ -40,6 +54,12 @@ def main():
     parser.add_argument("--candidates", type=int, choices=range(1, 6), default=3)
     parser.add_argument("--density-window", nargs=3, type=float, action="append", default=[])
     parser.add_argument("--density-ramp", nargs=4, type=float, action="append", default=[])
+    parser.add_argument("--mert-model", type=Path, help="local MERT snapshot (default: data/mert/MERT-v1-95M)")
+    parser.add_argument("--mert-device", choices=("cuda", "cpu"))
+    parser.add_argument("--phrase-index", type=Path,
+                        help="reuse charted phrases from similar-sounding songs (default: data/phrase-index.npz if built)")
+    parser.add_argument("--no-phrase-index", action="store_true", help="do not reuse indexed phrases")
+    parser.add_argument("--no-repeats", action="store_true", help="do not copy patterns onto repeated sections")
     args = parser.parse_args()
     try:
         if args.library is None:
@@ -55,6 +75,11 @@ def main():
         )
         first = args.first if args.first is not None else (first or 0.0)
         title = args.title or args.audio.stem
+        mert_model = args.mert_model or _usable_snapshot()
+        phrase_index = None
+        if not args.no_phrase_index and mert_model is not None:
+            defaults = (Path("data/phrase-index.npz"), Path("composer/data/phrase-index.npz"))
+            phrase_index = args.phrase_index or next((path for path in defaults if path.is_file()), None)
         automatic = args.timing_method == "auto"
         model = args.model if args.timing_method == "trained" or (automatic and args.model.is_file()) else None
         with tempfile.TemporaryDirectory() as folder:
@@ -63,7 +88,9 @@ def main():
                             cache=args.cache or Path(folder) / "features.npz", ffmpeg=args.ffmpeg,
                             seed=args.seed, candidates=args.candidates, source_title=args.source_title,
                             density_windows=args.density_window, density_ramps=args.density_ramp,
-                            festival=args.festival, slide_patterns=args.slide_patterns)
+                            festival=args.festival, slide_patterns=args.slide_patterns,
+                            mert_model=mert_model, mert_device=args.mert_device, phrase_index=phrase_index,
+                            repeat_sections=not args.no_repeats)
         pack(args.out, title, args.audio, draft.text)
         if args.trace:
             args.trace.parent.mkdir(parents=True, exist_ok=True)
