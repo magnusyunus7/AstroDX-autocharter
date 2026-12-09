@@ -49,9 +49,14 @@ def has_pad_conflict(actions, exempt=frozenset()):
 
     `exempt` holds the indices of actions copied from authored charts: a clash
     between two of them is how the chart was written (a star chained onto a
-    launching star, a tap close behind a moving star) and is not counted."""
-    def clash(first, second):
-        return not (first in exempt and second in exempt)
+    launching star, a tap close behind a moving star) and is not counted. A
+    mapping from index to phrase counts only clashes inside one phrase as written."""
+    if isinstance(exempt, dict):
+        def clash(first, second):
+            return not (first in exempt and exempt[first] == exempt.get(second))
+    else:
+        def clash(first, second):
+            return not (first in exempt and second in exempt)
 
     presses = defaultdict(list)
     blocks = []

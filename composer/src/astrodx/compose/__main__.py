@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 import sqlite3
 import tempfile
 from fractions import Fraction
@@ -60,6 +61,8 @@ def main():
                         help="reuse charted phrases from similar-sounding songs (default: data/phrase-index.npz if built)")
     parser.add_argument("--no-phrase-index", action="store_true", help="do not reuse indexed phrases")
     parser.add_argument("--no-repeats", action="store_true", help="do not copy patterns onto repeated sections")
+    parser.add_argument("--reference-only", action="store_true",
+                        help="build every note from phrases of authored charts (needs the phrase index)")
     args = parser.parse_args()
     try:
         if args.library is None:
@@ -90,7 +93,8 @@ def main():
                             density_windows=args.density_window, density_ramps=args.density_ramp,
                             festival=args.festival, slide_patterns=args.slide_patterns,
                             mert_model=mert_model, mert_device=args.mert_device, phrase_index=phrase_index,
-                            repeat_sections=not args.no_repeats)
+                            repeat_sections=not args.no_repeats, reference_only=args.reference_only,
+                            log=lambda message: print(message, file=sys.stderr))
         pack(args.out, title, args.audio, draft.text)
         if args.trace:
             args.trace.parent.mkdir(parents=True, exist_ok=True)

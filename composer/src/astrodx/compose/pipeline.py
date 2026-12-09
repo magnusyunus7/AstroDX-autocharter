@@ -26,6 +26,8 @@ from astrodx.when.rules import doubled_pulse_starts
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange, arrangeable, motif_window_checker
 from astrodx.where.transform import scale_note
+
+from .fullref import compose_from_references
 from astrodx.where.rules import musical_end
 
 from .accents import BreakAccents, SlideAccents
@@ -235,6 +237,32 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
     return plan
 
 
+def _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data, density_multiplier,
+                     timing_fallback, cache_hit, seed, *, mert_model, mert_device, ffmpeg, phrase_index, excluded,
+                     log):
+    """A draft whose every note comes from a phrase of an authored chart."""
+    seconds, frames = song_embeddings(audio, mert_model, ffmpeg=ffmpeg, device=mert_device)
+    bars = bar_vectors(seconds, frames, bar_bounds(tempo, first, duration))
+    timed, report = compose_from_references(PhraseIndex(phrase_index), bars, when, level, tempo, first, duration,
+                                            excluded=excluded, end=end, touch_holds=touch_hold_count(level),
+                                            log=log)
+    text = export_text(title, slot, level, timed)
+    preview = _preview(timed)
+    training_range = model_data["training_level_range"] if model_data is not None else None
+    report = {
+        "pattern_source": "reference_phrases",
+        "timing_method": "audio_rules" if model_data is None else "trained",
+        "timing_fallback": timing_fallback,
+        "level_in_training_range": training_range[0] <= level <= training_range[1] if training_range else None,
+        "training_level_range": training_range,
+        "active_density_multiplier": round(density_multiplier, 4),
+        "tempo_map": [[str(beat), bpm] for beat, bpm in tempo],
+        "first_seconds": first, "audio_duration_seconds": duration, "feature_cache_hit": cache_hit,
+        "seed": seed, "simai_round_trip_passed": True, **report,
+    }
+    return Draft(text, preview, report, {"report": report, "when": when})
+
+
 def touch_hold_count(level):
     """Touch holds per chart: authored charts average 0.7 at level 13 and 1.3-1.8 from 13.5."""
     return 0 if level < 13 else 1 if level < 13.5 else 2
@@ -257,7 +285,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             candidates: int = 3, source_title: str | None = None, density_windows=(), density_ramps=(),
             phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=(),
             automatic_timing: bool = False, mert_model: Path | None = None, mert_device: str | None = None,
-            phrase_index: Path | None = None, repeat_sections: bool = True) -> Draft:
+            phrase_index: Path | None = None, repeat_sections: bool = True, reference_only: bool = False,
+            log=lambda message: None) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
@@ -269,6 +298,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         raise ValueError("the timing model file does not exist")
     if phrase_index is not None and (mert_model is None or not phrase_index.is_file()):
         raise ValueError("reusing indexed phrases needs the phrase index file and a MERT snapshot")
+    if reference_only and phrase_index is None:
+        raise ValueError("a chart built only from reference phrases needs the phrase index and a MERT snapshot")
     if audio.suffix.lower() != ".mp3":
         raise ValueError("supply an MP3 for export")
     title = " ".join(title.split())
@@ -291,6 +322,11 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     when, model_data, density_multiplier, timing_fallback = _choose_timing(
         grid, model_data, level, source_title or title, density_windows, density_ramps, automatic=automatic_timing,
     )
+    if reference_only:
+        return _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data,
+                                density_multiplier, timing_fallback, cache_hit, seed, mert_model=mert_model,
+                                mert_device=mert_device, ffmpeg=ffmpeg, phrase_index=phrase_index,
+                                excluded=(source_title or title, *excluded_sources), log=log)
     repeat_accents = frozenset(
         Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
         if phrase_at(moment, phrases) == "active"

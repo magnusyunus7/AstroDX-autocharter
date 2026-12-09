@@ -268,3 +268,52 @@ changes inside nearly every block. Timing F1 against the official charts is
 Across 20 drafts of the ten paired songs (levels 13+ and 14), mirrored repeats
 covered 178 bars and changed timing F1 against the official charts from 0.636
 to 0.633.
+
+## Charts built only from reference phrases
+
+`--reference-only` builds every note from phrases of authored charts; nothing
+comes from the motif library or the generator. The timing planner still marks
+where the song has hits, and MERT bar vectors say how each bar sounds. A beam
+search then walks the song bar by bar and, for each block, picks a reference
+phrase that:
+
+- sounds alike (cosine similarity of the bar vectors),
+- shares the planned hit positions and has a similar density,
+- comes from a chart within 1.5 levels (2.5 when nothing closer fits) and 8%
+  of the tempo, or from a chart at half, double or three times our tempo
+  covering the same seconds (charts written at 57 BPM for a 172 BPM song),
+- joins the end of the chart so far: no pad clash between the two phrases,
+  a hand schedule exists over the joined notes, and no slide of one phrase
+  lands untriggered on the next.
+
+Blocks are four bars on the four-bar grid where possible; two-bar and one-bar
+pieces fill gaps, at a cost per join so a charter's phrase is kept whole.
+Each phrase is placed as written, mirrored, or rotated, and used once per
+chart. Clashes inside one phrase are how its charter wrote it and are kept.
+Repeated sections copy the earlier block (see above). Phrases with touch holds
+are preferred until the chart has as many as its level calls for, and never
+beyond. Bars where nothing fits stay empty and are listed in the report. A
+final pass checks the whole chart for a hand schedule and, if one is missing,
+bans the first block that breaks it and searches again.
+
+~~~powershell
+python -m astrodx.compose song.mp3 --level 13+ --bpm 175 --reference-only --out song.adx
+~~~
+
+A 2:45 song takes six to eight minutes on a laptop CPU, mostly in the join
+checks. On ln(guis·tics) at 13+ and 14, 118-119 of the 120 bars with hits come
+from 23-25 charts, mostly as whole four-bar phrases, and 45-47% of two-button
+hand moves leave under 0.10 s (generated charts: 64-70%; authored charts at
+this tempo: about 47%).
+
+Across 20 drafts of the ten paired songs (levels 13+ and 14, each song's own
+charts excluded), 59 of 2,142 bars with planned hits stay empty, 14 of them in
+AFTER PANDORA, whose tempo mark changes every few bars. Against the 1,288 authored
+charts of the study above, the drafts now sit within one standard deviation on
+every measured style feature; the largest gaps are multi-path slides (not
+supported) and the share of slides (7% against 15%: phrases with slides fail
+the checks more often). Steps of three buttons fall from 16% to 11% of steps
+(authored: 10%), p, pp, q, qq and w slides appear at near authored rates, and
+two-button hand moves with under 0.10 s fall from 39% to 31%. Timing F1 against
+each song's own official chart drops from 0.617 to 0.573, since the rhythm now
+follows other charts more closely than the timing planner.
