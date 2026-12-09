@@ -9,9 +9,11 @@ how its charter wrote it; clashes between two phrases are not allowed.
 """
 
 from bisect import bisect_left
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import log
+
+import numpy as np
 
 from astrodx.chart.ir import ChartData, Slide, Tap, TouchHold
 from astrodx.chart.maidata import TimedChart
@@ -25,19 +27,27 @@ from astrodx.where.transform import scale_note, transform_note, transform_notes
 BEATS_PER_BAR = 4
 SCALES = (1, 2, Fraction(1, 2), Fraction(1, 3))   # our tempo / reference tempo; the phrase keeps its seconds
 SCALE_NAMES = {2: "double", Fraction(1, 2): "half", Fraction(1, 3): "a third of the"}
-SEARCH = 160                          # nearest phrases examined per block and scale
+SEARCH = 300                          # nearest phrases examined per block and scale
 WIDE_SEARCH = 1200                    # when nothing close fits
 CHOICES = 10                          # candidates per block carried into the search
 BEAM = 5                              # partial charts kept per bar position
 TRANSFORMS = ((0, False), (0, True), (2, False), (6, False), (4, False), (2, True), (6, True), (4, True))
 TRANSFORMS_PER_CHOICE = 2             # valid transforms of one phrase kept per state
 LEVELS = 1.5                          # reference chart level within this of the target
+EASIER_LEVELS = 1.0                   # ...and at most this far below it, when density targets are known
 WIDE_LEVELS = 2.5
 TEMPO = 0.08
 MIN_SIMILARITY = 0.25
 MIN_AGREEMENT = 0.25
-WINDOW_SECONDS = 2.5                  # earlier notes checked against a new phrase
-REPAIRS = 12
+WINDOW_SECONDS = 2.5                  # earlier notes checked against a new phrase for pad clashes
+SEAM_SECONDS = 0.4                    # either side of a join, checked for a hand schedule
+# Limits that authored level 14 phrases mostly keep (the generator's are stricter):
+# a tap holds the hand 45 ms, and a hand needs 20 ms (two buttons) or 30 ms to shift.
+SEAM_CONTACT = 0.045
+SEAM_FLOORS = ({2: 0.02}, 0.03)
+UNJUDGED_SEAM_COST = 0.5
+EPSILON_SECONDS = 1e-6
+SAME_SONG_COST = 0.15                 # per earlier phrase from the same reference song: vary the charters
 TOUCH_HOLD_BONUS = 0.35               # until the chart has as many touch holds as its level calls for
 JOIN_COST = 0.5                       # per block: longer phrases keep their charter's flow
 OFF_GRID_COST = 0.4                   # a block that does not start on the four-bar grid
@@ -65,7 +75,6 @@ class State:
     used: frozenset = frozenset()
     placements: tuple = ()
     hand_cost: float = 0.0
-    banned: frozenset = field(default_factory=frozenset)
     touch_holds: int = 0
 
 
@@ -77,10 +86,35 @@ def _steady(tempo, start, end):
     return not any(start < beat < end for beat, _ in tempo)
 
 
-def _value(similarity, agreement, density, level_gap, scale):
-    """How well a phrase fits a block: sound, planned hits, density, level."""
-    return (similarity + 1.5 * agreement - 0.5 * abs(log(density)) - 0.15 * level_gap
+DENSITY_RANGE = (0.6, 1.7)           # phrase notes per second over the block's target, when targets are known
+
+
+def _value(similarity, agreement, density, level_gap, scale, targeted=False):
+    """How well a phrase fits a block: sound, planned hits, density, level.
+
+    With density targets, `agreement` is the share of planned hits the phrase
+    covers, `density` the phrase's notes per second over the target, and a
+    phrase from an easier chart costs more than one from a harder chart."""
+    if targeted:
+        level_cost = (0.6 if level_gap < 0 else 0.08) * abs(level_gap)
+        return similarity + agreement - 1.2 * abs(log(density)) - level_cost - (0.05 if scale != 1 else 0.0)
+    return (similarity + 1.5 * agreement - 0.5 * abs(log(density)) - 0.15 * abs(level_gap)
             - (0.05 if scale != 1 else 0.0))
+
+
+def _plain(value):
+    """True when every time in a note is a fraction simai writes: denominators of 2s and 3s only."""
+    if isinstance(value, Fraction):
+        q = value.denominator
+        for factor in (2, 3):
+            while q % factor == 0:
+                q //= factor
+        return q == 1 and value.denominator <= 4608
+    if isinstance(value, (tuple, list)):
+        return all(_plain(item) for item in value)
+    if hasattr(value, "__dataclass_fields__"):
+        return all(_plain(getattr(value, name)) for name in value.__dataclass_fields__)
+    return True
 
 
 def _phrase(entry, cache):
@@ -106,7 +140,7 @@ def _phrase(entry, cache):
 
 
 def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, wide=False, cache=None,
-                  touch_holds=0):
+                  touch_holds=0, targets=None):
     """Reference phrases for blocks starting at `bar`, best first.
 
     A block is 1, 2 or 4 of our bars from a chart at our tempo, or the same
@@ -125,11 +159,15 @@ def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, 
                 continue
             bpm = chart.bpm_at(start)
             limit = WIDE_LEVELS if wide else LEVELS
+            seconds = part * BEATS_PER_BAR * 60 / bpm
+            want = float(np.mean(targets[bar:bar + part])) if targets is not None else None
             for similarity, entry in index.query(bars[bar:bar + part].mean(0), top=WIDE_SEARCH if wide else SEARCH,
                                                  exclude_titles=excluded):
                 if similarity < (0.0 if wide else MIN_SIMILARITY):
                     break
                 if abs(entry["level"] - level) > limit or abs(entry["bpm"] * scale / bpm - 1) > TEMPO:
+                    continue
+                if want is not None and not wide and entry["level"] < level - EASIER_LEVELS:
                     continue
                 key = (entry["title"], entry["start_bar"], part)
                 if key in seen:
@@ -141,10 +179,17 @@ def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, 
                 if scale != 1:
                     notes = [scale_note(note, scale) for note in notes]
                 notes = [note for note in notes if note.beat < 4 * part]
-                if not notes:
+                if not notes or not all(_plain(note) for note in notes):
                     continue
                 theirs = {note.beat for note in notes}
-                agreement = len(ours & theirs) / len(ours | theirs)
+                if want is None:
+                    agreement = len(ours & theirs) / len(ours | theirs)
+                    density = len(theirs) / len(ours)
+                else:
+                    agreement = len(ours & theirs) / len(ours)
+                    density = (len(notes) / seconds + 0.5) / (want + 0.5)
+                    if not wide and not DENSITY_RANGE[0] <= density <= DENSITY_RANGE[1]:
+                        continue
                 if agreement < (0.1 if wide else MIN_AGREEMENT):
                     continue
                 shifted = transform_notes(notes, shift=start)
@@ -160,8 +205,8 @@ def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, 
                 found.append(Choice(part, tuple(notes),
                                     f"{entry['title']} [{entry['level']}] bar {entry['start_bar']}{timing_note}{part_note}",
                                     (entry["title"], entry["start_bar"]),
-                                    _value(similarity, agreement, len(theirs) / len(ours),
-                                           abs(entry["level"] - level), scale),
+                                    _value(similarity, agreement, density, entry["level"] - level, scale,
+                                           targeted=want is not None),
                                     similarity=round(similarity, 3), agreement=round(agreement, 3),
                                     touch_holds=holds))
     # The order the search will score them in: longer phrases first unless a short one fits far better.
@@ -204,8 +249,43 @@ def _join(state, phrase, block, timing):
             group_of[index] = group
     if has_pad_conflict(actions, group_of):
         return None
-    schedules = _schedule(actions, EMPTY_HANDS)
-    if not schedules or len(schedules[0][2]) != len(actions):
+    if not tail:
+        return 0.0
+    # Authored phrases are playable as written; judge only the seam between two.
+    before = [action for index, action in enumerate(actions)
+              if group_of.get(index) != block and action.end + action.recovery > start - SEAM_SECONDS]
+    after = [action for index, action in enumerate(actions)
+             if group_of.get(index) == block and action.start < start + SEAM_SECONDS]
+    if _three_handed(before, after):
+        return None
+    seam = _seam_cost(sorted(before + after, key=lambda action: action.start))
+    if seam is not None:
+        return seam
+    if _seam_cost(before) is None or _seam_cost(after) is None:
+        return UNJUDGED_SEAM_COST       # one side alone already exceeds the model: the charter's call
+    return None
+
+
+def _three_handed(before, after):
+    """True when, at some press of the new phrase, notes of both phrases together need three hands."""
+    def holding(action, moment):
+        end = action.start + SEAM_CONTACT if action.kind in {"tap", "touch"} else action.end
+        return action.start <= moment + EPSILON_SECONDS and end > moment + EPSILON_SECONDS
+    for press in after:
+        earlier = sum(holding(action, press.start) for action in before)
+        if earlier and earlier + sum(holding(action, press.start) for action in after) > 2:
+            return True
+    return False
+
+
+def _seam_cost(actions):
+    """Hand cost under limits authored charts keep, or None when no schedule exists."""
+    if not actions:
+        return 0.0
+    loose = [replace(action, end=action.start + SEAM_CONTACT) if action.kind in {"tap", "touch"} else action
+             for action in actions]
+    schedules = _schedule(loose, EMPTY_HANDS, SEAM_FLOORS)
+    if not schedules or len(schedules[0][2]) != len(loose):
         return None
     return schedules[0][0]
 
@@ -243,6 +323,8 @@ def _extend(state, choice, transform, block, timing, touch_holds=0):
     gain = choice.value * choice.span / PHRASE_BARS - JOIN_COST
     if state.position % PHRASE_BARS and choice.kind == "retrieved":
         gain -= OFF_GRID_COST
+    if choice.kind == "retrieved":
+        gain -= SAME_SONG_COST * sum(title == choice.key[0] for title, _ in state.used)
     holds = state.touch_holds + (choice.touch_holds if choice.kind == "retrieved" else 0)
     if choice.kind == "retrieved" and choice.touch_holds:
         if holds > touch_holds:
@@ -250,7 +332,7 @@ def _extend(state, choice, transform, block, timing, touch_holds=0):
         gain += TOUCH_HOLD_BONUS
     return State(state.position + choice.span, state.score + gain - 0.15 * cost - flow,
                  notes, tuple(groups_by_note[id(note)] for note in notes), frozenset(used),
-                 state.placements + (placement,), state.hand_cost + cost, state.banned, holds)
+                 state.placements + (placement,), state.hand_cost + cost, holds)
 
 
 def _used(state, key):
@@ -271,8 +353,11 @@ def _repeat_choice(state, item):
 
 
 def compose_from_references(index, bars, when, level, tempo, first, duration, *, excluded=(), end=None,
-                            touch_holds=0, log=lambda message: None):
-    """Notes for the whole song from reference phrases, and a report of where each came from."""
+                            touch_holds=0, targets=None, log=lambda message: None):
+    """Notes for the whole song from reference phrases, and a report of where each came from.
+
+    `targets`, when given, holds the notes per second each bar should have
+    (see `intensity.py`); phrases are then chosen to match it."""
     timing = _LayoutTiming(ChartData(tempo, []), first, {})
     _ACTIONS.clear()
     planned = sorted(Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"])
@@ -288,12 +373,12 @@ def compose_from_references(index, bars, when, level, tempo, first, duration, *,
         key = (bar, wide)
         if key not in choices_at:
             found = block_choices(index, bars[:last_bar], bar, planned, level, tempo, timing, excluded, wide=wide,
-                                  cache=parsed, touch_holds=touch_holds)
+                                  cache=parsed, touch_holds=touch_holds, targets=targets)
             choices_at[key] = found[:CHOICES * 3]
         return choices_at[key]
 
-    def search(banned=frozenset()):
-        frontier = {0: [State(0, 0.0, banned=banned)]}
+    def search():
+        frontier = {0: [State(0, 0.0)]}
         block = 0
         finished = []
         for position in range(0, last_bar + 1):
@@ -312,7 +397,7 @@ def compose_from_references(index, bars, when, level, tempo, first, duration, *,
                     if repeat is not None:
                         options.append(repeat)
                 found = [choice for choice in choices(position)
-                         if not _used(state, choice.key) and (position, choice.key) not in banned][:CHOICES]
+                         if not _used(state, choice.key)][:CHOICES]
                 options.extend(found)
                 extended = 0
                 for choice in options:
@@ -331,7 +416,7 @@ def compose_from_references(index, bars, when, level, tempo, first, duration, *,
                             break
                 if not extended and hits:
                     for choice in [c for c in choices(position, wide=True)
-                                   if not _used(state, c.key) and (position, c.key) not in banned][:CHOICES]:
+                                   if not _used(state, c.key)][:CHOICES]:
                         if position + choice.span > last_bar:
                             continue
                         child = next((child for transform in TRANSFORMS
@@ -343,25 +428,18 @@ def compose_from_references(index, bars, when, level, tempo, first, duration, *,
                 # A bar can stay empty: free when it has no planned hits, costly otherwise.
                 rest = State(position + 1, state.score - 0.6 * len(hits), state.notes, state.groups, state.used,
                              state.placements + (({"kind": "empty", "target_bar": position, "bars": 1,
-                                                   "planned_hits": len(hits)},) if hits else ()),
-                             state.hand_cost, state.banned, state.touch_holds)
+                                                   "planned_hits": len(hits),
+                                                   "target_nps": None if targets is None
+                                                   else round(float(targets[position]), 2)},) if hits else ()),
+                             state.hand_cost, state.touch_holds)
                 frontier.setdefault(position + 1, []).append(rest)
         if not finished:
             return None
         return max(finished, key=lambda state: state.score)
 
-    banned = frozenset()
     best = search()
-    for attempt in range(REPAIRS):
-        failing = _first_unplayable(best, timing)
-        if failing is None:
-            break
-        log(f"repair {attempt + 1}: block at bar {failing['target_bar']} ({failing.get('source')}) does not join")
-        banned = banned | {(failing["target_bar"], _source_key(failing))}
-        best = search(banned)
-    else:
-        if _first_unplayable(best, timing) is not None:
-            raise ValueError("no reference arrangement passed the full hand check")
+    if best is None:
+        raise ValueError("no reference arrangement reached the end of the song")
     chart = ChartData(tempo, list(best.notes)).canonical()
     retrieved = [item for item in best.placements if item["kind"] == "retrieved"]
     covered = sum(item["bars"] for item in best.placements if item["kind"] in {"retrieved", "repeat"})
@@ -376,16 +454,22 @@ def compose_from_references(index, bars, when, level, tempo, first, duration, *,
         "note_types": _types(chart.notes),
         "hand_cost": round(best.hand_cost, 3),
     }
+    if targets is not None:
+        notes_per_bar = np.zeros(last_bar)
+        for note in chart.notes:
+            if int(note.beat // BEATS_PER_BAR) < last_bar:
+                notes_per_bar[int(note.beat // BEATS_PER_BAR)] += 1
+        seconds = np.array([BEATS_PER_BAR * 60 / chart.bpm_at(_bar_beats(bar)) for bar in range(last_bar)])
+        achieved = notes_per_bar / seconds
+        active = slice(*(lambda found: (found[0], found[-1] + 1) if len(found) else (0, 0))(np.flatnonzero(achieved)))
+        report["density"] = {
+            "target_mean": round(float(np.mean(targets[:last_bar][active])), 2),
+            "target_p90": round(float(np.percentile(targets[:last_bar][active], 90)), 2),
+            "achieved_mean": round(float(np.mean(achieved[active])), 2),
+            "achieved_p90": round(float(np.percentile(achieved[active], 90)), 2),
+            "correlation": round(float(np.corrcoef(targets[:last_bar][active], achieved[active])[0, 1]), 3),
+        }
     return TimedChart(chart, first, {}), report
-
-
-def _source_key(placement):
-    source = placement.get("source", "")
-    title, _, rest = source.rpartition(" [")
-    if not title:
-        return ("repeat", placement["target_bar"])
-    bar = int(rest.split("bar ")[1].split(" ")[0].split(",")[0])
-    return (title, bar)
 
 
 def _types(notes):
@@ -394,27 +478,3 @@ def _types(notes):
         name = type(note).__name__.lower()
         counts[name] = counts.get(name, 0) + 1
     return counts
-
-
-def _first_unplayable(state, timing):
-    """The first placed block after which the whole chart no longer has a hand schedule."""
-    placements = [item for item in state.placements if item["kind"] in {"retrieved", "repeat"}]
-    notes = list(state.notes)
-    if not notes:
-        return None
-    actions = _actions(ChartData(timing.chart.tempo, notes).canonical().notes, timing)
-    schedules = _schedule(actions, EMPTY_HANDS)
-    if schedules and len(schedules[0][2]) == len(actions):
-        return None
-    low, high = 0, len(placements)
-    while low < high:
-        middle = (low + high) // 2
-        end = _bar_beats(placements[middle]["target_bar"] + placements[middle]["bars"])
-        prefix = [note for note in notes if note.beat < end]
-        actions = _actions(ChartData(timing.chart.tempo, prefix).canonical().notes, timing)
-        schedules = _schedule(actions, EMPTY_HANDS)
-        if schedules and len(schedules[0][2]) == len(actions):
-            low = middle + 1
-        else:
-            high = middle
-    return placements[min(low, len(placements) - 1)]

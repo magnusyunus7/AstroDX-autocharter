@@ -4,9 +4,9 @@ from unittest import mock
 
 import numpy as np
 
-from astrodx.chart.ir import Tap, Touch, TouchHold
+from astrodx.chart.ir import Hold, Tap, Touch, TouchHold
 from astrodx.compose import fullref
-from astrodx.where.layout import _LayoutTiming, _actions
+from astrodx.where.layout import EMPTY_HANDS, _LayoutTiming, _actions, _schedule
 from astrodx.where.rules import has_pad_conflict
 from astrodx.chart.ir import ChartData
 
@@ -68,6 +68,31 @@ class ReferenceOnlyTests(unittest.TestCase):
         self.assertFalse(has_pad_conflict(actions, {0: 1, 1: 1}))
         self.assertTrue(has_pad_conflict(actions, {0: 1, 1: 2}))
         self.assertFalse(has_pad_conflict(actions, frozenset({0, 1})))
+
+
+class SeamTests(unittest.TestCase):
+    def setUp(self):
+        self.timing = _LayoutTiming(ChartData(TEMPO, []), 0.0, {})
+
+    def test_an_authored_stream_the_generator_would_refuse_passes_at_a_seam(self):
+        stream = [Tap(Fraction(index, 8), button) for index, button in enumerate([1, 5, 3, 7, 1, 5])]
+        actions = _actions(stream, self.timing)
+        strict = _schedule(actions, EMPTY_HANDS)
+        self.assertFalse(strict and len(strict[0][2]) == len(actions))
+        self.assertIsNotNone(fullref._seam_cost(actions))
+
+    def test_a_seam_that_needs_four_hands_is_refused(self):
+        before = fullref.State(1, 0.0, notes=(Tap(Fraction(0), 1), Tap(Fraction(0), 5)), groups=(1, 1))
+        crowded = [Tap(Fraction(1, 16), 3), Tap(Fraction(1, 16), 7)]
+        spaced = [Tap(Fraction(1), 3), Tap(Fraction(1), 7)]
+        self.assertIsNone(fullref._join(before, crowded, 2, self.timing))
+        self.assertIsNotNone(fullref._join(before, spaced, 2, self.timing))
+
+    def test_a_press_while_two_holds_of_the_other_phrase_last_is_refused(self):
+        holds = (Hold(Fraction(0), 1, Fraction(2)), Hold(Fraction(0), 5, Fraction(2)))
+        before = fullref.State(1, 0.0, notes=holds, groups=(1, 1))
+        self.assertIsNone(fullref._join(before, [Tap(Fraction(1), 3)], 2, self.timing))
+        self.assertIsNotNone(fullref._join(before, [Tap(Fraction(5, 2), 3)], 2, self.timing))
 
 
 if __name__ == "__main__":

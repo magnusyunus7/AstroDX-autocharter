@@ -63,6 +63,8 @@ def main():
     parser.add_argument("--no-repeats", action="store_true", help="do not copy patterns onto repeated sections")
     parser.add_argument("--reference-only", action="store_true",
                         help="build every note from phrases of authored charts (needs the phrase index)")
+    parser.add_argument("--intensity-model", type=Path,
+                        help="per-bar density model for --reference-only (default: data/intensity-model.npz if trained)")
     args = parser.parse_args()
     try:
         if args.library is None:
@@ -94,6 +96,9 @@ def main():
                             festival=args.festival, slide_patterns=args.slide_patterns,
                             mert_model=mert_model, mert_device=args.mert_device, phrase_index=phrase_index,
                             repeat_sections=not args.no_repeats, reference_only=args.reference_only,
+                            intensity_model=args.intensity_model or next(
+                                (path for path in (Path("data/intensity-model.npz"),
+                                                   Path("composer/data/intensity-model.npz")) if path.is_file()), None),
                             log=lambda message: print(message, file=sys.stderr))
         pack(args.out, title, args.audio, draft.text)
         if args.trace:

@@ -273,47 +273,92 @@ to 0.633.
 
 `--reference-only` builds every note from phrases of authored charts; nothing
 comes from the motif library or the generator. The timing planner still marks
-where the song has hits, and MERT bar vectors say how each bar sounds. A beam
-search then walks the song bar by bar and, for each block, picks a reference
-phrase that:
+where the song has hits, the intensity model below says how dense each bar
+should be, and MERT bar vectors say how each bar sounds. A beam search walks
+the song bar by bar and, for each block, picks a reference phrase that:
 
 - sounds alike (cosine similarity of the bar vectors),
-- shares the planned hit positions and has a similar density,
-- comes from a chart within 1.5 levels (2.5 when nothing closer fits) and 8%
-  of the tempo, or from a chart at half, double or three times our tempo
-  covering the same seconds (charts written at 57 BPM for a 172 BPM song),
-- joins the end of the chart so far: no pad clash between the two phrases,
-  a hand schedule exists over the joined notes, and no slide of one phrase
-  lands untriggered on the next.
+- covers the planned hits and comes within 0.6 to 1.7 times the block's target
+  notes per second,
+- comes from a chart at most one level easier or 1.5 harder (2.5 either way
+  when nothing closer fits; easier charts cost more) and within 8% of the
+  tempo, or from a chart at half, double or three times our tempo covering
+  the same seconds (charts written at 57 BPM for a 172 BPM song),
+- joins the chart so far at a playable seam (below).
 
 Blocks are four bars on the four-bar grid where possible; two-bar and one-bar
 pieces fill gaps, at a cost per join so a charter's phrase is kept whole.
 Each phrase is placed as written, mirrored, or rotated, and used once per
-chart. Clashes inside one phrase are how its charter wrote it and are kept.
-Repeated sections copy the earlier block (see above). Phrases with touch holds
-are preferred until the chart has as many as its level calls for, and never
-beyond. Bars where nothing fits stay empty and are listed in the report. A
-final pass checks the whole chart for a hand schedule and, if one is missing,
-bans the first block that breaks it and searches again.
+chart; each further phrase from the same song costs a little, so the chart
+mixes charters. Repeated sections copy the earlier block (see above). Phrases
+with touch holds are preferred until the chart has as many as its level calls
+for, and never beyond. Bars where nothing fits stay empty and are listed in
+the report, with how the achieved density follows the targets.
 
 ~~~powershell
 python -m astrodx.compose song.mp3 --level 13+ --bpm 175 --reference-only --out song.adx
 ~~~
 
-A 2:45 song takes six to eight minutes on a laptop CPU, mostly in the join
-checks. On ln(guis·tics) at 13+ and 14, 118-119 of the 120 bars with hits come
-from 23-25 charts, mostly as whole four-bar phrases, and 45-47% of two-button
-hand moves leave under 0.10 s (generated charts: 64-70%; authored charts at
-this tempo: about 47%).
+### Section intensity
 
-Across 20 drafts of the ten paired songs (levels 13+ and 14, each song's own
-charts excluded), 59 of 2,142 bars with planned hits stay empty, 14 of them in
-AFTER PANDORA, whose tempo mark changes every few bars. Against the 1,288 authored
-charts of the study above, the drafts now sit within one standard deviation on
-every measured style feature; the largest gaps are multi-path slides (not
-supported) and the share of slides (7% against 15%: phrases with slides fail
-the checks more often). Steps of three buttons fall from 16% to 11% of steps
-(authored: 10%), p, pp, q, qq and w slides appear at near authored rates, and
-two-button hand moves with under 0.10 s fall from 39% to 31%. Timing F1 against
-each song's own official chart drops from 0.617 to 0.573, since the rhythm now
-follows other charts more closely than the timing planner.
+`data/intensity-model.npz` predicts the notes per second of every bar. It is
+fitted on the 3,513 charts of the phrase index and their cached MERT bar
+vectors:
+
+- the shape: each bar's density relative to its chart's average (log scale),
+  from the bar's vector and its difference from the song's average vector
+  (ridge regression), smoothed over three bars and stretched by 1.5 back to
+  the spread authored charts have, since ridge predictions are flatter;
+- the level: a chart's average from its level and tempo.
+
+~~~powershell
+python -m astrodx.compose.intensity data/phrase-index.npz --out data/intensity-model.npz
+~~~
+
+It takes about six minutes. Trained without the ten paired songs, it predicts
+their official Master charts with an average of 6.15 notes per second
+(official 6.16) and a busiest tenth of bars at 10.05 (official 10.02); its
+per-bar targets correlate 0.54 with the official density, against 0.33 for
+the earlier reference-only drafts.
+
+### Seams, not phrases, are checked for hands
+
+The hand model of the generator (a tap holds the hand 92 ms, a hand needs 40
+to 60 ms to shift two or more buttons) is right for generated patterns but too
+strict for authored ones: it refuses 52% of authored phrases at levels 13 and
+above and 83% of dense ones (eight or more notes per second at level 14 and
+above), so every chart drifted toward easy phrases. A phrase from an authored
+chart is now taken as playable as written. Only the seam between two phrases
+is checked:
+
+- no pad clash between the two phrases,
+- no press of the new phrase while notes of both phrases already need two
+  hands,
+- no slide of one phrase landing untriggered on the next,
+- the last and first 0.4 s schedule onto two hands with the limits authored
+  level 14 phrases mostly keep (a tap holds the hand 45 ms; 20 ms to shift two
+  buttons, 30 ms for more). When either side alone already exceeds those
+  limits, the seam is the charter's call and only the checks above apply.
+
+### Results
+
+A 2:45 song takes three to four and a half minutes on a laptop CPU. Across 20
+drafts of the ten paired songs (levels 13+ and 14, each song's own charts and
+the intensity model's training on them excluded), drafts average 6.13 notes
+per second against 6.19 for the official Master charts (before: 5.00) and
+their busiest two-second windows (90th percentile) 8.68 against 9.13
+(before: 6.89); density over two-second windows follows the official chart
+with a correlation of 0.44 (before: 0.35), and 23 of 2,032 bars with planned
+hits stay empty (before: 59). With easier source
+charts limited to one level below the target, the ten level 14 drafts average
+6.46 notes per second and peak at 9.00. On ln(guis·tics), all 120 bars with
+hits are filled at 13+ and 14 from 20-23 charts (14: 36 bars from charts at
+14 and 14+, 24 from 13), following the targets with a correlation of 0.76-0.78.
+Lint findings sit inside copied phrases, as their charters wrote them; none at
+a seam in the 14.
+
+Before this, reference-only drafts kept the generator's hand model for every
+phrase: on ln(guis·tics), 118-119 of the 120 bars with hits came from 23-25
+charts, and across the 20 drafts 59 of 2,142 bars stayed empty and every
+style feature sat within one standard deviation of the 1,288 authored charts
+of the study above (three-button steps 16% to 11%, authored 10%).

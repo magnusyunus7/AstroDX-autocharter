@@ -101,7 +101,7 @@ def _distance(a, b):
     return min((a - b) % 8, (b - a) % 8)
 
 
-def _hand_cost(hands, action, side):
+def _hand_cost(hands, action, side, floors=None):
     hand = hands[side]
     other = hands[1 - side]
     if ((other.button, other.sensor) == (action.button, action.sensor)
@@ -119,7 +119,8 @@ def _hand_cost(hands, action, side):
     shift = 0.0
     if hand.button != -1 and movement >= 2 and not (hand.sensor or action.sensor):
         free = action.start - hand.until
-        if free + EPSILON < HAND_SHIFT_FLOOR.get(int(movement), HAND_SHIFT_FAR_FLOOR):
+        near, far = floors if floors is not None else (HAND_SHIFT_FLOOR, HAND_SHIFT_FAR_FLOOR)
+        if free + EPSILON < near.get(int(movement), far):
             return None
         # Farther moves need more room, so the cost grows with the distance.
         shift = HAND_SHIFT_COST * (movement - 1) * max(0.0, HAND_SHIFT_COMFORT - free) / HAND_SHIFT_COMFORT
@@ -132,7 +133,8 @@ def _replace_hand(hands, side, action):
     return (replacement, hands[1]) if side == 0 else (hands[0], replacement)
 
 
-def _schedule(actions, initial_hands):
+def _schedule(actions, initial_hands, floors=None):
+    """The cheapest hand assignments; `floors` overrides the shift floors (near, far)."""
     affinities = any(action.affinity is not None for action in actions)
     states = [(0.0, initial_hands, ())]
     for action in actions:
@@ -148,7 +150,7 @@ def _schedule(actions, initial_hands):
                     sides = (assigned[group] ^ opposite,)
                 assigned_key = tuple(assigned.items())
             for side in sides:
-                cost = _hand_cost(hands, action, side)
+                cost = _hand_cost(hands, action, side, floors)
                 if cost is None:
                     continue
                 updated = (replacement, hands[1]) if side == 0 else (hands[0], replacement)

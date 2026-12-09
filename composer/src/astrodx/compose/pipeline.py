@@ -28,6 +28,7 @@ from astrodx.where.layout import arrange, arrangeable, motif_window_checker
 from astrodx.where.transform import scale_note
 
 from .fullref import compose_from_references
+from .intensity import IntensityModel
 from astrodx.where.rules import musical_end
 
 from .accents import BreakAccents, SlideAccents
@@ -239,13 +240,17 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
 
 def _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data, density_multiplier,
                      timing_fallback, cache_hit, seed, *, mert_model, mert_device, ffmpeg, phrase_index, excluded,
-                     log):
+                     intensity_model=None, log):
     """A draft whose every note comes from a phrase of an authored chart."""
     seconds, frames = song_embeddings(audio, mert_model, ffmpeg=ffmpeg, device=mert_device)
     bars = bar_vectors(seconds, frames, bar_bounds(tempo, first, duration))
+    targets = None
+    if intensity_model is not None:
+        model = IntensityModel.load(intensity_model)
+        targets = model.targets(bars, level, tempo[0][1])
     timed, report = compose_from_references(PhraseIndex(phrase_index), bars, when, level, tempo, first, duration,
                                             excluded=excluded, end=end, touch_holds=touch_hold_count(level),
-                                            log=log)
+                                            targets=targets, log=log)
     text = export_text(title, slot, level, timed)
     preview = _preview(timed)
     training_range = model_data["training_level_range"] if model_data is not None else None
@@ -286,7 +291,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=(),
             automatic_timing: bool = False, mert_model: Path | None = None, mert_device: str | None = None,
             phrase_index: Path | None = None, repeat_sections: bool = True, reference_only: bool = False,
-            log=lambda message: None) -> Draft:
+            intensity_model: Path | None = None, log=lambda message: None) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
@@ -326,7 +331,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         return _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data,
                                 density_multiplier, timing_fallback, cache_hit, seed, mert_model=mert_model,
                                 mert_device=mert_device, ffmpeg=ffmpeg, phrase_index=phrase_index,
-                                excluded=(source_title or title, *excluded_sources), log=log)
+                                excluded=(source_title or title, *excluded_sources),
+                                intensity_model=intensity_model, log=log)
     repeat_accents = frozenset(
         Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
         if phrase_at(moment, phrases) == "active"
