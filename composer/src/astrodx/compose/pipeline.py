@@ -12,12 +12,12 @@ from pathlib import Path
 import numpy as np
 
 from astrodx.audio.command import build_features
-from astrodx.chart.ir import ChartData, Hold, Slide, Touch
+from astrodx.chart.ir import ChartData, Hold, Slide, Touch, TouchHold
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.retrieve import retrieve
 from astrodx.phrases.embed import bar_bounds, bar_vectors, song_embeddings
 from astrodx.phrases.index import PHRASE_BARS, PhraseIndex, phrase_notes
-from astrodx.phrases.repeats import repeat_plan
+from astrodx.phrases.repeats import copied_repeats, repeat_plan
 from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
 from astrodx.when.data import candidate_grid, difficulty_grid
@@ -44,8 +44,11 @@ RETRIEVE_SIMILARITY = 0.40
 RETRIEVE_AGREEMENT = 0.4
 RETRIEVE_LEVELS = 1.5
 RETRIEVE_TEMPO = 0.08
+RETRIEVE_LOOSE_SIMILARITY = 0.30  # second tier, tried after every phrase passing the thresholds above
+RETRIEVE_LOOSE_AGREEMENT = 0.3
+RETRIEVE_LOOSE_LEVELS = 2.0
 RETRIEVE_SEARCH = 128              # nearest phrases examined per block
-RETRIEVE_CHOICES = 16              # candidates per block, tried in order until one fits
+RETRIEVE_CHOICES = 24              # candidates per block, tried in order until one fits
 RETRIEVE_SCALES = (1, 2, Fraction(1, 2))   # our tempo / reference tempo, timing kept in seconds
 
 
@@ -66,13 +69,13 @@ def _preview(timed):
         is_break = False
         for note in notes:
             kinds.append(type(note).__name__.lower())
-            if isinstance(note, Touch):
+            if isinstance(note, (Touch, TouchHold)):
                 buttons.append(note.sensor)
             else:
                 buttons.append(note.start if isinstance(note, Slide) else note.button)
                 is_break |= note.brk
             tail = 0
-            if isinstance(note, Hold):
+            if isinstance(note, (Hold, TouchHold)):
                 tail = note.length
             elif isinstance(note, Slide):
                 path = note.paths[0]
@@ -166,12 +169,15 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
 
 
 def _retrieved_choices(index, bars, bar, span, scale, ours, level, bpm, excluded):
-    """Reference phrases for our bars [bar, bar+span) whose chart runs at our tempo / `scale`."""
+    """Reference phrases for our bars [bar, bar+span) whose chart runs at our tempo / `scale`.
+
+    Phrases passing the main thresholds come first; looser ones follow, so a
+    block whose close matches do not fit still borrows a real phrase."""
     choices = []
     for score, entry in index.query(bars[bar:bar + span].mean(0), top=RETRIEVE_SEARCH, exclude_titles=excluded):
-        if score < RETRIEVE_SIMILARITY:
+        if score < RETRIEVE_LOOSE_SIMILARITY:
             break
-        if abs(entry["level"] - level) > RETRIEVE_LEVELS or abs(entry["bpm"] * scale / bpm - 1) > RETRIEVE_TEMPO:
+        if abs(entry["level"] - level) > RETRIEVE_LOOSE_LEVELS or abs(entry["bpm"] * scale / bpm - 1) > RETRIEVE_TEMPO:
             continue
         notes = phrase_notes(entry)
         if not all(arrangeable(note) for note in notes):
@@ -180,10 +186,12 @@ def _retrieved_choices(index, bars, bar, span, scale, ours, level, bpm, excluded
             notes = [scale_note(note, scale) for note in notes]
         theirs = {note.beat for note in notes}
         agreement = len(ours & theirs) / len(ours | theirs)
-        if agreement < RETRIEVE_AGREEMENT:
+        if agreement < RETRIEVE_LOOSE_AGREEMENT:
             continue
+        strict = (score >= RETRIEVE_SIMILARITY and agreement >= RETRIEVE_AGREEMENT
+                  and abs(entry["level"] - level) <= RETRIEVE_LEVELS)
         # Prefer the reference chart nearest in level when sound and rhythm tie.
-        rank = score * agreement - 0.05 * abs(entry["level"] - level)
+        rank = score * agreement - 0.05 * abs(entry["level"] - level) + (0 if strict else -1)
         timing = "" if scale == 1 else f" at {'double' if scale > 1 else 'half'} time"
         choices.append((rank, {"notes": notes, "source_key": (entry["title"], entry["start_bar"]),
                                "source": f"{entry['title']} [{entry['level']}] bar {entry['start_bar']}{timing}",
@@ -227,6 +235,11 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
     return plan
 
 
+def touch_hold_count(level):
+    """Touch holds per chart: authored charts average 0.7 at level 13 and 1.3-1.8 from 13.5."""
+    return 0 if level < 13 else 1 if level < 13.5 else 2
+
+
 def _phrase_reuse(audio, tempo, first, duration, when, level, *, mert_model, mert_device, ffmpeg,
                   phrase_index, repeat_sections, excluded):
     seconds, frames = song_embeddings(audio, mert_model, ffmpeg=ffmpeg, device=mert_device)
@@ -235,7 +248,7 @@ def _phrase_reuse(audio, tempo, first, duration, when, level, *, mert_model, mer
     if phrase_index is not None:
         reuse.extend(_retrieved_plan(PhraseIndex(phrase_index), bars, when, level, tempo, excluded))
     if repeat_sections:
-        reuse.extend(repeat_plan(bars))
+        reuse.extend(copied_repeats(repeat_plan(bars)))
     return reuse
 
 
@@ -327,6 +340,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                                          spaced_slide_share=SPACED_SLIDE_SHARE if level >= 13 else 0.0,
                                          hold_support=hold_support if level >= 13 else None,
                                          chord_hold_share=CHORD_HOLD_SHARE,
+                                         touch_holds=touch_hold_count(level),
                                          landing_support=slide_accents.landing_strength if level >= 13 else None,
                                          reuse=reuse)
             timed, removed_breaks = accents.filter(timed)

@@ -1,12 +1,14 @@
 import unittest
+from dataclasses import replace
 from fractions import Fraction
 
 import numpy as np
 
 from astrodx.chart.ir import ChartData, Path, Segment, Slide, Tap, Touch, TouchHold
-from astrodx.phrases.repeats import repeat_plan, repeated_bars
+from astrodx.phrases.repeats import copied_repeats, repeat_plan, repeated_bars
 from astrodx.where.layout import (Layout, _LayoutTiming, _actions, _apply_reuse, _drop_untriggered_landings,
-                                  _finish_trigger_taps, _schedule, _slide_spans, EMPTY_HANDS, arrangeable)
+                                  _finish_touch_holds, _finish_trigger_taps, _schedule, _slide_spans, EMPTY_HANDS,
+                                  arrangeable)
 from astrodx.where.rules import has_pad_conflict
 from astrodx.chart.ir import Hold
 from astrodx.where.transform import scale_note, transform_note
@@ -58,6 +60,16 @@ class TriggerTapTests(unittest.TestCase):
         self.assertIn(Tap(Fraction(1), 1), result.notes)
         self.assertNotIn(Tap(Fraction(1), 3), result.notes)
         self.assertIn((0, "trigger_tap"), result.adjustments)
+
+    def test_no_trigger_that_would_make_a_jack_on_the_star_pad(self):
+        # {16}8/4-7[8:1],,4,,4,,4b : the launch tap sits between taps on 4 already.
+        start = layout([slide(0, 4, 7), Tap(Fraction(1, 2), 4), Tap(Fraction(1), 6), Tap(Fraction(3, 2), 2)])
+        self.assertEqual(_finish_trigger_taps(start, timing(), frozenset()).notes, start.notes)
+
+    def test_authored_phrases_keep_their_taps(self):
+        start = layout([slide(0, 1, 5), Tap(Fraction(1, 2), 7), Tap(Fraction(1), 3), Tap(Fraction(2), 6)])
+        locked = replace(start, locked=((Fraction(0), Fraction(4)),))
+        self.assertEqual(_finish_trigger_taps(locked, timing(), frozenset()).notes, start.notes)
 
     def test_a_slide_that_starts_on_its_own_and_lands_on_a_hit_becomes_a_tap(self):
         # {8}1^4[8:1],8,7,1 : the hit at the slide's end lands with it.
@@ -134,13 +146,22 @@ class AuthoredSlideTests(unittest.TestCase):
 class UnsupportedNoteTests(unittest.TestCase):
     def test_a_retrieved_phrase_with_notes_outside_the_hand_model_is_left_out(self):
         start = layout([Tap(Fraction(beat), 2) for beat in (4, 5, 6, 7)])
-        notes = [Tap(Fraction(0), 1), Tap(Fraction(1), 3), Tap(Fraction(2), 5),
-                 TouchHold(Fraction(3), "C", Fraction(1))]
+        two_paths = Slide(Fraction(3), 1, (Path((Segment("-", 5, length=Fraction(1, 2)),)),
+                                           Path((Segment("-", 3, length=Fraction(1, 2)),))))
+        notes = [Tap(Fraction(0), 1), Tap(Fraction(1), 3), Tap(Fraction(2), 5), two_paths]
         reuse = [{"kind": "retrieved", "target_bar": 1, "bars": 1, "notes": notes, "source": "Song bar 8"}]
         result, report = _apply_reuse(start, timing(), reuse, frozenset(), cutoff=60.0)
         self.assertEqual((result.notes, report), (start.notes, []))
-        self.assertFalse(arrangeable(TouchHold(Fraction(0), "C", Fraction(1))))
+        self.assertFalse(arrangeable(two_paths))
         self.assertTrue(arrangeable(slide(0, 1, 5)))
+
+    def test_a_touch_hold_keeps_one_hand_on_its_sensor(self):
+        hold = TouchHold(Fraction(0), "C", Fraction(2))
+        self.assertTrue(arrangeable(hold))
+        (action,) = _actions([hold], timing())
+        self.assertAlmostEqual(action.end, 1.0)
+        self.assertTrue(has_pad_conflict(_actions([hold, Touch(Fraction(1), "C")], timing())))
+        self.assertTrue(_schedule(_actions([hold, Tap(Fraction(1), 3)], timing()), EMPTY_HANDS))
 
 
 class RepeatDetectionTests(unittest.TestCase):
@@ -159,3 +180,28 @@ class RepeatDetectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TouchHoldPassTests(unittest.TestCase):
+    def test_a_lone_hit_before_a_rest_becomes_a_touch_hold_on_c(self):
+        notes = [Tap(Fraction(beat), 1 + beat % 8) for beat in range(0, 4)] +                 [Tap(Fraction(4), 3), Tap(Fraction(7), 5), Tap(Fraction(8), 6)]
+        result = _finish_touch_holds(layout(notes), timing(), None, 1, frozenset())
+        holds = [note for note in result.notes if isinstance(note, TouchHold)]
+        self.assertEqual(len(holds), 1)
+        self.assertEqual((holds[0].beat, holds[0].sensor, holds[0].length, holds[0].fw),
+                         (Fraction(4), "C", Fraction(2), True))
+        self.assertNotIn(Tap(Fraction(4), 3), result.notes)
+
+    def test_no_touch_hold_without_room_or_inside_an_authored_phrase(self):
+        busy = layout([Tap(Fraction(beat, 2), 1 + beat % 8) for beat in range(16)])
+        self.assertEqual(_finish_touch_holds(busy, timing(), None, 2, frozenset()).notes, busy.notes)
+        rest = layout([Tap(Fraction(4), 3), Tap(Fraction(7), 5)])
+        locked = replace(rest, locked=((Fraction(4), Fraction(8)),))
+        self.assertEqual(_finish_touch_holds(locked, timing(), None, 1, frozenset()).notes, rest.notes)
+
+
+class CopiedRepeatTests(unittest.TestCase):
+    def test_only_the_closest_quarter_of_repeats_is_copied(self):
+        plan = [{"kind": "repeat", "target_bar": 8 * index, "source_bar": 0, "bars": 4, "similarity": value}
+                for index, value in enumerate((0.95, 0.7, 0.85, 0.6, 0.9, 0.75, 0.82, 0.65))]
+        self.assertEqual([item["similarity"] for item in copied_repeats(plan)], [0.95, 0.9])

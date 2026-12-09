@@ -8,7 +8,7 @@ from functools import cached_property, lru_cache
 from itertools import chain, groupby, islice, pairwise, product
 from math import dist, isfinite
 
-from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, valid_grand_v
+from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, TouchHold, valid_grand_v
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.motifs import MIRROR, PATTERN_MEMORY_BARS, SIMPLE_SLIDES, movement_signature
 
@@ -83,6 +83,9 @@ class Layout:
     # reference's shapes and speeds, so only shape validity is checked, not the
     # limits that keep generated slides simple.
     authored: frozenset = frozenset()
+    # Beat ranges [start, end) copied from authored charts (or copies of them);
+    # later passes leave their notes as written.
+    locked: tuple = ()
 
 
 class _LayoutTiming(TimedChart):
@@ -225,6 +228,12 @@ def _moment_actions(note, timing):
         return [Action(start, start + CONTACT, button, button, "touch", sensor=note.sensor)]
     bpm = timing.chart.bpm_at(note.beat)
     seconds_per_beat = 60 / bpm
+    if isinstance(note, TouchHold):
+        # One hand stays on the sensor for the whole hold.
+        button = int(note.sensor[1]) - 1 if note.sensor != "C" else 0
+        end = start + float(note.length) * seconds_per_beat
+        return [Action(start, max(start + CONTACT, end), button, button, "touch", HOLD_HAND_RECOVERY,
+                       sensor=note.sensor)]
     if isinstance(note, Hold):
         end = start + float(note.length) * seconds_per_beat
         return [Action(start, max(start + CONTACT, end), note.button - 1, note.button - 1, "hold", HOLD_HAND_RECOVERY)]
@@ -331,6 +340,29 @@ def _quiet_contact(note):
     if isinstance(note, Tap):
         return note.button
     return note.sensor if isinstance(note, Touch) and note.sensor != "C" else None
+
+
+# Consecutive single taps within half a beat in 1,288 authored Master charts
+# (levels 13-14+): 53% step to a neighbouring button, 16% two buttons, 10%
+# three, 5% across, 15% repeat the button. Joining two motifs costs the log of
+# how much rarer its step is than a neighbouring one.
+FLOW_STEP_COST = {0: 1.25, 1: 0.0, 2: 1.2, 3: 1.7, 4: 2.3}
+FLOW_COST = 0.12
+FLOW_WINDOW = Fraction(1, 2)
+
+
+def _flow_cost(previous, notes):
+    """Cost of the step from the last single tap before a motif to its first single tap."""
+    if previous is None or not isinstance(previous, Tap) or not notes:
+        return 0.0
+    first = notes[0].beat
+    if first - previous.beat > FLOW_WINDOW:
+        return 0.0
+    at_first = [note for note in notes if note.beat == first]
+    if len(at_first) != 1 or not isinstance(at_first[0], Tap):
+        return 0.0
+    distance = (at_first[0].button - previous.button) % 8
+    return FLOW_COST * FLOW_STEP_COST[min(distance, 8 - distance)]
 
 
 def _quiet_repeat(previous, notes, quiet):
@@ -684,6 +716,8 @@ def _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, b
             elif vary_repeats:
                 continue
             variety = _quiet_repeat(previous, notes, quiet)
+            if first_beat not in repeat_accents:   # an audible repeat may ask for the same pad
+                variety += _flow_cost(previous, notes)
             if previous_pads:
                 variety += QUICK_RETURN_COST * sum(
                     isinstance(note, Tap) and not note.brk and not note.ex and note.button in previous_pads
@@ -850,7 +884,7 @@ def _verify(layout, timing, duration, repeat_accents):
         raise ValueError("arrangement contains a long tap repeat without an audible pulse")
     if not all(_slide_spans(note, timing, layout.authored) for note in layout.notes):
         raise ValueError("arrangement contains an invalid slide shape or a span that does not fit its duration")
-    if has_pad_conflict(actions):
+    if has_pad_conflict(actions, _authored_actions(actions, timing, layout.locked)):
         raise ValueError("arrangement contains a slide-path clash, release collision, or duplicate contact")
     if Counter(actions) != Counter(action for action, _ in layout.schedule):
         raise ValueError("hand schedule differs from chart actions")
@@ -1435,6 +1469,34 @@ def _launch_moment(slide, timing):
     return beat
 
 
+def _authored_actions(actions, timing, locked):
+    """Indices of actions that start inside a range copied from an authored chart."""
+    if not locked:
+        return frozenset()
+    spans = [(timing.audio_seconds(low) - EPSILON, timing.audio_seconds(high) - EPSILON) for low, high in locked]
+    return frozenset(index for index, action in enumerate(actions)
+                     if any(low <= action.start < high for low, high in spans))
+
+
+def _locked(layout, start, end=None):
+    """Whether a beat (or any of [start, end)) lies in a range copied from an authored chart."""
+    if end is None:
+        return any(low <= start < high for low, high in layout.locked)
+    return any(low < end and start < high for low, high in layout.locked)
+
+
+def _jack_neighbour(layout, slide, beat):
+    """Whether the hit just before or just after `beat` (other than the star) is on the star's pad."""
+    hits = sorted({note.beat for note in layout.notes
+                   if isinstance(note, (Tap, Hold, Slide)) and note is not slide and note.beat != beat
+                   and abs(note.beat - beat) <= 1})
+    before = [moment for moment in hits if moment < beat]
+    after = [moment for moment in hits if moment > beat]
+    near = ([before[-1]] if before else []) + ([after[0]] if after else [])
+    return any(note.beat in near and note is not slide and isinstance(note, (Tap, Hold))
+               and note.button == slide.start for note in layout.notes)
+
+
 def _finish_trigger_taps(layout, timing, repeat_accents, drop_landings=False):
     """Let a tap start each slide: the lone tap at a star's launch moves onto the star's pad.
 
@@ -1453,11 +1515,15 @@ def _finish_trigger_taps(layout, timing, repeat_accents, drop_landings=False):
         tap = here[0]
         if tap.button == slide.start or tap.brk or tap.ex or tap.star or tap.sub:
             continue
+        # Leave authored phrases as written, and do not make a jack on the star's pad.
+        if _locked(layout, beat) or _jack_neighbour(layout, slide, beat):
+            continue
         others = [note for note in layout.notes if note is not tap]
         trigger = replace(tap, button=slide.start)
         ordered = ChartData(timing.chart.tempo, [*others, trigger]).canonical().notes
         actions = _actions(ordered, timing, layout.techniques)
-        if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+        if (has_pad_conflict(actions, _authored_actions(actions, timing, layout.locked))
+                or not (schedules := _schedule(actions, EMPTY_HANDS))):
             continue
         if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
             continue
@@ -1470,64 +1536,81 @@ def _finish_trigger_taps(layout, timing, repeat_accents, drop_landings=False):
 LANDING_HIT_WINDOW = 0.012         # seconds: a hit this close to a slide's end lands with it
 
 
-def _drop_untriggered_landings(layout, timing, repeat_accents):
-    """A slide that starts on its own and ends on a hit plays it the wrong way round; keep its star as a tap."""
-    contacts = [(timing.audio_seconds(note.beat), note) for note in layout.notes
-                if isinstance(note, (Tap, Hold, Slide))]
-    technique_beats = {beat for item in layout.techniques for beat in item.beats}
-    for slide in [note for note in layout.notes if isinstance(note, Slide) and note.paths]:
+def _untriggered_landings(notes, timing, skip=frozenset()):
+    """Slides that start moving on their own and end on a hit (`{8}1^4[8:1],8,7,1`).
+
+    A press on the star's pad as it starts to move (a tap, a hold, or the next
+    star of a chain) triggers it."""
+    contacts = [(timing.audio_seconds(note.beat), note) for note in notes if isinstance(note, (Tap, Hold, Slide))]
+    found = []
+    for slide in [note for note in notes if isinstance(note, Slide) and note.paths]:
         travel = _slide_launch(slide, timing)
-        if travel is None or slide.beat in technique_beats or len(slide.paths) != 1:
+        if travel is None or slide.beat in skip or len(slide.paths) != 1:
             continue
         finish = travel + float(slide.paths[0].travel_beats) * 60 / timing.chart.bpm_at(slide.beat)
-        triggered = any(abs(seconds - travel) < 1e-6 and isinstance(note, Tap) and note.button == slide.start
+        triggered = any(abs(seconds - travel) < 1e-6 and note is not slide
+                        and (note.start if isinstance(note, Slide) else note.button) == slide.start
                         for seconds, note in contacts)
         landing = any(abs(seconds - finish) <= LANDING_HIT_WINDOW for seconds, _ in contacts)
-        if triggered or not landing:
+        if landing and not triggered:
+            found.append(slide)
+    return found
+
+
+def _drop_untriggered_landings(layout, timing, repeat_accents):
+    """A slide that starts on its own and ends on a hit plays it the wrong way round; keep its star as a tap.
+
+    Borrowed phrases are chosen without this pattern and are left as written."""
+    technique_beats = {beat for item in layout.techniques for beat in item.beats}
+    for slide in _untriggered_landings(layout.notes, timing, technique_beats):
+        if _locked(layout, slide.beat) or slide not in layout.notes:
             continue
         others = [note for note in layout.notes if note is not slide]
         star = Tap(slide.beat, slide.start, brk=slide.brk, ex=slide.ex, sub=slide.sub)
         ordered = ChartData(timing.chart.tempo, [*others, star]).canonical().notes
         actions = _actions(ordered, timing, layout.techniques)
-        if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+        if (has_pad_conflict(actions, _authored_actions(actions, timing, layout.locked))
+                or not (schedules := _schedule(actions, EMPTY_HANDS))):
             continue
         if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
             continue
         _, hands, schedule = schedules[0]
         layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
                          adjustments=layout.adjustments + ((int(slide.beat // 4), "untriggered_slide_to_tap"),))
-        contacts = [(timing.audio_seconds(note.beat), note) for note in layout.notes
-                    if isinstance(note, (Tap, Hold, Slide))]
     return layout
 
 
 # (rotation, mirror) tried in order. A repeated section prefers its mirror image,
 # so the chart answers itself left-right; a retrieved phrase is kept as charted first.
 REUSE_TRANSFORMS = {
-    "repeat": ((0, True), (4, False), (4, True), (0, False)),
+    "repeat": ((0, True), (0, False), (4, False), (4, True)),   # authored copies: mirror, same, half turn
     "retrieved": ((0, False), (0, True), (2, False), (6, False), (2, True), (6, True), (4, False), (4, True)),
 }
 REUSE_DENSITY = (0.67, 1.5)        # copied hit times relative to the generated phrase
 
 
 def arrangeable(note):
-    """Notes the hand model covers: taps, holds, touches, and single-path slides from a star."""
+    """Notes the hand model covers: taps, holds, touches, touch holds, and single-path slides from a star."""
     if isinstance(note, Slide):
         return len(note.paths) == 1 and note.head == "star"
-    return isinstance(note, (Tap, Hold, Touch))
+    return isinstance(note, (Tap, Hold, Touch, TouchHold))
 
 
-def _transplant(layout, timing, start, end, phrase, repeat_accents, authored=frozenset()):
+def _transplant(layout, timing, start, end, phrase, repeat_accents, authored=frozenset(), written=False):
     """Replace the notes in [start, end) with `phrase`, or None if the result is unplayable.
 
-    `authored` holds the keys of phrase slides copied from authored charts."""
+    `authored` holds the keys of phrase slides copied from authored charts;
+    `written` says the whole phrase is as an authored chart wrote it."""
     if not all(arrangeable(note) and _slide_spans(note, timing, authored) for note in phrase):
         return None
     authored = frozenset(key for key in layout.authored if not start <= key[0] < end) | authored
     others = [note for note in layout.notes if not start <= note.beat < end]
     ordered = ChartData(timing.chart.tempo, [*others, *phrase]).canonical().notes
     actions = _actions(ordered, timing, layout.techniques)
-    if has_pad_conflict(actions) or not (schedules := _schedule(actions, EMPTY_HANDS)):
+    locked = tuple(span for span in layout.locked if not (span[0] < end and start < span[1]))
+    locked += ((start, end),) if written else ()
+    if (has_pad_conflict(actions, _authored_actions(actions, timing, locked))
+            or not (schedules := _schedule(actions, EMPTY_HANDS))):
         return None
     if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
         return None
@@ -1544,7 +1627,8 @@ def _playable_alone(phrase, timing, repeat_accents, authored):
         return False
     ordered = ChartData(timing.chart.tempo, list(phrase)).canonical().notes
     actions = _actions(ordered, timing)
-    return (not has_pad_conflict(actions)
+    # The phrase is as written, so its own clashes are how the chart plays.
+    return (not _untriggered_landings(ordered, timing)
             and _fit_repeats(tap_history(()), ordered, repeat_accents) is not None
             and bool(_schedule(actions, EMPTY_HANDS)))
 
@@ -1616,12 +1700,15 @@ def _apply_reuse(layout, timing, reuse, repeat_accents, cutoff):
                 authored = frozenset(_authored_key(new) for old, new in zip(raw, phrase)
                                      if isinstance(new, Slide)
                                      and (kind == "retrieved" or _authored_key(old) in layout.authored))
-                placed = _transplant(layout, timing, start, end, phrase, repeat_accents, authored)
+                written = kind == "retrieved" or _locked(layout, start - shift, end - shift)
+                placed = _transplant(layout, timing, start, end, phrase, repeat_accents, authored, written)
                 if placed is None:
                     continue
                 if run is not None:
                     preferred[run] = (rotation, mirror)
                 layout = replace(placed, adjustments=placed.adjustments + ((item["target_bar"], f"reused_{kind}"),))
+                kept = tuple(span for span in layout.locked if not (span[0] < end and start < span[1]))
+                layout = replace(layout, locked=kept + (((start, end),) if written else ()))
                 placed_entry = {"kind": kind, "target_bar": item["target_bar"], "bars": item["bars"],
                                 "rotation": rotation, "mirror": mirror}
                 placed_entry.update({key: value for key, value in meta.items()
@@ -1638,6 +1725,75 @@ def _apply_reuse(layout, timing, reuse, repeat_accents, cutoff):
 
 CHORD_HOLD_LENGTHS = (Fraction(1), Fraction(3, 4), Fraction(1, 2), Fraction(1, 3), Fraction(1, 4))
 CHORD_HOLD_SECONDS = (0.17, 0.6)
+
+
+# Touch holds in 1,288 authored Master charts (levels 13-14+): in 37% of charts,
+# one or two when present; 65% on C; 1 to 2 beats (median 0.75 s); 85% start on
+# a beat and half on a bar's first beat; 55% have nothing else at their start
+# and 78% nothing during; 22% are fireworks.
+TOUCH_HOLD_LENGTHS = (Fraction(2), Fraction(3, 2), Fraction(1))
+TOUCH_HOLD_SECONDS = (0.4, 2.5)
+TOUCH_HOLD_ROOM = Fraction(1, 2)   # beats left free after the hold ends
+TOUCH_HOLD_SPACING = 16            # beats between touch holds
+
+
+def _finish_touch_holds(layout, timing, support, count, repeat_accents):
+    """Turn up to `count` lone on-beat hits followed by a rest into touch holds on C."""
+    if count <= 0:
+        return layout
+    beats = sorted({note.beat for note in layout.notes})
+    following = dict(zip(beats, beats[1:]))
+    candidates = []
+    for beat in beats:
+        here = [note for note in layout.notes if note.beat == beat]
+        if (beat % 1 or len(here) != 1 or not isinstance(here[0], (Tap, Touch)) or beat not in following
+                or _locked(layout, beat) or getattr(here[0], "brk", False)):
+            continue
+        # Nothing else may still be sounding when the hold starts.
+        if any(isinstance(note, (Hold, Slide, TouchHold)) and note.beat < beat
+               and timing.audio_seconds(note.beat) + 4 > timing.audio_seconds(beat)
+               and _note_end(note, timing) > timing.audio_seconds(beat) - CONTACT for note in layout.notes):
+            continue
+        room = following[beat] - beat - TOUCH_HOLD_ROOM
+        seconds = timing.audio_seconds(beat)
+        spb = 60 / timing.chart.bpm_at(beat)
+        lengths = [length for length in TOUCH_HOLD_LENGTHS
+                   if length <= room and TOUCH_HOLD_SECONDS[0] <= float(length) * spb <= TOUCH_HOLD_SECONDS[1]]
+        if not lengths:
+            continue
+        sound = max(support(beat, seconds, length) for length in lengths) if support else 0.0
+        structure = 0.3 * (beat % 4 == 0) + 0.2 * (beat % 16 == 0)
+        candidates.append((sound + structure, beat, here[0], lengths))
+    placed = []
+    for _, beat, note, lengths in sorted(candidates, key=lambda item: (-item[0], item[1])):
+        if len(placed) >= count:
+            break
+        if any(abs(beat - other) < TOUCH_HOLD_SPACING for other in placed):
+            continue
+        others = [other for other in layout.notes if other is not note]
+        for length in lengths:
+            hold = TouchHold(beat, "C", length, fw=not placed)
+            ordered = ChartData(timing.chart.tempo, [*others, hold]).canonical().notes
+            actions = _actions(ordered, timing, layout.techniques)
+            if (has_pad_conflict(actions, _authored_actions(actions, timing, layout.locked))
+                    or not (schedules := _schedule(actions, EMPTY_HANDS))):
+                continue
+            if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
+                continue
+            _, hands, schedule = schedules[0]
+            layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
+                             adjustments=layout.adjustments + ((int(beat // 4), "touch_hold"),))
+            placed.append(beat)
+            break
+    return layout
+
+
+def _note_end(note, timing):
+    """Seconds at which a hold, slide or touch hold lets go."""
+    return max(action.end for action in _moment_actions(note, timing))
+
+
+CHORD_HOLD_SPACING = 2             # beats from any other hold
 
 
 def _finish_chord_holds(layout, timing, quiet, support, share, repeat_accents):
@@ -1671,6 +1827,10 @@ def _finish_chord_holds(layout, timing, quiet, support, share, repeat_accents):
     for _, seconds, taps, lengths in sorted(candidates, key=lambda item: (-item[0], item[1])):
         if wanted <= 0:
             break
+        # Back-to-back chord holds read as one pattern stamped twice ({16}8/1h,,6,,8/1h).
+        if any(isinstance(note, Hold) and abs(note.beat - taps[0].beat) < CHORD_HOLD_SPACING
+               for note in layout.notes):
+            continue
         others = [note for note in layout.notes if note not in taps]
         context = [note for note in others if abs(timing.audio_seconds(note.beat) - seconds) < 5]
         options = [[Hold(tap.beat, tap.button, length) for tap in taps] for length in lengths]
@@ -1759,7 +1919,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
             repeat_accents=frozenset(), slide_support=None, chord_accents=frozenset(), landing_support=None,
             paired_slide_starts=(), repeat_pair_support=None, slow_chords=False,
             spaced_chord_strength=None, spaced_chord_rate=0.0, spaced_slide_share=0.0,
-            hold_support=None, chord_hold_share=0.0, reuse=()):
+            hold_support=None, chord_hold_share=0.0, reuse=(), touch_holds=0):
     if plan.get("schema_version") != 1:
         raise ValueError("expected a version 1 WHAT plan")
     scale, motif_scale = plan["when_ticks_per_beat"], plan["motif_ticks_per_beat"]
@@ -2024,6 +2184,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     phrase_reuse = []
     if reuse:
         best, phrase_reuse = _apply_reuse(best, timing, reuse, repeat_accents, cutoff)
+    best = _finish_touch_holds(best, timing, hold_support, touch_holds, repeat_accents)
     best = _finish_trigger_taps(best, timing, repeat_accents, drop_landings=landing_support is not None)
     _verify(best, timing, cutoff, repeat_accents)
     technique_report = [{"name": item.name, "seconds": round(timing.audio_seconds(item.beats[0]), 3),

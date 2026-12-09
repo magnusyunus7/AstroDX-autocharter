@@ -44,26 +44,33 @@ def slide_landing_gap(bpm):
     return (0.5 if bpm <= 160 else 1.0) * 60 / bpm
 
 
-def has_pad_conflict(actions):
-    """Check presses, releases, and overlapping contacts along a slide path."""
+def has_pad_conflict(actions, exempt=frozenset()):
+    """Check presses, releases, and overlapping contacts along a slide path.
+
+    `exempt` holds the indices of actions copied from authored charts: a clash
+    between two of them is how the chart was written (a star chained onto a
+    launching star, a tap close behind a moving star) and is not counted."""
+    def clash(first, second):
+        return not (first in exempt and second in exempt)
+
     presses = defaultdict(list)
     blocks = []
-    start_contacts = set()
+    start_contacts = {}
     waypoints = []
     taps = []
     touches = defaultdict(list)
     for index, action in enumerate(actions):
         if action.sensor is not None:
             contacts = touches[action.sensor]
-            if any(action.start <= stop + EPSILON and start <= action.end + EPSILON
-                   for start, stop in contacts):
+            if any(action.start <= stop + EPSILON and start <= action.end + EPSILON and clash(index, owner)
+                   for start, stop, owner in contacts):
                 return True
-            contacts.append((action.start, action.end))
+            contacts.append((action.start, action.end, index))
             continue
         contact = (round(action.start, 7), action.button)
-        if contact in start_contacts:
+        if contact in start_contacts and clash(index, start_contacts[contact]):
             return True
-        start_contacts.add(contact)
+        start_contacts.setdefault(contact, index)
         presses[action.button].append((action.start, index))
         if action.kind == "hold":
             blocks.append((action.button, action.start + EPSILON, action.end + EPSILON, index))
@@ -77,10 +84,10 @@ def has_pad_conflict(actions):
             waypoints.append((*action.waypoint, index))
         waypoints.extend((*contact, index) for contact in (*action.handoffs, *action.sweep))
     if touches:
-        for action in actions:
+        for index, action in enumerate(actions):
             for sensor, start, end in action.touch_sweep:
-                if any(start <= stop + EPSILON and hit <= end + EPSILON
-                       for hit, stop in touches[sensor]):
+                if any(start <= stop + EPSILON and hit <= end + EPSILON and clash(index, owner)
+                       for hit, stop, owner in touches[sensor]):
                     return True
     occupied = defaultdict(list)
     if waypoints:
@@ -88,7 +95,8 @@ def has_pad_conflict(actions):
             occupied[button].append((start, end, owner))
     for button, start, end, owner in waypoints:
         for other_start, other_end, other_owner in occupied[button]:
-            if (owner != other_owner and start <= other_end + EPSILON and other_start <= end + EPSILON):
+            if (owner != other_owner and start <= other_end + EPSILON and other_start <= end + EPSILON
+                    and clash(owner, other_owner)):
                 return True
         occupied[button].append((start, end, owner))
     blocks.extend(waypoints)
@@ -98,7 +106,7 @@ def has_pad_conflict(actions):
         events = presses.get(button, ())
         cursor = bisect_left(events, (start, -1))
         while cursor < len(events) and events[cursor][0] <= end:
-            if events[cursor][1] != owner:
+            if events[cursor][1] != owner and clash(owner, events[cursor][1]):
                 return True
             cursor += 1
     return False

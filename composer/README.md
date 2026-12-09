@@ -153,6 +153,13 @@ slide with no trigger tap that would end on a hit (`{8}1^4[8:1],8,7,1`) keeps
 its star as a plain tap instead. On ten paired songs, 73% of generated slides
 now start from a tap (before: none) and none land on a hit untriggered.
 
+A tap is not moved onto the star's pad when the hit just before or after it is
+already on that pad, which would make a jack (`{16}8/4-7[8:1],,4,,4,,4b`).
+Phrases copied from authored charts are left as written. For comparison, 103
+authored Master charts start 40% of their slides from a tap on the star's pad
+and let 23% start on their own and land on a hit; this project leaves the
+second kind out by choice.
+
 ## Room to shift hands
 
 When a hand has to move two or more buttons between two actions, it needs
@@ -160,8 +167,28 @@ time. In 103 authored Master charts (levels 13 to 15), the fastest twentieth
 of such moves leave about 0.04 s after the previous action for two buttons and
 0.06 s for three or more, and a quarter leave under 0.10 s. The arranger never
 goes below those floors and adds a cost below 0.10 s that grows with the
-distance, so it prefers layouts with room to shift. Across 20 drafts of the ten paired songs, the share of such
-moves under 0.10 s fell from 40-46% to 32-40% (official: 23-29%).
+distance, so it prefers layouts with room to shift. Across 20 drafts of the
+ten paired songs, the share of such moves under 0.10 s fell from 40-46% to
+32-40% (official: 23-29%).
+
+Where one motif joins the next, consecutive single taps within half a beat
+cost by how rare their step is in authored charts: 1,288 Master charts at
+levels 13 to 14+ step to a neighbouring button 53% of the time, two buttons
+16%, three 10%, across 5%, and repeat the button 15%. Chord holds stay two
+beats from other holds, so a hold chord is not stamped twice in a row
+(`{16}8/1h[16:3],,6,,8/1h[16:3]`).
+
+## Touch holds
+
+In those 1,288 charts, 37% have touch holds (30% at level 13, 44-46% from
+14), one or two when present. 65% are on C, most last one or two beats
+(median 0.75 s), 85% start on a beat and half on a bar's first beat; 55% have
+nothing else at their start, 78% nothing during, and 22% are fireworks. The
+arranger turns lone on-beat hits followed by a rest into C touch holds of one
+to two beats, leaving half a beat before the next hit, ranked by an audible
+attack with sustained sound and by bar position, at least four bars apart:
+one from level 13, up to two from 13.5, the first with a firework. Phrases
+copied from authored charts may bring their own touch holds.
 
 ## Repeated sections and reused phrases
 
@@ -171,14 +198,19 @@ These use the optional MERT snapshot in `data/mert/MERT-v1-95M` with the
 installed; pass `--no-repeats` or `--no-phrase-index` to turn either part off.
 
 Repeated sections: bars whose MERT vectors match the bars a fixed distance
-earlier (four bars in a row, at least eight bars apart) copy the finished
-earlier pattern, mirrored left to right first, then rotated or unchanged if
-the mirror does not fit the surrounding notes. A copy must keep the generated
-number of hit times within -33% to +50%, and the whole chart is checked for
-hand, pad, and run rules after each copy. A third chorus copies the second, so
-the mirror alternates. On ten paired Master charts, bars found this way share
-66% of their note positions in the official chart, against 37% for random bar
-pairs.
+earlier (four bars in a row, at least eight bars apart) are found the same way
+in every song. Authored charts rarely copy them: across 4,226 such four-bar
+blocks in 1,288 Master charts, only 18% repeat the earlier pattern closely
+(74% of those mirrored, 15% unchanged, the rest turned half way), while half
+keep the rhythm and change the buttons. Copies grow likelier the closer the
+music repeats (17% at similarity 0.9 and above, 4% below 0.6). So only the
+closest repeats are copied (similarity 0.8 or more, at most a quarter of the
+repeated blocks): mirrored first, then unchanged, then turned half way. A
+copy must keep the generated number of hit times within -33% to +50%, and the
+whole chart is checked for hand, pad, and run rules after each copy. The other
+repeated blocks get their own reference phrases. On ten paired Master charts,
+bars found this way share 66% of their note positions in the official chart,
+against 37% for random bar pairs.
 
 Reused phrases work like retrieval for text, but the query is how four bars
 sound. Build an index from folders that hold a `maidata.txt` and its
@@ -193,16 +225,23 @@ When composing, each four-bar block looks up the closest reference phrases.
 One is copied in (unchanged, or mirrored or rotated to fit) when it sounds
 close enough, comes from a chart within 1.5 levels and 8% of the tempo, and
 shares at least 40% of its note positions with the planned hit times, so the
-timing planner still decides the rhythm. Up to 16 candidates are tried per
-block, best first. A chart at half our tempo also counts: its four bars cover
+timing planner still decides the rhythm. Up to 24 candidates are tried per
+block, best first; after those, phrases that sound less alike (similarity
+0.30, a third of the positions shared, within two levels) are tried, so most
+blocks borrow a real phrase. A chart at half our tempo also counts: its four bars cover
 eight of ours in the same seconds, so its times are doubled (and halved for a
 chart at double our tempo). This is how very fast songs such as 300 BPM ones
 find references.
 
 Copied phrases keep their slide shapes and speeds (fast cross-ring slides,
-circles, p/q loops), which the generator itself avoids. They must still pass
-the hand, pad, and run rules on their own and in the chart, so phrases with a
-tap on a slide's landing or too little time to move a hand are skipped. Each
+circles, p/q loops), which the generator itself avoids, and their touch
+holds. A third of authored phrases break the pad rules written for generated
+notes (a star chained onto a launching star, a tap close behind a moving
+star), so clashes between two copied notes are accepted as written; a clash
+with any generated note still rejects the copy. Phrases must still pass the
+hand and run rules, and phrases with a slide that starts on its own and lands
+on a hit are skipped. Later passes (trigger taps, touch holds) leave copied
+notes alone. Each
 reference phrase is used once per chart; repetition inside a song comes from
 the repeated sections. The index stores where each phrase came from (keep that
 folder or drive available), and the trace lists the source of every reused
@@ -221,10 +260,10 @@ closest-sounding phrase of another song at the same tempo and level
 0.307 for a random phrase. In leave-one-song-out drafts of
 the ten paired songs, 17 reference phrases passed all checks; timing F1 stayed
 at 0.634 and same-button F1 rose from 0.107 to 0.109. With the full index and
-the rules above, the same 20 drafts reuse 196 phrases from 51 songs (16 of them
-at double or half time), and every song finds some except one whose tempo
+the rules above, the same 20 drafts reuse 245 phrases (1,134 bars, about half
+of all bars) from 90 songs, and every song finds some except one whose tempo
 changes inside nearly every block. Timing F1 against the official charts is
-0.627 (0.635 without references): reused phrases follow other songs' charts.
+0.617 (0.635 without references): reused phrases follow other songs' charts.
 
 Across 20 drafts of the ten paired songs (levels 13+ and 14), mirrored repeats
 covered 178 bars and changed timing F1 against the official charts from 0.636
