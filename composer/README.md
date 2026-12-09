@@ -183,13 +183,21 @@ When composing, each four-bar block looks up the closest reference phrases.
 One is copied in (unchanged, or mirrored or rotated to fit) when it sounds
 close enough, comes from a chart within one level and 6% of the tempo, and
 shares at least half of its note positions with the planned hit times, so the
-timing planner still decides the rhythm. The index stores where each phrase
-came from, and the trace lists the source of every reused phrase. Its value
-grows with the number of indexed songs: with only the ten paired songs, the
-nearest-sounding phrase of another song shares 0.375 of the official note
-positions against 0.305 for a random phrase, and in leave-one-song-out drafts
-no phrase from another song passed all four checks. Add charts with their
-audio, ideally near the target song's tempo and level, to make it useful.
+timing planner still decides the rhythm. Each reference phrase is used once
+per chart; repetition inside a song comes from the repeated sections. The index
+stores where each phrase came from (keep that folder or drive available), and
+the trace lists the source of every reused phrase.
+
+The build caches one vector per bar for each song under `data/mert/bars`, so
+running it again over a larger collection only embeds the new songs (about
+six seconds per song on an RTX 3050). A title already indexed from an earlier
+folder is skipped.
+
+With 74 indexed songs, the closest-sounding phrase of another song at the same
+tempo and level (similarity 0.6 or more) shares 0.362 of the official note
+positions, against 0.307 for a random phrase. In leave-one-song-out drafts of
+the ten paired songs, 17 reference phrases passed all checks; timing F1 stayed
+at 0.634 and same-button F1 rose from 0.107 to 0.109.
 
 Across 20 drafts of the ten paired songs (levels 13+ and 14), mirrored repeats
 covered 178 bars and changed timing F1 against the official charts from 0.636

@@ -166,6 +166,9 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
     chart = ChartData(tempo, [])
     planned = [Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]]
     plan = []
+    # Each reference phrase is used once (neighbouring start bars overlap, so they count
+    # as the same phrase); repeats inside the song come from the repeat plan instead.
+    used = set()
     for bar in range(0, len(bars) - PHRASE_BARS + 1, PHRASE_BARS):
         start, end = Fraction(4 * bar), Fraction(4 * (bar + PHRASE_BARS))
         ours = {beat - start for beat in planned if start <= beat < end}
@@ -178,6 +181,8 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
                 break
             if abs(entry["level"] - level) > RETRIEVE_LEVELS or abs(entry["bpm"] / bpm - 1) > RETRIEVE_TEMPO:
                 continue
+            if any((entry["title"], entry["start_bar"] + shift) in used for shift in range(-3, 4)):
+                continue
             notes = phrase_notes(entry)
             if not all(arrangeable(note) for note in notes):
                 continue
@@ -189,6 +194,7 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
                 best = (rank, score, agreement, entry, notes)
         if best is not None:
             _, score, agreement, entry, notes = best
+            used.add((entry["title"], entry["start_bar"]))
             plan.append({"kind": "retrieved", "target_bar": bar, "bars": PHRASE_BARS, "notes": notes,
                          "source": f"{entry['title']} [{entry['level']}] bar {entry['start_bar']}",
                          "similarity": round(score, 3), "agreement": round(agreement, 3)})

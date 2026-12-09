@@ -2,6 +2,7 @@
 
 import hashlib
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -30,16 +31,28 @@ def _device(device):
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+@lru_cache(maxsize=256)
+def _digest(path: str, size: int, modified: float) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+
+def audio_digest(audio: Path) -> str:
+    stat = Path(audio).stat()
+    return _digest(str(audio), stat.st_size, stat.st_mtime)
+
+
 def song_embeddings(audio: Path, snapshot: Path, *, ffmpeg: str = "ffmpeg", device: str | None = None,
-                    cache_dir: Path | None = None) -> tuple[np.ndarray, np.ndarray]:
+                    cache_dir: Path | None = None, store: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """MERT frame times and vectors for an audio file, cached by audio and checkpoint digest."""
-    digest = hashlib.sha256(Path(audio).read_bytes()).hexdigest()[:16]
+    digest = audio_digest(audio)
     cache_dir = Path(cache_dir) if cache_dir else Path(snapshot).parent / "embeddings"
     target = cache_dir / f"{digest}-{checkpoint_digest(Path(snapshot))[:8]}.npz"
     if target.is_file():
         with np.load(target) as arrays:
             return arrays["embedding_seconds"], arrays["embeddings"].astype(np.float32)
     arrays = extract_mert(Path(audio), ffmpeg, Path(snapshot), _device(device))
+    if not store:
+        return arrays["embedding_seconds"], arrays["embeddings"].astype(np.float32)
     cache_dir.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(target, embedding_seconds=arrays["embedding_seconds"],
                         embeddings=arrays["embeddings"].astype(np.float16))

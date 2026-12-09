@@ -6,6 +6,7 @@ reused. Songs come from folders holding a maidata.txt and its track (MP3, WAV,
 or OGG), so any chart with its audio can be added.
 """
 
+import hashlib
 import json
 from fractions import Fraction
 from functools import lru_cache
@@ -16,7 +17,8 @@ import numpy as np
 from astrodx.chart.maidata import read_maidata
 from astrodx.when.data import parse_level
 
-from .embed import BEATS_PER_BAR, bar_bounds, bar_vectors, normalized, song_embeddings
+from .embed import BEATS_PER_BAR, audio_digest, bar_bounds, bar_vectors, normalized, song_embeddings
+from astrodx.audio.mert import checkpoint_digest
 
 PHRASE_BARS = 4
 INDEX_VERSION = 1
@@ -35,44 +37,83 @@ def _duration(seconds):
     return float(seconds[-1]) + 0.02 if len(seconds) else 0.0
 
 
+def _bar_cache(snapshot, cache_dir):
+    """Per-song bar vectors, so a rebuild skips songs already embedded."""
+    cache_dir = Path(cache_dir) if cache_dir else Path(snapshot).parent / "bars"
+    checkpoint = checkpoint_digest(Path(snapshot))[:8]
+
+    def load(audio, tempo, first, compute):
+        signature = hashlib.sha256(json.dumps([[str(beat), bpm] for beat, bpm in tempo] + [first]).encode())
+        target = cache_dir / f"{audio_digest(audio)}-{signature.hexdigest()[:12]}-{checkpoint}.npy"
+        if target.is_file():
+            return np.load(target).astype(np.float32)
+        bars = compute(tempo, first)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        np.save(target, bars.astype(np.float16))
+        return bars
+    return load
+
+
 def build_index(roots, out: Path, snapshot: Path, *, slots=(5, 6, 4), ffmpeg="ffmpeg", device=None,
-                log=print) -> dict:
-    """Index every four-bar phrase of the given difficulty slots in each song with audio."""
+                log=print, cache_dir=None) -> dict:
+    """Index every four-bar phrase of the given difficulty slots in each song with audio.
+
+    A song title already indexed from an earlier root is skipped, so a corpus
+    can be combined with a larger collection that contains the same songs.
+    """
     vectors, entries = [], []
     songs = 0
+    titles = set()
+    cached_bars = _bar_cache(snapshot, cache_dir)
     for maidata, audio in _songs(roots):
         try:
             document = read_maidata(maidata.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as error:
             log(f"skip {maidata.parent.name}: {error}")
             continue
-        seconds, frames = song_embeddings(audio, snapshot, ffmpeg=ffmpeg, device=device)
+        title = document.title or maidata.parent.name
+        if title.casefold() in titles:
+            continue
+        frames_once = {}
+
+        def compute(tempo, first):
+            if not frames_once:
+                frames_once["value"] = song_embeddings(audio, snapshot, ffmpeg=ffmpeg, device=device, store=False)
+            seconds, frames = frames_once["value"]
+            return bar_vectors(seconds, frames, bar_bounds(tempo, first, _duration(seconds)))
+
         added = 0
-        for difficulty in document.difficulties:
-            if difficulty.slot not in slots:
-                continue
-            try:
-                timed = document.parse(difficulty)
-                level = parse_level(difficulty.level)
-            except ValueError:
-                continue
+        try:
+            charts = []
+            for difficulty in document.difficulties:
+                if difficulty.slot not in slots:
+                    continue
+                try:
+                    charts.append((difficulty, document.parse(difficulty), parse_level(difficulty.level)))
+                except ValueError:
+                    continue
+            parsed = [(difficulty, timed, level, cached_bars(audio, timed.chart.tempo, timed.first or 0.0, compute))
+                      for difficulty, timed, level in charts]
+        except (OSError, ValueError, RuntimeError) as error:
+            log(f"skip {title}: {error}")
+            continue
+        for difficulty, timed, level, bars in parsed:
             tempo = timed.chart.tempo
-            bounds = bar_bounds(tempo, timed.first or 0.0, _duration(seconds))
-            bars = bar_vectors(seconds, frames, bounds)
             noted = {int(note.beat // BEATS_PER_BAR) for note in timed.chart.notes}
-            for start in range(len(bounds) - PHRASE_BARS + 1):
+            for start in range(len(bars) - PHRASE_BARS + 1):
                 first, last = Fraction(BEATS_PER_BAR * start), Fraction(BEATS_PER_BAR * (start + PHRASE_BARS))
                 if any(first < beat < last for beat, _ in tempo):
                     continue
                 if not any(bar in noted for bar in range(start, start + PHRASE_BARS)):
                     continue
                 vectors.append(bars[start:start + PHRASE_BARS].mean(0))
-                entries.append({"title": document.title or maidata.parent.name, "maidata": str(maidata),
+                entries.append({"title": title, "maidata": str(maidata),
                                 "slot": difficulty.slot, "level": level, "start_bar": start,
                                 "bpm": timed.chart.bpm_at(first)})
                 added += 1
         songs += bool(added)
-        log(f"{document.title or maidata.parent.name}: {added} phrases")
+        titles.add(title.casefold())
+        log(f"{title}: {added} phrases")
     if not vectors:
         raise ValueError("no song folder with a maidata.txt and track audio produced phrases")
     raw = np.asarray(vectors, dtype=np.float32)
