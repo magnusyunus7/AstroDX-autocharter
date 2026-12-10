@@ -11,6 +11,8 @@ dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 mert = ["torch>=2.6", "transformers>=4.48,<5"]
+# install with --no-deps so the CUDA torch build stays (see README)
+stems = ["demucs==4.0.1", "einops", "julius", "openunmix", "dora-search", "omegaconf", "treetable", "submitit", "retrying"]
 
 [project.scripts]
 astrodx-when = "astrodx.when.command:main"
@@ -19,3 +21,6 @@ astrodx-audit = "astrodx.dataset.audit:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"astrodx.compose" = ["*.html"]

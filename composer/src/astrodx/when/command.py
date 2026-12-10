@@ -14,7 +14,7 @@ from astrodx.dataset.audit import assign_splits
 from .data import (GRID, TimingExample, candidate_grid, count_reference_bars, difficulty_grid,
                    label_candidates, parse_level, read_reference)
 from .density import density_phrase, difficulty_settings, override_density
-from .model import (choose_scored_timing, evaluate, fit, keep_reference_quiet, keep_unedited_timing,
+from .model import (choose_scored_timing, evaluate, fit, keep_reference_quiet, keep_unedited_timing, select,
                     probabilities, rank_slow_attacks)
 from .rules import audio_rule_timing, guided_ranking
 
@@ -42,9 +42,54 @@ def _choose_timing(grid, scores, priorities, active_multiplier, *, model=None, f
     return keep_reference_quiet(grid, selected, model, feature_level)
 
 
+def _shared_budgets(total, weights, playable):
+    """Split `total` hits over bars in proportion to their weights, no bar above its playable positions."""
+    budgets = np.zeros(len(weights), dtype=np.int64)
+    open_bars = (weights > 0) & (playable > 0)
+    remaining = total
+    for _ in range(8):                      # bars that fill up pass their share on to the others
+        if remaining <= 0 or not open_bars.any():
+            break
+        share = np.where(open_bars, weights, 0.0)
+        extra = np.diff(np.floor(np.cumsum(remaining * share / share.sum()) + 0.5).astype(np.int64), prepend=0)
+        budgets = np.minimum(budgets + extra, playable)
+        remaining = total - int(budgets.sum())
+        open_bars &= budgets < playable
+    return budgets
+
+
+NOTES_PER_HIT = 1.2     # generated charts place about 1.2 notes per planned hit (pairs, slides)
+
+
+def _even_beats(grid, ranking, selected):
+    """One rhythm per beat: straight sixteenths (at most four hits) or triplets (at most three). Picking the
+    best-ranked positions of a busy bar can mix both in a beat, which nobody charts (4,,4,5,,,5,,5,4 in 24ths)."""
+    ticks = np.rint(grid.beats * GRID).astype(int)
+    beat_of, inside = ticks // GRID, ticks % GRID
+    straight, triplet = inside % (GRID // 4) == 0, inside % (GRID // 3) == 0
+    playable = grid.density_scale > 0 if grid.density_scale is not None else np.ones(len(ticks), bool)
+    chosen = np.zeros(len(ticks), bool)
+    chosen[selected] = True
+    kept = []
+    for beat in np.unique(beat_of[selected]):
+        here = np.flatnonzero(beat_of == beat)
+        mine = here[chosen[here]]
+        family = straight if (straight[mine] & ~triplet[mine]).sum() >= (triplet[mine] & ~straight[mine]).sum() else triplet
+        options = here[family[here] & playable[here]]
+        count = min(len(mine), 4 if family is straight else 3, len(options))
+        kept.extend(options[np.argsort(-ranking[options], kind="stable")][:count])
+    return np.array(sorted(kept), dtype=np.int64)
+
+
 def plan_audio_timing(grid, model, level, feature_level, *, source, active_multiplier,
-                      density_windows=(), density_ramps=(), guide=None):
-    """Plan hit times; with audio rules, an optional trained guide helps rank straight positions."""
+                      density_windows=(), density_ramps=(), guide=None, shares=False):
+    """Plan hit times; with audio rules, an optional trained guide helps rank straight positions.
+
+    Density windows and ramps scale the audio's hit likelihood in their ranges. With `shares`
+    (pacing by sections) they set each bar's share of the chart's hits instead: a climax gets its
+    notes even where the audio has few sharp attacks, and the audio only picks which positions in
+    the bar are hit. `shares` as a number is the chart's average notes per second over the song
+    (authored charts of the level); True keeps the automatic plan's hit count."""
     calibrated = model is not None and "difficulty_step" in model
     original = difficulty_grid(grid, feature_level) if calibrated else grid
     if not (density_windows or density_ramps):
@@ -52,6 +97,27 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
                      feature_level=feature_level, guide=guide)
 
     manual = override_density(grid.seconds, np.full(len(grid.seconds), np.nan), density_windows, density_ramps)
+    if shares:
+        baseline = _choose_timing(original, *_timing_scores(original, model, level, guide), active_multiplier,
+                                  model=model, feature_level=feature_level)
+        weights = np.where(np.isfinite(manual), manual, 1.0)
+        silent = grid.density_scale <= 0 if grid.density_scale is not None else np.zeros(len(weights), bool)
+        paced = replace(grid, density_scale=np.where(silent, 0.0, weights))
+        if calibrated:
+            paced = difficulty_grid(paced, feature_level)
+        _, priorities = _timing_scores(paced, model, level, guide)
+        _, offsets = np.unique(paced.bars, return_index=True)
+        sizes = np.diff(offsets, append=len(weights))
+        playable = np.add.reduceat(paced.density_scale > 0, offsets)
+        total = len(baseline)
+        if shares is not True:
+            audible = np.flatnonzero(~silent)
+            seconds = float(grid.seconds[audible[-1]] - grid.seconds[audible[0]]) if len(audible) > 1 else 0.0
+            total = round(float(shares) * seconds / NOTES_PER_HIT)
+        budgets = _shared_budgets(total, np.add.reduceat(weights, offsets) / sizes, playable)
+        selected = _even_beats(paced, priorities, select(paced, priorities, offsets, budgets))
+        return _plan(paced, model, level, source=source, selected=selected, guide=guide)
+
     in_range = np.isfinite(manual)
     paced = replace(grid, density_scale=np.where(in_range, manual, grid.density_scale))
     if calibrated:

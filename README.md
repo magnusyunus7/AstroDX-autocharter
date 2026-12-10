@@ -89,6 +89,84 @@ with the project's audio for replay in AstroDX. **Preview draft** shows an older
 chart on the waveform. Hit sounds, the beat grid, and the metronome follow
 that chart until you close the preview.
 
+## Song sections
+
+`astrodx.compose.sections` splits a song into intro, break, low, mid, build,
+high, peak and outro, and shows it on a page beside the audio. Install the
+optional models into the project venv first. They keep the CUDA build of
+torch, so install them without dependencies. Run these from the repo root.
+
+```powershell
+venv\Scripts\python.exe -m pip install --no-deps demucs==4.0.1 demucs-infer "all-in-one-infer @ git+https://github.com/openmirlab/all-in-one-infer.git" "madmom-infer @ git+https://github.com/openmirlab/madmom-infer.git@a9ed04ec942dd6ec5309df7ce7f3783d1bb42575"
+```
+
+```powershell
+venv\Scripts\python.exe -m pip install einops julius openunmix dora-search omegaconf treetable submitit retrying hydra-core matplotlib
+```
+
+Building madmom needs the Visual Studio C++ build tools. Then fetch the
+structure checkpoints (about 13 MB) into `composer/data/allinone`, from the
+composer folder.
+
+```powershell
+..\venv\Scripts\python.exe -m astrodx.compose.structure --fetch
+```
+
+These are All-In-One models (Kim and Nam, 2023). One is an 8-fold ensemble
+trained on the Harmonix Set of pop songs. The other was trained on Raveform,
+1,423 EDM tracks with expert section labels. Their weights are licensed
+CC BY-NC-SA 4.0, for non-commercial use only. Demucs downloads its own model
+into `composer/data/demucs` on first use.
+
+With the models installed, bars follow the models' downbeats. Sections start
+on four-bar phrase lines where the models mark boundaries. The EDM model's
+drop, breakdown and cooldown, with the pop model's verse, chorus and outro,
+name each block. Without the models, volume and density rules name the
+sections instead.
+
+An optional hype model then decides which parts are peaks. It learns from
+ranked osu! maps where mappers turn kiai time on, the passages a song peaks
+in. A part that is mostly marked becomes a peak, a peak with hardly any marks
+becomes high, and a part splits where the marks start or end inside it. A
+low, mid or high part of 3 to 18 bars that gets busier into a peak becomes a
+build. On six hand-labelled songs this names 63% of bars as the labels do,
+against 54% without it. The analyzer uses `composer/data/hype-model.pkl`
+when the file exists. To build it, put `.osz` files of ranked maps in a
+folder and run these from the composer folder.
+
+```powershell
+..\venv\Scripts\python.exe -m astrodx.compose.hype features data/osu/corpus data/osu/audio data/osu/features
+```
+
+```powershell
+..\venv\Scripts\python.exe -m astrodx.compose.hype train data/osu/features --labels labels/sections
+```
+
+The first command measures each map set once (maps with no kiai, an odd
+meter or a tempo outside 100 to 300 BPM are skipped). The second trains the
+model and, with --labels, reports agreement with your labelled songs.
+
+```powershell
+..\venv\Scripts\python.exe -m astrodx.compose.sections "song.mp3" "other.mp3@174" --json reports/sections/sections.json --out reports/sections/sections.html
+```
+
+```powershell
+..\venv\Scripts\python.exe -m astrodx.compose.sections --from-json reports/sections/sections.json --serve 8765
+```
+
+With `--serve`, open http://localhost:8765/ and press **Label** on a song to
+mark your own sections. They save in `composer/labels/sections`, and a song
+you have labelled uses your sections from then on (`sections.chosen_sections`);
+the analyzer covers the rest. `python -m astrodx.compose.section_labels` checks
+how well naming learned from your labels matches each song, and saves it for
+the analyzer only when it beats the analyzer's own naming.
+
+Each song on the served page has a **Generate chart** button. Set the level
+(like 13+ or 14) and press it to chart the song by your sections, or by the
+analyzer's when you have none. It runs the same command as `--sections` below
+with the page's BPM and beat zero, one chart at a time, and writes the `.adx`,
+its trace and the sections it used to `composer/reports/generated`.
+
 ## Tempo changes and custom density
 
 For a song with BPM changes, open **Edit tempo changes** and enter the chart
@@ -130,6 +208,22 @@ Use --bpm and --first for a manually verified constant tempo. Add
 --density-window START END SCALE to keep a passage sparse, or
 --density-ramp START END START_SCALE END_SCALE for a gradual build.
 Use scales from 0 to 2 and times in seconds from the song start.
+Add --sections with a labels file from the sections page
+(`labels/sections/<song>.json`) to pace the whole chart by your sections. The
+chart gets the average density of authored Master charts at its level (6.7
+notes per second at 14) and each bar a share of it by section, against a high
+section: break 0.3, intro and low 0.5, outro 0.45, mid 0.75, high 1, peak 1.4,
+and a build ramps from 0.75 to 1.15. The audio then only picks which positions
+in each bar are hit, so a climax stays busy even where its attacks are hard to
+hear. Each beat keeps one rhythm, straight sixteenths or triplets, never both.
+Patterns change only on phrase lines: every 4 bars from each of your section
+starts, so a borrowed phrase or a 2-bar pattern never straddles a section start.
+Use the same --bpm and --first as the sections page shows for the song.
+
+Phrases borrowed from authored charts must come from a chart at most half a
+level below the target and keep at least 90% of the block's planned hits, so
+they do not thin a busy passage. Patterns come from charts at most 0.3 levels
+above the target, so a harder chart's runs do not make the level harder.
 
 ## Compare generated and authored charts
 

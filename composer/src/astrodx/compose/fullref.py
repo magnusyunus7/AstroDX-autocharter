@@ -86,6 +86,10 @@ def _steady(tempo, start, end):
     return not any(start < beat < end for beat, _ in tempo)
 
 
+ONSET_WINDOW = 0.035                 # seconds between a hit and an audible onset that supports it
+FIT_WEIGHTS = {"beat": 0.5, "eighth": 1.0, "other": 1.5}   # off-beat hits must land on the music most
+MIN_FIT = 0.75                        # weighted share of a phrase's hit times on planned hits or onsets
+WIDE_MIN_FIT = 0.6
 DENSITY_RANGE = (0.6, 1.7)           # phrase notes per second over the block's target, when targets are known
 
 
@@ -139,8 +143,40 @@ def _phrase(entry, cache):
     return cache[key]
 
 
+def onset_peaks(seconds, strength, threshold=0.75):
+    """Times of clear onsets: local maxima more than `threshold` deviations above the song's mean."""
+    strength = np.asarray(strength, dtype=float)
+    z = (strength - strength.mean()) / (strength.std() + 1e-9)
+    inner = z[1:-1]
+    peaks = np.flatnonzero((inner > threshold) & (inner >= z[:-2]) & (inner >= z[2:])) + 1
+    return [float(value) for value in np.asarray(seconds)[peaks]]
+
+
+def _position(beat):
+    offset = beat % 1
+    return "beat" if offset == 0 else "eighth" if offset == Fraction(1, 2) else "other"
+
+
+def rhythm_fit(beats, planned, timing, onsets):
+    """Weighted share of hit times on a planned hit or an audible onset of this song."""
+    if onsets is None or not beats:
+        return 1.0
+    total = hit = 0.0
+    for beat in beats:
+        weight = FIT_WEIGHTS[_position(beat)]
+        total += weight
+        if beat in planned:
+            hit += weight
+            continue
+        seconds = timing.audio_seconds(beat)
+        index = bisect_left(onsets, seconds)
+        nearest = min((abs(onsets[i] - seconds) for i in (index - 1, index) if 0 <= i < len(onsets)), default=1.0)
+        hit += weight * (nearest <= ONSET_WINDOW)
+    return hit / total
+
+
 def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, wide=False, cache=None,
-                  touch_holds=0, targets=None):
+                  touch_holds=0, targets=None, onsets=None):
     """Reference phrases for blocks starting at `bar`, best first.
 
     A block is 1, 2 or 4 of our bars from a chart at our tempo, or the same
@@ -155,6 +191,7 @@ def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, 
             if bar + part > len(bars) or not _steady(tempo, start, end) or not bars[bar:bar + part].any():
                 continue
             ours = {beat - start for beat in planned if start <= beat < end}
+            planned_set = {beat + start for beat in ours}
             if len(ours) < 2:
                 continue
             bpm = chart.bpm_at(start)
@@ -192,6 +229,9 @@ def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, 
                         continue
                 if agreement < (0.1 if wide else MIN_AGREEMENT):
                     continue
+                fit = rhythm_fit([beat + start for beat in theirs], planned_set, timing, onsets)
+                if fit < (WIDE_MIN_FIT if wide else MIN_FIT):
+                    continue
                 shifted = transform_notes(notes, shift=start)
                 keys = frozenset(_authored_key(note) for note in shifted if isinstance(note, Slide))
                 if not all(_slide_spans(note, timing, keys) for note in shifted):
@@ -206,7 +246,7 @@ def block_choices(index, bars, bar, planned, level, tempo, timing, excluded, *, 
                                     f"{entry['title']} [{entry['level']}] bar {entry['start_bar']}{timing_note}{part_note}",
                                     (entry["title"], entry["start_bar"]),
                                     _value(similarity, agreement, density, entry["level"] - level, scale,
-                                           targeted=want is not None),
+                                           targeted=want is not None) + 1.5 * (fit - 1.0),
                                     similarity=round(similarity, 3), agreement=round(agreement, 3),
                                     touch_holds=holds))
     # The order the search will score them in: longer phrases first unless a short one fits far better.
@@ -353,11 +393,12 @@ def _repeat_choice(state, item):
 
 
 def compose_from_references(index, bars, when, level, tempo, first, duration, *, excluded=(), end=None,
-                            touch_holds=0, targets=None, log=lambda message: None):
+                            touch_holds=0, targets=None, onsets=None, log=lambda message: None):
     """Notes for the whole song from reference phrases, and a report of where each came from.
 
     `targets`, when given, holds the notes per second each bar should have
-    (see `intensity.py`); phrases are then chosen to match it."""
+    (see `intensity.py`); phrases are then chosen to match it. `onsets`, sorted
+    seconds of audible onsets, keeps copied rhythms on this song's music."""
     timing = _LayoutTiming(ChartData(tempo, []), first, {})
     _ACTIONS.clear()
     planned = sorted(Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"])
@@ -373,7 +414,7 @@ def compose_from_references(index, bars, when, level, tempo, first, duration, *,
         key = (bar, wide)
         if key not in choices_at:
             found = block_choices(index, bars[:last_bar], bar, planned, level, tempo, timing, excluded, wide=wide,
-                                  cache=parsed, touch_holds=touch_holds, targets=targets)
+                                  cache=parsed, touch_holds=touch_holds, targets=targets, onsets=onsets)
             choices_at[key] = found[:CHOICES * 3]
         return choices_at[key]
 

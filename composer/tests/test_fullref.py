@@ -70,6 +70,17 @@ class ReferenceOnlyTests(unittest.TestCase):
         self.assertFalse(has_pad_conflict(actions, frozenset({0, 1})))
 
 
+class RhythmFitTests(unittest.TestCase):
+    def test_off_beat_hits_count_most_and_must_land_on_the_music(self):
+        timing = _LayoutTiming(ChartData(TEMPO, []), 0.0, {})
+        planned = {Fraction(0), Fraction(1)}
+        onsets = [0.75]                                   # beat 1.5 at 120 BPM
+        beats = [Fraction(0), Fraction(1), Fraction(3, 2), Fraction(5, 4)]
+        self.assertAlmostEqual(fullref.rhythm_fit(beats, planned, timing, onsets), 2.0 / 3.5)
+        self.assertEqual(fullref.rhythm_fit(beats, planned, timing, None), 1.0)
+        self.assertEqual(fullref.onset_peaks([0, 1, 2, 3, 4], [0, 0, 5, 0, 0]), [2.0])
+
+
 class SeamTests(unittest.TestCase):
     def setUp(self):
         self.timing = _LayoutTiming(ChartData(TEMPO, []), 0.0, {})

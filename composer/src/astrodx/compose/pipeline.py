@@ -27,8 +27,8 @@ from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange, arrangeable, motif_window_checker
 from astrodx.where.transform import scale_note
 
-from .fullref import compose_from_references
-from .intensity import IntensityModel
+from .fullref import compose_from_references, onset_peaks
+from .intensity import IntensityModel, audio_bars, audio_frames
 from astrodx.where.rules import musical_end
 
 from .accents import BreakAccents, SlideAccents
@@ -50,6 +50,9 @@ RETRIEVE_TEMPO = 0.08
 RETRIEVE_LOOSE_SIMILARITY = 0.30  # second tier, tried after every phrase passing the thresholds above
 RETRIEVE_LOOSE_AGREEMENT = 0.3
 RETRIEVE_LOOSE_LEVELS = 2.0
+RETRIEVE_BELOW = 0.5               # a reference chart at most this far below our level (strict), and...
+RETRIEVE_LOOSE_BELOW = 0.5         # ...in the second tier: an easier chart's phrases make a block too light
+RETRIEVE_FILL = 0.9                # a borrowed phrase hits at least this share of the block's planned times
 RETRIEVE_SEARCH = 128              # nearest phrases examined per block
 RETRIEVE_CHOICES = 24              # candidates per block, tried in order until one fits
 RETRIEVE_SCALES = (1, 2, Fraction(1, 2))   # our tempo / reference tempo, timing kept in seconds
@@ -126,7 +129,7 @@ def _candidate_modes(candidates, festival, slide_patterns):
     return [(False, False)] + [requested] * max(1, candidates - 1)
 
 
-def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic):
+def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic, shares=False):
     def plan(selected_model, at_level, **pacing):
         feature_level, multiplier = difficulty_settings(at_level, selected_model)
         # Models predating calibrated pacing read the level directly from the grid.
@@ -137,7 +140,7 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
                                  **pacing)
         return timed, multiplier
 
-    pacing = {"density_windows": density_windows, "density_ramps": density_ramps}
+    pacing = {"density_windows": density_windows, "density_ramps": density_ramps, "shares": shares}
     if not automatic or model is None:
         timed, multiplier = plan(model, level, **pacing)
         return timed, model, multiplier, None
@@ -180,7 +183,8 @@ def _retrieved_choices(index, bars, bar, span, scale, ours, level, bpm, excluded
     for score, entry in index.query(bars[bar:bar + span].mean(0), top=RETRIEVE_SEARCH, exclude_titles=excluded):
         if score < RETRIEVE_LOOSE_SIMILARITY:
             break
-        if abs(entry["level"] - level) > RETRIEVE_LOOSE_LEVELS or abs(entry["bpm"] * scale / bpm - 1) > RETRIEVE_TEMPO:
+        gap = entry["level"] - level
+        if gap > RETRIEVE_LOOSE_LEVELS or gap < -RETRIEVE_LOOSE_BELOW or abs(entry["bpm"] * scale / bpm - 1) > RETRIEVE_TEMPO:
             continue
         notes = phrase_notes(entry)
         if not all(arrangeable(note) for note in notes):
@@ -188,11 +192,13 @@ def _retrieved_choices(index, bars, bar, span, scale, ours, level, bpm, excluded
         if scale != 1:
             notes = [scale_note(note, scale) for note in notes]
         theirs = {note.beat for note in notes}
+        if len(theirs) < RETRIEVE_FILL * len(ours):
+            continue                   # keeps the planned density: a sparse phrase would thin a busy block
         agreement = len(ours & theirs) / len(ours | theirs)
         if agreement < RETRIEVE_LOOSE_AGREEMENT:
             continue
         strict = (score >= RETRIEVE_SIMILARITY and agreement >= RETRIEVE_AGREEMENT
-                  and abs(entry["level"] - level) <= RETRIEVE_LEVELS)
+                  and -RETRIEVE_BELOW <= gap <= RETRIEVE_LEVELS)
         # Prefer the reference chart nearest in level when sound and rhythm tie.
         rank = score * agreement - 0.05 * abs(entry["level"] - level) + (0 if strict else -1)
         timing = "" if scale == 1 else f" at {'double' if scale > 1 else 'half'} time"
@@ -203,7 +209,17 @@ def _retrieved_choices(index, bars, bar, span, scale, ours, level, bpm, excluded
     return choices
 
 
-def _retrieved_plan(index, bars, when, level, tempo, excluded):
+def phrase_block_fits(grid, bar, span):
+    """Whether a block of `span` bars from `bar` keeps to a phrase grid (lines, section starts): it starts and
+    ends on phrase lines and no section starts inside it. Without a grid every block fits."""
+    if not grid:
+        return True
+    lines, sections = grid
+    return bar in lines and (bar + span in lines or bar + span >= max(lines)) and not any(
+        start in sections for start in range(bar + 1, bar + span))
+
+
+def _retrieved_plan(index, bars, when, level, tempo, excluded, phrase_grid=None):
     """Ranked reference phrases that sound like each block and agree with its planned hits.
 
     Reference phrases are four bars long. One charted at half our tempo covers
@@ -216,11 +232,15 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
     plan = []
     bar = 0
     while bar + 2 <= len(bars):
+        if phrase_grid and bar not in phrase_grid[0]:
+            bar = min((line for line in phrase_grid[0] if line > bar), default=len(bars))
+            continue
         best = None
         for scale in RETRIEVE_SCALES:
             span = int(PHRASE_BARS * scale)
             start, end = Fraction(4 * bar), Fraction(4 * (bar + span))
-            if bar + span > len(bars) or any(start < beat < end for beat, _ in tempo):
+            if (bar + span > len(bars) or any(start < beat < end for beat, _ in tempo)
+                    or not phrase_block_fits(phrase_grid, bar, span)):
                 continue
             ours = {beat - start for beat in planned if start <= beat < end}
             if len(ours) < 4 or not bars[bar:bar + span].any():
@@ -229,7 +249,7 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
             if choices and (best is None or choices[0][0] > best[0]):
                 best = (choices[0][0], span, choices)
         if best is None:
-            bar += PHRASE_BARS
+            bar += 1 if phrase_grid else PHRASE_BARS      # on a grid: on to the next phrase line
             continue
         _, span, choices = best
         plan.append({"kind": "retrieved", "target_bar": bar, "bars": span,
@@ -240,17 +260,19 @@ def _retrieved_plan(index, bars, when, level, tempo, excluded):
 
 def _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data, density_multiplier,
                      timing_fallback, cache_hit, seed, *, mert_model, mert_device, ffmpeg, phrase_index, excluded,
-                     intensity_model=None, log):
+                     intensity_model=None, onsets=None, log):
     """A draft whose every note comes from a phrase of an authored chart."""
     seconds, frames = song_embeddings(audio, mert_model, ffmpeg=ffmpeg, device=mert_device)
     bars = bar_vectors(seconds, frames, bar_bounds(tempo, first, duration))
     targets = None
     if intensity_model is not None:
         model = IntensityModel.load(intensity_model)
-        targets = model.targets(bars, level, tempo[0][1])
+        frame_seconds, values = audio_frames(audio, ffmpeg, Path(mert_model).parent / "loudness")
+        loudness = audio_bars(frame_seconds, values, bar_bounds(tempo, first, duration), len(bars))
+        targets = model.targets(bars, loudness, level, tempo[0][1])
     timed, report = compose_from_references(PhraseIndex(phrase_index), bars, when, level, tempo, first, duration,
                                             excluded=excluded, end=end, touch_holds=touch_hold_count(level),
-                                            targets=targets, log=log)
+                                            targets=targets, onsets=onsets, log=log)
     text = export_text(title, slot, level, timed)
     preview = _preview(timed)
     training_range = model_data["training_level_range"] if model_data is not None else None
@@ -274,12 +296,12 @@ def touch_hold_count(level):
 
 
 def _phrase_reuse(audio, tempo, first, duration, when, level, *, mert_model, mert_device, ffmpeg,
-                  phrase_index, repeat_sections, excluded):
+                  phrase_index, repeat_sections, excluded, phrase_grid=None):
     seconds, frames = song_embeddings(audio, mert_model, ffmpeg=ffmpeg, device=mert_device)
     bars = bar_vectors(seconds, frames, bar_bounds(tempo, first, duration))
     reuse = []
     if phrase_index is not None:
-        reuse.extend(_retrieved_plan(PhraseIndex(phrase_index), bars, when, level, tempo, excluded))
+        reuse.extend(_retrieved_plan(PhraseIndex(phrase_index), bars, when, level, tempo, excluded, phrase_grid))
     if repeat_sections:
         reuse.extend(copied_repeats(repeat_plan(bars)))
     return reuse
@@ -291,7 +313,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             phrases=(), festival: bool = False, slide_patterns: bool = False, excluded_sources=(),
             automatic_timing: bool = False, mert_model: Path | None = None, mert_device: str | None = None,
             phrase_index: Path | None = None, repeat_sections: bool = True, reference_only: bool = False,
-            intensity_model: Path | None = None, log=lambda message: None) -> Draft:
+            intensity_model: Path | None = None, section_shares: bool | float = False, phrase_grid=None,
+            log=lambda message: None) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
         raise ValueError("choose between one and five draft candidates")
@@ -322,17 +345,19 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         end = musical_end(arrays["frame_seconds"], arrays["rms"], duration)
         accents = BreakAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["log_mel"])
         slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
+        onsets = onset_peaks(arrays["frame_seconds"], arrays["onset_strength"])
     slide_support = lru_cache(maxsize=8192)(slide_accents.score)
     hold_support = lru_cache(maxsize=8192)(slide_accents.hold_score)
     when, model_data, density_multiplier, timing_fallback = _choose_timing(
         grid, model_data, level, source_title or title, density_windows, density_ramps, automatic=automatic_timing,
+        shares=section_shares,
     )
     if reference_only:
         return _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data,
                                 density_multiplier, timing_fallback, cache_hit, seed, mert_model=mert_model,
                                 mert_device=mert_device, ffmpeg=ffmpeg, phrase_index=phrase_index,
                                 excluded=(source_title or title, *excluded_sources),
-                                intensity_model=intensity_model, log=log)
+                                intensity_model=intensity_model, onsets=onsets, log=log)
     repeat_accents = frozenset(
         Fraction(moment["beat_tick"], when["ticks_per_beat"]) for moment in when["moments"]
         if phrase_at(moment, phrases) == "active"
@@ -352,11 +377,13 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     if mert_model is not None and (repeat_sections or phrase_index is not None):
         reuse = _phrase_reuse(audio, tempo, first, duration, when, level, mert_model=mert_model,
                               mert_device=mert_device, ffmpeg=ffmpeg, phrase_index=phrase_index,
-                              repeat_sections=repeat_sections, excluded=(source_title or title, *excluded_sources))
+                              repeat_sections=repeat_sections, excluded=(source_title or title, *excluded_sources),
+                              phrase_grid=phrase_grid)
     modes = _candidate_modes(candidates, festival, slide_patterns)
     check_window = motif_window_checker(tempo, first)
     alternatives = {
         enabled: retrieve(library, when, excluded=excluded_sources, top=16, festival=enabled, tempo=tempo,
+                          phrase_grid=phrase_grid,
                           check_window=check_window)
         for enabled in dict.fromkeys(mode[0] for mode in modes)
     }

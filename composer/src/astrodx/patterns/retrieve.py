@@ -19,6 +19,7 @@ from .motifs import BAR_TICKS
 from .starter import StarterPatterns
 
 LEVEL_RADIUS = 1.0
+LEVEL_ABOVE = 0.3      # patterns from harder charts make the level harder: at most this far above
 MAX_MEAN_SHIFT = 0.20
 MAX_SINGLE_SHIFT = 0.60
 HALF_TIME_BPM = 90
@@ -45,7 +46,7 @@ class Retrieval:
                 + ("" if self.festival else " AND m.family NOT IN ('festival-slide', 'continuous-slide')")
                 + self.restriction + " GROUP BY m.id"
             )
-            bindings = (self.level, span, count, self.level - LEVEL_RADIUS, self.level + LEVEL_RADIUS, *self.excluded)
+            bindings = (self.level, span, count, self.level - LEVEL_RADIUS, self.level + LEVEL_ABOVE, *self.excluded)
             rows = self.connection.execute(sql, bindings).fetchall()
             rhythms = np.empty((0, count), dtype=np.int16)
             if rows:
@@ -59,7 +60,7 @@ class Retrieval:
             + self.restriction + " ORDER BY ABS(level - ?), frequency DESC, song_key LIMIT 1"
         )
         return self.connection.execute(
-            sql, (identifier, self.level - LEVEL_RADIUS, self.level + LEVEL_RADIUS, *self.excluded, self.level)
+            sql, (identifier, self.level - LEVEL_RADIUS, self.level + LEVEL_ABOVE, *self.excluded, self.level)
         ).fetchone()
 
     def find(self, span: int, target_ticks: tuple[int, ...], top: int) -> list[dict]:
@@ -254,7 +255,19 @@ def _join_slide_options(left, right, offsets, anchors, anchor_scale, check_windo
     return options
 
 
-def retrieve(database: Path | None, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=(), check_window=None) -> dict:
+def _pair_on_grid(phrase_grid, bar):
+    """Whether a two-bar window may start at `bar`: on an even bar of its phrase, not across a phrase line."""
+    if not phrase_grid:
+        return True
+    lines = phrase_grid[0]
+    line = max((value for value in lines if value <= bar), default=0)
+    return (bar - line) % 2 == 0 and bar + 1 not in lines
+
+
+def retrieve(database: Path | None, plan: dict, excluded=(), top: int = 3, *, festival=False, tempo=(), check_window=None,
+             phrase_grid=None) -> dict:
+    """Motif windows over the plan's bars. With `phrase_grid` (phrase lines, section starts) two-bar windows keep
+    to the phrases, so a pattern never changes in the middle of a two-bar group."""
     level = float(plan["level"])
     if not math.isfinite(level) or level <= 0:
         raise ValueError("expected a positive finite WHEN difficulty")
@@ -303,7 +316,8 @@ def retrieve(database: Path | None, plan: dict, excluded=(), top: int = 3, *, fe
                     if faster:
                         remaining = top - len(faster)
                         picks = (lookup.find(1, offsets, remaining) if remaining else []) + faster
-                if not picks and i + 1 < len(starts) and starts[i + 1] == bar + 1 and bars[bar + 1]:
+                if (not picks and i + 1 < len(starts) and starts[i + 1] == bar + 1 and bars[bar + 1]
+                        and _pair_on_grid(phrase_grid, bar)):
                     upcoming = bars[bar + 1]
                     left_active = anchors[-1].get("phrase", "active") == "active"
                     right_active = upcoming[0].get("phrase", "active") == "active"

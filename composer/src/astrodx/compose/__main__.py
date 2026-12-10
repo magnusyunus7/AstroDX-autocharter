@@ -55,6 +55,8 @@ def main():
     parser.add_argument("--candidates", type=int, choices=range(1, 6), default=3)
     parser.add_argument("--density-window", nargs=3, type=float, action="append", default=[])
     parser.add_argument("--density-ramp", nargs=4, type=float, action="append", default=[])
+    parser.add_argument("--sections", type=Path,
+                        help="pace the chart by your sections: a labels file saved on the sections page")
     parser.add_argument("--mert-model", type=Path, help="local MERT snapshot (default: data/mert/MERT-v1-95M)")
     parser.add_argument("--mert-device", choices=("cuda", "cpu"))
     parser.add_argument("--phrase-index", type=Path,
@@ -85,6 +87,15 @@ def main():
         if not args.no_phrase_index and mert_model is not None:
             defaults = (Path("data/phrase-index.npz"), Path("composer/data/phrase-index.npz"))
             phrase_index = args.phrase_index or next((path for path in defaults if path.is_file()), None)
+        section_shares, phrase_grid = False, None
+        if args.sections:
+            from .sections import level_notes_per_second, section_pacing, section_phrase_grid
+            stored = json.loads(args.sections.read_text(encoding="utf-8"))
+            windows, ramps = section_pacing(stored)
+            phrase_grid = section_phrase_grid(stored)
+            section_shares = level_notes_per_second(parse_level(args.level))
+            args.density_window = [*windows, *args.density_window]   # given windows and ramps still win
+            args.density_ramp = [*ramps, *args.density_ramp]
         automatic = args.timing_method == "auto"
         model = args.model if args.timing_method == "trained" or (automatic and args.model.is_file()) else None
         with tempfile.TemporaryDirectory() as folder:
@@ -99,6 +110,7 @@ def main():
                             intensity_model=args.intensity_model or next(
                                 (path for path in (Path("data/intensity-model.npz"),
                                                    Path("composer/data/intensity-model.npz")) if path.is_file()), None),
+                            section_shares=section_shares, phrase_grid=phrase_grid,
                             log=lambda message: print(message, file=sys.stderr))
         pack(args.out, title, args.audio, draft.text)
         if args.trace:
