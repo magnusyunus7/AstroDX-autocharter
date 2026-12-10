@@ -39,6 +39,22 @@ class HypeTests(unittest.TestCase):
         after = hype.rising_builds([part(0, 8, "build"), part(8, 16, "mid"), part(16, 24, "peak")], shape)
         self.assertEqual([s["name"] for s in after], ["build", "mid", "peak"])
 
+    def test_starts_are_picked_likeliest_first_and_recut_the_song(self):
+        chances = np.array([0.9, 0.1, 0.1, 0.1, 0.8, 0.7, 0.1, 0.1, 0.6, 0.1, 0.1, 0.1, 0.3, 0.1, 0.1, 0.1])
+        self.assertEqual(hype.pick_starts(chances, 0.5), [4, 8])         # bar 0 never; bar 5 is too close to 4
+        sections = [part(0, 2, "intro"), part(2, 7, "mid"), part(7, 14, "high"), part(14, 16, "outro")]
+        recut = hype.resegment(sections, [1, 3, 4, 8, 13, 15])
+        self.assertEqual([(s["start_bar"], s["end_bar"], s["name"]) for s in recut],
+                         [(0, 2, "intro"), (2, 4, "mid"), (4, 8, "mid"), (8, 14, "high"), (14, 16, "outro")])
+
+        whole = hype.joined(recut)
+        self.assertEqual([(s["start_bar"], s["end_bar"], s["name"]) for s in whole],
+                         [(0, 2, "intro"), (2, 8, "mid"), (8, 14, "high"), (14, 16, "outro")])
+
+    def test_bookmarks_mark_the_bars_they_start(self):
+        bounds = [(0.0, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0)]
+        self.assertEqual(hype.bookmark_bars([2.1, 5.0, 6.7], bounds).tolist(), [False, True, False, True])
+
     def test_bars_follow_tempo_lines(self):
         lines = [(1000.0, 500.0, 4, 1, 0), (9500.0, 250.0, 4, 1, 0)]
         bars = hype.osu_bars(lines, 12.0)

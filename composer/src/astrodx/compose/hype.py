@@ -2,9 +2,11 @@
 
 Mappers mark the passages a song peaks in (kiai). A model trained on those marks from a few hundred ranked maps
 tells the analyzer which of its parts are peaks, and a part that gets busier into a peak becomes a build.
+Mappers also leave editor bookmarks where sections start; a second model trained on those places the section
+starts.
 
   python -m astrodx.compose.hype features data/osu/corpus data/osu/audio data/osu/features
-  python -m astrodx.compose.hype train data/osu/features --out data/hype-model.pkl
+  python -m astrodx.compose.hype train data/osu/features --sets data/osu/corpus --out data/hype-model.pkl
 """
 
 import argparse
@@ -20,6 +22,7 @@ GAP, SHORT = 2, 4            # marks: gaps of at most GAP bars are filled, runs 
 PEAK_SHARE, HIGH_SHARE = 0.5, 0.2   # a part this much marked is a peak; a peak marked less than this is high
 BUILD_BARS = (3, 18)         # a build is this long
 CUTS = np.arange(0.05, 0.75, 0.05)
+START_GAP = 3                # section starts are at least this many bars apart
 TIER = {"build": "high", "intro": "mid", "outro": "mid"}
 
 
@@ -123,36 +126,91 @@ def rising_builds(sections, shape):
     return named
 
 
+def pick_starts(chances, cut):
+    """Bars that start a section: the likeliest first, each at least START_GAP bars from those already picked."""
+    picked = []
+    for bar in np.argsort(-np.asarray(chances), kind="stable"):
+        if chances[bar] < cut:
+            break
+        if bar > 0 and all(abs(bar - other) >= START_GAP for other in picked):
+            picked.append(int(bar))
+    return sorted(picked)
+
+
+def resegment(sections, starts):
+    """The song cut at the given starts instead of the sections' own: each new part takes the name most of
+    its bars had. The intro and the outro stay as they were."""
+    count = sections[-1]["end_bar"]
+    names = np.empty(count, dtype=object)
+    for section in sections:
+        names[section["start_bar"]:section["end_bar"]] = section["name"]
+    kept = [section["start_bar"] for number, section in enumerate(sections)
+            if number and (section["name"] == "outro" or sections[number - 1]["name"] == "intro")]
+    starts = {bar for bar in starts if 0 < bar < count and names[bar] not in ("intro", "outro")
+              and all(abs(bar - other) > 1 for other in kept)} | set(kept)
+    edges = [0, *sorted(starts), count]
+    parts = []
+    for start, end in zip(edges, edges[1:]):
+        found, counts = np.unique(names[start:end].astype(str), return_counts=True)
+        name = str(found[counts.argmax()])
+        parts.append({"start_bar": start, "end_bar": end, "name": name, "tier": TIER.get(name, name)})
+    return parts
+
+
+def joined(sections):
+    """Neighbouring parts with one name as one section."""
+    whole = []
+    for section in sections:
+        if whole and whole[-1]["name"] == section["name"]:
+            whole[-1]["end_bar"] = section["end_bar"]
+        else:
+            whole.append(dict(section))
+    return whole
+
+
 class HypeModel:
-    def __init__(self, classifier, pca, cut):
+    def __init__(self, classifier, pca, cut, starts=None, starts_cut=1.0):
         self.classifier, self.pca, self.cut = classifier, pca, float(cut)
+        self.starts, self.starts_cut = starts, float(starts_cut)
 
     def save(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("wb") as handle:
-            pickle.dump({"model": self.classifier, "pca": self.pca, "cut": self.cut}, handle)
+            pickle.dump({"model": self.classifier, "pca": self.pca, "cut": self.cut, "starts": self.starts,
+                         "starts_cut": self.starts_cut}, handle)
 
     @classmethod
     def load(cls, path: Path):
         with Path(path).open("rb") as handle:
             stored = pickle.load(handle)
-        return cls(stored["model"], stored["pca"], stored["cut"])
+        return cls(stored["model"], stored["pca"], stored["cut"], stored.get("starts"), stored.get("starts_cut", 1.0))
 
-    def chances(self, found):
-        """How likely each bar of an analysed song (sections.song_bars plus "structure") is hype."""
+    def _rows(self, found):
         count = len(found["bars"])
         structure = found.get("structure")
         structure = np.zeros((count, 22)) if structure is None else structure
-        rows = bar_features(found["bars"], found["measures"], found["shape"], found["targets"], structure, self.pca)
-        return self.classifier.predict_proba(rows)[:, 1]
+        return bar_features(found["bars"], found["measures"], found["shape"], found["targets"], structure, self.pca)
+
+    def chances(self, found):
+        """How likely each bar of an analysed song (sections.song_bars plus "structure") is hype."""
+        return self.classifier.predict_proba(self._rows(found))[:, 1]
+
+    def section_starts(self, found):
+        """Bars a mapper would bookmark as section starts ([] without the starts model)."""
+        if self.starts is None:
+            return []
+        return pick_starts(self.starts.predict_proba(self._rows(found))[:, 1], self.starts_cut)
 
     def marks(self, found):
         """Which bars are hype, as a mapper would mark them."""
         return smooth_marks(self.chances(found) >= self.cut)
 
     def sections(self, found, sections):
-        """The analyzer's sections with peaks decided by the marks and rising parts before a peak as builds."""
-        return rising_builds(name_with_marks(sections, self.marks(found)), found["shape"])
+        """The analyzer's sections cut where the starts model places section starts, with peaks decided by the
+        marks and rising parts before a peak as builds."""
+        if self.starts is not None:
+            sections = resegment(sections, self.section_starts(found))
+        return joined(rising_builds(name_with_marks(sections, self.marks(found)), found["shape"]))
 
 
 # ---- training data: ranked osu! maps ----
@@ -178,6 +236,29 @@ def parse_osu(text):
             if len(fields) >= 4:
                 hits.append(float(fields[2]) / 1000)
     return info, sorted(timing), np.array(sorted(hits))
+
+
+def bookmarks(path):
+    """Every editor bookmark (seconds) of the difficulties in one .osz: where its mappers saw sections start."""
+    found = set()
+    archive = zipfile.ZipFile(path)
+    for name in archive.namelist():
+        if name.endswith(".osu"):
+            for line in archive.read(name).decode("utf-8", "replace").splitlines():
+                if line.startswith("Bookmarks:"):
+                    found |= {float(value) / 1000 for value in line.split(":", 1)[1].split(",") if value.strip()}
+    return sorted(found)
+
+
+def bookmark_bars(marks, bounds):
+    """Which bars start within 0.4 of a bar of a bookmark."""
+    bounds = np.asarray(bounds, float)
+    marked = np.zeros(len(bounds), bool)
+    for mark in marks:
+        bar = int(np.argmin(np.abs(bounds[:, 0] - mark)))
+        if abs(bounds[bar, 0] - mark) < 0.4 * (bounds[bar, 1] - bounds[bar, 0]):
+            marked[bar] = True
+    return marked
 
 
 def kiai_at(timing, seconds):
@@ -285,7 +366,8 @@ def extract(sets: Path, audio_folder: Path, out: Path, snapshot=Path("data/mert/
                 measures=bar_vectors(frame_seconds, values, bounds), shape=model.shape(bars, loudness),
                 targets=model.targets(bars, loudness, 14.0, found["bpm"]),
                 structure=structure_bars(heard, bounds) if heard is not None else np.zeros((len(bars), 22)),
-                confident=heard is not None and confident(heard), kiai=kiai)
+                confident=heard is not None and confident(heard), kiai=kiai,
+                bookmarks=bookmark_bars(bookmarks(path), bounds))
             log(f"ok {path.stem} {found['title'][:50]}: {len(bars)} bars, kiai on {np.mean(kiai > 0.5):.0%}")
         except Exception as error:      # one bad archive must not stop the run
             if "out of memory" in str(error).lower():
@@ -294,39 +376,52 @@ def extract(sets: Path, audio_folder: Path, out: Path, snapshot=Path("data/mert/
             log(f"error {path.stem} {error}")
 
 
-def load_songs(folder: Path):
-    """Extracted songs whose mappers marked between 5% and 80% of the bars (the rest say little)."""
+def load_songs(folder: Path, sets: Path | None = None):
+    """Extracted songs. One measured before bookmarks were kept reads them from its .osz in sets."""
     songs = []
     for path in sorted(Path(folder).glob("*.npz")):
         with np.load(path) as stored:
             song = {key: stored[key] for key in stored.files}
-        if 0.05 <= np.mean(song["kiai"] > 0.5) <= 0.8:
-            songs.append(song)
+        if "bookmarks" not in song and sets is not None and (Path(sets) / f"{path.stem}.osz").is_file():
+            song["bookmarks"] = bookmark_bars(bookmarks(Path(sets) / f"{path.stem}.osz"), song["bounds"])
+        songs.append(song)
     return songs
 
 
-def train(songs, log=print):
-    """A HypeModel from extracted songs; its cut-off is the one that best reproduces held-out songs' marks."""
-    from sklearn.decomposition import PCA
-    from sklearn.ensemble import HistGradientBoostingClassifier
-    from sklearn.metrics import roc_auc_score
-    pca = PCA(16, random_state=0).fit(np.vstack([song["bars"].astype(np.float32) - song["bars"].astype(np.float32).mean(0)
-                                                 for song in songs])[::4])
-    rows = [bar_features(song["bars"], song["measures"], song["shape"], song["targets"], song["structure"], pca)
-            for song in songs]
-    marks = [song["kiai"][:len(row)] > 0.5 for song, row in zip(songs, rows)]
-
-    def fit(chosen):
-        return HistGradientBoostingClassifier(
-            max_iter=300, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=40, l2_regularization=1.0,
-            random_state=0).fit(np.vstack([rows[n] for n in chosen]), np.concatenate([marks[n] for n in chosen]))
-    folds = np.arange(len(songs)) % 5
-    likely = [None] * len(songs)
+def _held_out(rows, truth, fit):
+    """Each song's bar chances from a model that never saw it (five folds by song)."""
+    folds = np.arange(len(rows)) % 5
+    likely = [None] * len(rows)
     for fold in range(5):
         model = fit(np.flatnonzero(folds != fold))
         for number in np.flatnonzero(folds == fold):
             likely[number] = model.predict_proba(rows[number])[:, 1]
-    log(f"{len(songs)} songs; held-out bar AUC {roc_auc_score(np.concatenate(marks), np.concatenate(likely)):.3f}")
+    return likely
+
+
+def train(songs, log=print):
+    """A HypeModel from extracted songs. Hype is learned from songs whose mappers marked 5% to 80% of the bars
+    (the rest say little), section starts from songs with at least 4 bookmarked bars; the cut-offs are chosen
+    on held-out songs."""
+    from sklearn.decomposition import PCA
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.metrics import roc_auc_score
+    hyped = [song for song in songs if 0.05 <= np.mean(song["kiai"] > 0.5) <= 0.8]
+    pca = PCA(16, random_state=0).fit(np.vstack([song["bars"].astype(np.float32) - song["bars"].astype(np.float32).mean(0)
+                                                 for song in hyped])[::4])
+
+    def features(song):
+        return bar_features(song["bars"], song["measures"], song["shape"], song["targets"], song["structure"], pca)
+
+    def fitter(rows, truth):
+        return lambda chosen: HistGradientBoostingClassifier(
+            max_iter=300, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=40, l2_regularization=1.0,
+            random_state=0).fit(np.vstack([rows[n] for n in chosen]), np.concatenate([truth[n] for n in chosen]))
+    rows = [features(song) for song in hyped]
+    marks = [song["kiai"][:len(row)] > 0.5 for song, row in zip(hyped, rows)]
+    fit = fitter(rows, marks)
+    likely = _held_out(rows, marks, fit)
+    log(f"hype: {len(hyped)} songs; held-out bar AUC {roc_auc_score(np.concatenate(marks), np.concatenate(likely)):.3f}")
     best = (-1.0, CUTS[0])
     for cut in CUTS:
         hit = false = missed = 0
@@ -336,8 +431,30 @@ def train(songs, log=print):
             false += (guess & ~truth).sum()
             missed += (~guess & truth).sum()
         best = max(best, (2 * hit / max(1, 2 * hit + false + missed), cut))
-    log(f"cut-off {best[1]:.2f}: held-out marked-bar F1 {best[0]:.3f}")
-    return HypeModel(fit(np.arange(len(songs))), pca, best[1])
+    log(f"hype cut-off {best[1]:.2f}: held-out marked-bar F1 {best[0]:.3f}")
+    model = HypeModel(fit(np.arange(len(hyped))), pca, best[1])
+    marked = [song for song in songs if "bookmarks" in song and 4 <= song["bookmarks"].sum() <= len(song["bookmarks"]) / 3]
+    if len(marked) < 20:
+        log(f"section starts: only {len(marked)} songs with bookmarks, not learned")
+        return model
+    rows = [features(song) for song in marked]
+    starts = [np.asarray(song["bookmarks"][:len(row)], bool) for song, row in zip(marked, rows)]
+    fit = fitter(rows, starts)
+    likely = _held_out(rows, starts, fit)
+    best = None                          # the cut-off that picks as many starts as the mappers bookmarked
+    for cut in CUTS:
+        hit = picked = wanted = 0
+        for chance, truth in zip(likely, starts):
+            guess, real = pick_starts(chance, cut), np.flatnonzero(truth[1:]) + 1
+            hit += sum(any(abs(bar - other) <= 1 for other in guess) for bar in real)
+            picked += len(guess)
+            wanted += len(real)
+        if best is None or abs(picked / wanted - 1) < abs(best[0] - 1):
+            best = (picked / wanted, cut, hit / wanted)
+    log(f"section starts: {len(marked)} songs; cut-off {best[1]:.2f} finds {best[2]:.0%} of held-out bookmarks "
+        f"within a bar, picking {best[0]:.2f} starts per bookmark")
+    model.starts, model.starts_cut = fit(np.arange(len(marked))), float(best[1])
+    return model
 
 
 def main():
@@ -350,28 +467,35 @@ def main():
     features.add_argument("--ffmpeg", default="ffmpeg")
     training = commands.add_parser("train", help="train the model on measured maps")
     training.add_argument("features", type=Path)
+    training.add_argument("--sets", type=Path, help="the .osz folder, for bookmarks of songs measured without them")
     training.add_argument("--out", type=Path, default=Path("data/hype-model.pkl"))
     training.add_argument("--labels", type=Path, help="also report agreement with your labels in this folder")
     args = parser.parse_args()
     if args.command == "features":
         extract(args.sets, args.audio, args.out, ffmpeg=args.ffmpeg, log=lambda text: print(text, flush=True))
         return
-    songs = load_songs(args.features)
+    songs = load_songs(args.features, args.sets)
     if len(songs) < 20:
         sys.exit(f"only {len(songs)} usable songs in {args.features}")
     model = train(songs)
     if args.labels:
         from .intensity import IntensityModel
         from .section_labels import agreement, analyzer_sections, labelled_songs
-        before, after = [], []
+        before, after, found_before, found_after, wanted = [], [], [], [], []
         for title, found, labels in labelled_songs(args.labels, IntensityModel.load(Path("data/intensity-model.npz")),
                                                    Path("data/mert/MERT-v1-95M")):
             sections = analyzer_sections(found)
+            renamed = model.sections(found, sections)
             before.append(agreement(sections, labels))
-            after.append(agreement(model.sections(found, sections), labels))
-            print(f"  {title[:40]:40} analyzer {before[-1]:.0%}, with hype marks {after[-1]:.0%}")
+            after.append(agreement(renamed, labels))
+            yours = [bar for bar in range(1, len(labels)) if labels[bar] != labels[bar - 1] and labels[bar] is not None]
+            for parts, tally in ((sections, found_before), (renamed, found_after)):
+                tally.append(sum(any(abs(bar - part["start_bar"]) <= 1 for part in parts[1:]) for bar in yours))
+            wanted.append(len(yours))
+            print(f"  {title[:40]:40} analyzer {before[-1]:.0%}, with the osu! models {after[-1]:.0%}")
         if before:
-            print(f"your {len(before)} songs: analyzer {np.mean(before):.1%}, with hype marks {np.mean(after):.1%}")
+            print(f"your {len(before)} songs: analyzer {np.mean(before):.1%}, with the osu! models {np.mean(after):.1%}; "
+                  f"your section starts found {sum(found_before)} then {sum(found_after)} of {sum(wanted)}")
     model.save(args.out)
     print(f"wrote {args.out}")
 

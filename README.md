@@ -129,9 +129,13 @@ ranked osu! maps where mappers turn kiai time on, the passages a song peaks
 in. A part that is mostly marked becomes a peak, a peak with hardly any marks
 becomes high, and a part splits where the marks start or end inside it. A
 low, mid or high part of 3 to 18 bars that gets busier into a peak becomes a
-build. On six hand-labelled songs this names 63% of bars as the labels do,
-against 54% without it. The analyzer uses `composer/data/hype-model.pkl`
-when the file exists. To build it, put `.osz` files of ranked maps in a
+build. A second model learns where sections start from the editor bookmarks
+mappers leave, and cuts the song there before the parts are named;
+neighbouring parts that end up with one name are joined. On six hand-labelled
+songs the two name 64% of bars as the labels do, against 54% without them.
+They find 36 of the 58 labelled section starts within a bar and add 15 that
+are not labelled; the hype model alone found as many and added 27. The analyzer uses `composer/data/hype-model.pkl` when the file
+exists. To build it, put `.osz` files of ranked maps in a
 folder and run these from the composer folder.
 
 ```powershell
@@ -139,12 +143,13 @@ folder and run these from the composer folder.
 ```
 
 ```powershell
-..\venv\Scripts\python.exe -m astrodx.compose.hype train data/osu/features --labels labels/sections
+..\venv\Scripts\python.exe -m astrodx.compose.hype train data/osu/features --sets data/osu/corpus --labels labels/sections
 ```
 
 The first command measures each map set once (maps with no kiai, an odd
 meter or a tempo outside 100 to 300 BPM are skipped). The second trains the
-model and, with --labels, reports agreement with your labelled songs.
+models and, with --labels, reports agreement with your labelled songs.
+--sets is only needed for maps measured before bookmarks were kept.
 
 ```powershell
 ..\venv\Scripts\python.exe -m astrodx.compose.sections "song.mp3" "other.mp3@174" --json reports/sections/sections.json --out reports/sections/sections.html
