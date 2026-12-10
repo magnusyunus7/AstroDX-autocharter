@@ -52,6 +52,8 @@ button:hover { border-color: var(--text-secondary); }
 .help { color: var(--text-secondary); font-size: 12px; margin: 4px 0 6px; max-width: 90ch; }
 .tables { display: flex; gap: 32px; flex-wrap: wrap; align-items: flex-start; }
 .tables h3 { font-size: 13px; margin: 10px 0 0; }
+.mine tr.picked td { background: var(--area); }
+.yours-part { cursor: pointer; }
 .make { margin-top: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .make input { font: inherit; font-size: 12px; width: 5ch; background: var(--surface-1); color: var(--text-primary);
   border: 1px solid var(--grid); border-radius: 4px; padding: 2px 6px; }
@@ -123,12 +125,17 @@ for (const [index, song] of DATA.entries()) {
   add("text", {x: PAD.l - 6, y: rowAnalyzer + RIBBON / 2 + 4, "text-anchor": "end"}).textContent = "Analyzer";
   add("text", {x: PAD.l - 6, y: rowYours + RIBBON / 2 + 4, "text-anchor": "end"}).textContent = "Yours";
 
-  function ribbon(group, sections, row) {
+  function ribbon(group, sections, row, pick = null, picked = null) {
     group.replaceChildren();
     sections.forEach((sec, n) => {
       const last = sections[n + 1] ? sections[n + 1].start_bar : bars.length;
       const x0 = x(bars[sec.start_bar].start) + 1, x1 = x(bars[last - 1].end) - 1, tier = tierOf(sec.name);
-      add("rect", {x: x0, y: row, width: Math.max(1, x1 - x0), height: RIBBON, rx: 4, fill: tierColor(tier)}, group);
+      const rect = add("rect", {x: x0, y: row, width: Math.max(1, x1 - x0), height: RIBBON, rx: 4, fill: tierColor(tier)}, group);
+      if (pick) {
+        rect.setAttribute("class", "yours-part");
+        rect.addEventListener("click", ev => { ev.stopPropagation(); pick(sec.start_bar); });
+      }
+      if (sec.start_bar === picked) { rect.setAttribute("stroke", "var(--focus)"); rect.setAttribute("stroke-width", 3); }
       if (x1 - x0 > 34) {
         const label = add("text", {x: (x0 + x1) / 2, y: row + RIBBON / 2 + 4, "text-anchor": "middle", class: "ribbon-label"}, group);
         label.style.fill = textOn(tier);
@@ -147,12 +154,16 @@ for (const [index, song] of DATA.entries()) {
 
   // your labels
   let labels = {sections: [], fake_quiet: []};
+  let picked = null;                                     // start bar of the part of yours the keys act on
   const history = [];
   const panel = document.createElement("div");
   panel.className = "panel";
   panel.innerHTML = `<div class="help">Play the song and press a key when a section starts (it snaps to the nearest bar),
     or click the timeline first. A key at a bar that already starts one of your sections renames it.
-    <b>Space</b> plays or pauses, <b>←/→</b> skip one bar, <b>Ctrl+Z</b> undoes.</div>
+    <b>Space</b> plays or pauses, <b>←/→</b> skip one bar, <b>Ctrl+Z</b> undoes.<br>
+    To fix sections fast, click a part in the <b>Yours</b> ribbon: it plays from its start, and now the name keys
+    rename it, <b>Shift+←/→</b> move its start one bar, <b>Delete</b> joins it to the part before,
+    <b>Tab</b> / <b>Shift+Tab</b> go to the next or previous part and <b>Esc</b> lets go of it.</div>
     <div class="keys"></div>
     <div><button class="copy">Start from the analyzer's sections</button> <button class="clear">Clear mine</button>
     <span class="status"></span></div>
@@ -173,10 +184,40 @@ for (const [index, song] of DATA.entries()) {
     return ` · analyzer agrees on ${Math.round(100 * same / bars.length)}% of bars`;
   }
   let saveTimer = null;
+  function draw() {
+    if (!labels.sections.some(s => s.start_bar === picked)) picked = null;
+    ribbon(yoursGroup, labels.sections, rowYours, pick, picked);
+    renderTables();
+  }
+  function pick(bar, play = true) {
+    picked = bar;
+    draw();
+    if (bar !== null && play) { audio.currentTime = bars[bar].start; audio.play(); }
+    activate();
+    if (bar !== null) card.classList.add("labelling");
+  }
+  function pickNext(step) {
+    if (!labels.sections.length) return;
+    const at = labels.sections.findIndex(s => s.start_bar === picked);
+    const from = at < 0 ? labels.sections.findLastIndex(s => bars[s.start_bar].start <= audio.currentTime + 0.01) : at;
+    const next = Math.min(labels.sections.length - 1, Math.max(0, at < 0 && step > 0 ? Math.max(0, from) : from + step));
+    pick(labels.sections[next].start_bar);
+  }
+  function movePicked(step) {
+    const sec = labels.sections.find(s => s.start_bar === picked), next = picked + step;
+    if (!sec || next < 0 || next >= bars.length || labels.sections.some(s => s.start_bar === next)) return;
+    remember(); sec.start_bar = next; picked = next; changed();
+  }
+  function removePicked() {
+    const at = labels.sections.findIndex(s => s.start_bar === picked);
+    if (at < 0) return;
+    remember(); labels.sections.splice(at, 1);
+    picked = labels.sections.length ? labels.sections[Math.min(at, labels.sections.length - 1)].start_bar : null;
+    changed();
+  }
   function changed(record = true) {
     labels.sections.sort((a, b) => a.start_bar - b.start_bar);
-    ribbon(yoursGroup, labels.sections, rowYours);
-    renderTables();
+    draw();
     if (!record) return;
     status.textContent = "saving…";
     clearTimeout(saveTimer);
@@ -185,6 +226,8 @@ for (const [index, song] of DATA.entries()) {
   function remember() { history.push(JSON.stringify(labels)); if (history.length > 200) history.shift(); }
   function mark(name) {
     remember();
+    const chosen = labels.sections.find(s => s.start_bar === picked);
+    if (chosen) { chosen.name = name; changed(); return; }
     const bar = nearestStart(audio.currentTime);
     const same = labels.sections.find(s => s.start_bar === bar);
     if (same) same.name = name; else labels.sections.push({start_bar: bar, name});
@@ -202,11 +245,12 @@ for (const [index, song] of DATA.entries()) {
     body.replaceChildren();
     labels.sections.forEach((sec, n) => {
       const row = document.createElement("tr");
+      row.classList.toggle("picked", sec.start_bar === picked);
       row.innerHTML = `<td><button class="go"></button></td><td>${sec.start_bar}</td>
         <td><button class="back" title="one bar earlier">◀</button> <button class="on" title="one bar later">▶</button></td>
         <td><select></select></td><td><button class="del" title="remove">✕</button></td>`;
       row.querySelector(".go").textContent = fmt(bars[sec.start_bar].start);
-      row.querySelector(".go").addEventListener("click", () => { audio.currentTime = bars[sec.start_bar].start; audio.play(); activate(); });
+      row.querySelector(".go").addEventListener("click", () => pick(sec.start_bar));
       const select = row.querySelector("select");
       for (const name of NAMES) select.add(new Option(name, name, false, name === sec.name));
       select.addEventListener("change", () => { remember(); sec.name = select.value; changed(); });
@@ -244,13 +288,13 @@ for (const [index, song] of DATA.entries()) {
     if (active !== card) { document.querySelectorAll(".song.active").forEach(c => c.classList.remove("active")); }
     active = card;
     card.classList.add("active");
-    card.handlers = {mark, undo, audio, step: n => { audio.currentTime = bars[Math.min(bars.length - 1, Math.max(0, barAt(audio.currentTime) + n))].start; }};
+    card.handlers = {mark, undo, audio, pickNext, movePicked, removePicked, letGo: () => pick(null, false), hasPick: () => picked !== null, step: n => { audio.currentTime = bars[Math.min(bars.length - 1, Math.max(0, barAt(audio.currentTime) + n))].start; }};
   }
   card.querySelector(".label-toggle").addEventListener("click", () => { card.classList.toggle("labelling"); activate(); });
   card.addEventListener("pointerdown", activate);
   audio.addEventListener("play", activate);
 
-  svg.addEventListener("click", ev => { audio.currentTime = seconds(ev); audio.play(); activate(); });
+  svg.addEventListener("click", ev => { picked = null; draw(); audio.currentTime = seconds(ev); audio.play(); activate(); });
   svg.addEventListener("mousemove", ev => {
     const s = seconds(ev), bar = barAt(s);
     const sec = song.sections.find(q => s >= q.start && s < q.end);
@@ -351,6 +395,15 @@ document.addEventListener("keydown", ev => {
   const h = active.handlers;
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") { h.undo(); ev.preventDefault(); return; }
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (active.classList.contains("labelling")) {
+    if (ev.key === "Tab") { h.pickNext(ev.shiftKey ? -1 : 1); ev.preventDefault(); return; }
+    if (h.hasPick()) {
+      if (ev.shiftKey && ev.key === "ArrowLeft") { h.movePicked(-1); ev.preventDefault(); return; }
+      if (ev.shiftKey && ev.key === "ArrowRight") { h.movePicked(1); ev.preventDefault(); return; }
+      if (ev.key === "Delete" || ev.key === "Backspace") { h.removePicked(); ev.preventDefault(); return; }
+      if (ev.key === "Escape") { h.letGo(); ev.preventDefault(); return; }
+    }
+  }
   if (ev.key >= "1" && ev.key <= "8" && active.classList.contains("labelling")) { h.mark(NAMES[Number(ev.key) - 1]); ev.preventDefault(); }
   else if (ev.key === " ") { h.audio.paused ? h.audio.play() : h.audio.pause(); ev.preventDefault(); }
   else if (ev.key === "ArrowLeft") { h.step(-1); ev.preventDefault(); }

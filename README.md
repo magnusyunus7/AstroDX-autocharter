@@ -164,6 +164,13 @@ mark your own sections. They save in `composer/labels/sections`, and a song
 you have labelled uses your sections from then on (`sections.chosen_sections`);
 the analyzer covers the rest.
 
+The quickest way to label a song is to press **Start from the analyzer's
+sections** and fix what is wrong. Click a part in the **Yours** ribbon: it
+plays from its start, the name keys 1 to 8 rename it, Shift+Left/Right move
+its start one bar, Delete joins it to the part before, Tab and Shift+Tab go
+to the next or previous part, and Esc lets go of it. With no part picked, a
+name key starts a section at the bar being played.
+
 **Learn from my labels** at the top of the page (or
 `python -m astrodx.compose.section_labels`) learns how you rename the
 analyzer's parts: from the name the rules gave each bar and the hype model's
