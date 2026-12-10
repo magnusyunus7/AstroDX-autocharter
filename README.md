@@ -134,8 +134,15 @@ mappers leave, and cuts the song there before the parts are named;
 neighbouring parts that end up with one name are joined. On six hand-labelled
 songs the two name 64% of bars as the labels do, against 54% without them.
 They find 36 of the 58 labelled section starts within a bar and add 15 that
-are not labelled; the hype model alone found as many and added 27. The analyzer uses `composer/data/hype-model.pkl` when the file
-exists. To build it, put `.osz` files of ranked maps in a
+are not labelled; the hype model alone found as many and added 27.
+
+Treat the analyzer's sections as a first draft. About two bars in three get
+the name you would give them, and four in five get a chart density within one
+tier of yours. Where to draw the line between low, mid, high and peak changes
+from song to song, and no model tried here learned it. Fix the draft on the
+page (below) before generating a chart you care about.
+
+The analyzer uses `composer/data/hype-model.pkl` when the file exists. To build it, put `.osz` files of ranked maps in a
 folder and run these from the composer folder.
 
 ```powershell
