@@ -56,7 +56,8 @@ button:hover { border-color: var(--text-secondary); }
 .make input { font: inherit; font-size: 12px; width: 5ch; background: var(--surface-1); color: var(--text-primary);
   border: 1px solid var(--grid); border-radius: 4px; padding: 2px 6px; }
 .make button:disabled { cursor: default; opacity: .6; }
-.make .result { color: var(--text-secondary); overflow-wrap: anywhere; }
+.make .result { color: var(--text-secondary); overflow-wrap: anywhere; white-space: pre-line; }
+#learn { margin: 0 0 20px; align-items: flex-start; }
 </style>
 </head>
 <body>
@@ -66,6 +67,8 @@ button:hover { border-color: var(--text-secondary); }
 <b>Analyzer</b> splits the song into sections on its phrase lines, coloured by intensity (build and intro/outro are
 coloured like high and mid). Press <b>Label</b> on a song to mark your own sections in the <b>Yours</b> ribbon; they save as you go.
 <b>Generate chart</b> charts the song by your sections, or by the analyzer's when you have none.</p>
+<div class="make" id="learn" hidden><button>Learn from my labels</button>
+<span class="result" role="status">Retrains the analyzer's naming on the songs you have labelled. It is used only when it agrees with you more than the rules do.</span></div>
 <div id="songs"></div>
 <div class="tooltip" id="tip"></div>
 </div>
@@ -317,6 +320,30 @@ for (const [index, song] of DATA.entries()) {
   card.appendChild(table);
   document.getElementById("songs").appendChild(card);
   load();
+}
+
+if (SERVED) {
+  const box = document.getElementById("learn"), go = box.querySelector("button"), result = box.querySelector(".result");
+  box.hidden = false;
+  const show = job => {
+    go.disabled = job.state === "running";
+    if (job.state === "running") result.textContent = "learning… this takes a few minutes";
+    else if (job.state !== "none") result.textContent = (job.state === "failed" ? "failed: " : "") + job.lines.slice(-10).join("\n")
+      + (job.state === "done" ? "\nAnalyse a song again to see new names." : "");
+  };
+  const poll = async () => {
+    try {
+      const job = await (await fetch("learn")).json();
+      show(job);
+      if (job.state === "running") setTimeout(poll, 3000);
+    } catch (error) { result.textContent = `lost the server (${error})`; go.disabled = false; }
+  };
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    const response = await fetch("learn", {method: "POST"});
+    if (response.ok) poll(); else { result.textContent = `not started: ${await response.text()}`; go.disabled = false; }
+  });
+  poll();
 }
 
 document.addEventListener("keydown", ev => {

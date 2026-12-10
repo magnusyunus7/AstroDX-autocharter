@@ -447,7 +447,8 @@ def song_bars(audio: Path, model: IntensityModel, snapshot: Path, bpm, first, *,
 def analyse(audio: Path, model: IntensityModel, snapshot: Path, *, level=14.0, bpm=None, first=None,
             ffmpeg="ffmpeg", device=None, arrangement=None, stems_cache=Path("data/stems"), labeller=None,
             hype=None):
-    """hype: a hype.HypeModel; its marks decide which parts are peaks and name the builds into them."""
+    """hype: a hype.HypeModel; its marks decide which parts are peaks and name the builds into them.
+    labeller: a section_labels.SectionLabeller; it renames those parts as your labelled songs suggest."""
     estimated = bpm is None
     given_first = first
     if bpm is None or first is None:
@@ -466,10 +467,11 @@ def analyse(audio: Path, model: IntensityModel, snapshot: Path, *, level=14.0, b
         sections, quiet_bars = find_sections_structured(measures, structure)
     else:
         sections, quiet_bars = find_sections(bars, measures, targets, stems)
-    if labeller is not None and stems is not None:
-        sections = labeller.sections({**found, "structure": structure})
     if hype is not None:
-        sections = hype.sections({**found, "structure": structure}, sections)
+        heard = {**found, "structure": structure}
+        sections = hype.sections(heard, sections)
+        if labeller is not None:
+            sections = labeller.sections(sections, hype.chances(heard))
     for section in sections:
         section["start"] = round(bounds[section["start_bar"]][0], 3)
         section["end"] = round(bounds[section["end_bar"] - 1][1], 3)
@@ -638,6 +640,25 @@ def generate_chart(stored, level, folder=GENERATED, run=None):
             "seconds": report.get("audio_duration_seconds")}
 
 
+def learn_from_labels(labels=LABELS, run=None):
+    """Retrain the corrections from your labels (python -m astrodx.compose.section_labels); returns
+    {"ok", "lines"}: what it printed about each song and whether the corrections are now used."""
+    import os
+    import subprocess
+    import sys
+    environment = dict(os.environ)
+    for key, default in (("HF_HOME", Path("data/mert/.hf")), ("TORCH_HOME", Path("data/demucs"))):
+        if key not in environment and default.is_dir():
+            environment[key] = str(default)
+    done = (run or subprocess.run)([sys.executable, "-X", "utf8", "-m", "astrodx.compose.section_labels",
+                                    "--labels", str(labels)], capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", env=environment)
+    if done.returncode != 0:
+        lines = [line for line in (done.stderr or "").splitlines() if line.strip()]
+        return {"ok": False, "lines": lines[-1:] or [f"training exited with {done.returncode}"]}
+    return {"ok": True, "lines": [line for line in (done.stdout or "").splitlines() if line.strip()]}
+
+
 def _audio_path(song):
     from urllib.parse import urlparse
     from urllib.request import url2pathname
@@ -657,6 +678,15 @@ def serve(songs, level, port, labels=LABELS):
     starts = [[bar["start"] for bar in song["bars"]] for song in songs]
     jobs, busy = {}, threading.Lock()          # one chart at a time: {song number: status}
 
+    def learn():
+        with busy:
+            jobs["learn"] = {"state": "running"}
+            try:
+                result = learn_from_labels(labels)
+            except OSError as error:
+                result = {"ok": False, "lines": [str(error)]}
+            jobs["learn"] = {"state": "done" if result.pop("ok") else "failed", **result}
+
     def work(number, stored, wanted):
         with busy:
             jobs[number] = {"state": "running", "level": wanted}
@@ -673,6 +703,9 @@ def serve(songs, level, port, labels=LABELS):
         def do_GET(self):
             if self.path in ("/", "/index.html", "/sections.html"):
                 self._send(200, "text/html; charset=utf-8", body)
+                return
+            if self.path == "/learn":
+                self._send(200, "application/json", json.dumps(jobs.get("learn", {"state": "none"})).encode("utf-8"))
                 return
             job = re.fullmatch(r"/generate/(\d+)", self.path)
             if job:
@@ -716,6 +749,14 @@ def serve(songs, level, port, labels=LABELS):
             self.wfile.write(data)
 
         def do_POST(self):
+            if self.path == "/learn":
+                if busy.locked():
+                    self._send(409, "text/plain", b"busy with another job")
+                    return
+                jobs["learn"] = {"state": "running"}
+                threading.Thread(target=learn, daemon=True).start()
+                self._send(200, "application/json", b"{}")
+                return
             label = re.fullmatch(r"/(labels|generate)/(\d+)", self.path)
             if not label or int(label[2]) >= len(titles):
                 self._send(404, "text/plain", b"not found")
@@ -740,7 +781,7 @@ def serve(songs, level, port, labels=LABELS):
                 return
             if label[1] == "generate":
                 if busy.locked():
-                    self._send(409, "text/plain", b"another chart is being generated")
+                    self._send(409, "text/plain", b"busy with another job")
                     return
                 jobs[number] = {"state": "running", "level": wanted}
                 threading.Thread(target=work, args=(number, stored, wanted), daemon=True).start()
@@ -780,7 +821,7 @@ def main():
     parser.add_argument("--arrangement", type=Path, default=Path("data/arrangement-model.npz"),
                         help="stem correction to the density model, used when the file exists")
     parser.add_argument("--section-model", type=Path, default=Path("data/section-model.pkl"),
-                        help="section naming learned from your labels, used when the file exists")
+                        help="corrections to the naming learned from your labels, used when the file exists")
     parser.add_argument("--hype-model", type=Path, default=Path("data/hype-model.pkl"),
                         help="hype passages learned from osu! maps (astrodx.compose.hype), used when the file exists")
     parser.add_argument("--snapshot", type=Path, default=Path("data/mert/MERT-v1-95M"))

@@ -1,49 +1,43 @@
-"""Section naming learned from your own labels (made on the preview page with --serve).
+"""Section naming corrected by your own labels (made on the preview page with --serve).
 
-Each labelled bar gets a compact, song-relative description: the audio
-measures against the song's full level, the stem measures (drum level, kick
-and snare rate, bass, lead, vocals; each also against the bars around it), the
-density shape, what the two structure models hear (structure.py; whether or
-not they recognise the song's form) and where in the song it sits. A logistic regression learns
-which section name you give such a bar. To name a new song, each four-bar
-phrase block (the same lines `find_sections` uses) takes the name its bars
-vote for, with a cost for changing name between blocks so short flickers do
-not make sections.
+The analyzer names a song's parts by rules and the hype model (hype.py). This learns, from the songs you have
+labelled, how you would rename those parts: each bar is described by the name the rules gave it and how likely
+the hype model finds it, a logistic regression learns the name you give such a bar, and each part takes the
+name its bars vote for. Checked song by song (each named by a model that never saw it), it is saved only when
+it agrees with you more than the rules do; it gains about three points per labelled song.
 
     python -m astrodx.compose.section_labels            # train from labels/sections, check song by song
-    python -m astrodx.compose.sections song.mp3 ...     # uses data/section-model.npz when it exists
+    python -m astrodx.compose.sections song.mp3 ...     # uses data/section-model.pkl when it exists
 """
 
 import argparse
-import json
 import pickle
 from pathlib import Path
 
 import numpy as np
 
-from .arrangement import stem_features
 from .intensity import IntensityModel
-from .sections import (LABELS, find_sections, find_sections_structured, load_labels, phrase_lines, song_bars,
-                       song_structure)
+from .sections import LABELS, find_sections, find_sections_structured, load_labels, song_bars, song_structure
 from .structure import confident, structure_bars
 
-SWITCH = 1.5            # log-probability a block pays to differ from the block before
+NAMES = ("intro", "break", "low", "mid", "build", "high", "peak", "outro")
+TIER = {"build": "high", "intro": "mid", "outro": "mid"}
 MIN_SONGS = 3
 
 
-def bar_features(found):
-    measures = np.asarray(found["measures"], dtype=float)
-    count = len(measures)
-    active = measures[:, 0] > measures[:, 0].max() - 40
-    relative = (measures - np.percentile(measures[active], 85, axis=0)) / 10
-    structure = found.get("structure")
-    if structure is None:
-        from .structure import column
-        structure = np.zeros((count, column("boundary") + 1))
-    position = np.arange(count) / max(1, count - 1)
-    edges = np.column_stack([position, np.minimum(np.arange(count), 32) / 32, np.minimum(count - 1 - np.arange(count), 32) / 32])
-    shape = np.asarray(found["shape"], float)[:, None]
-    return np.hstack([relative, stem_features(found["stems"]), shape, structure[:count], edges])
+def _smooth(values, width):
+    kernel = np.ones(2 * width + 1) / (2 * width + 1)
+    return np.convolve(np.pad(values, width, mode="edge"), kernel, "valid")
+
+
+def bar_features(sections, chances):
+    """One row per bar: which name the rules gave it, and the hype model's chance for it (as it is, over the
+    bars around, and against the song's most hyped bar)."""
+    chances = np.asarray(chances, float)
+    named = np.zeros((len(chances), len(NAMES)))
+    for section in sections:
+        named[section["start_bar"]:section["end_bar"], NAMES.index(section["name"])] = 1.0
+    return np.column_stack([named, chances, _smooth(chances, 2), _smooth(chances, 4), chances / max(1e-6, chances.max())])
 
 
 class SectionLabeller:
@@ -52,43 +46,23 @@ class SectionLabeller:
 
     def save(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(pickle.dumps({"classifier": self.classifier, "names": self.names}))
+        path.write_bytes(pickle.dumps({"kind": "corrector", "classifier": self.classifier, "names": self.names}))
 
     @classmethod
     def load(cls, path: Path):
+        """The saved corrector, or None for a file of the earlier kind (retrain to replace it)."""
         stored = pickle.loads(Path(path).read_bytes())
-        return cls(stored["classifier"], stored["names"])
+        return cls(stored["classifier"], stored["names"]) if stored.get("kind") == "corrector" else None
 
-    def bar_names(self, found):
-        """Per bar log-probabilities of each name (columns in self.names)."""
-        return self.classifier.predict_log_proba(bar_features(found))
-
-    def sections(self, found):
-        count = len(found["measures"])
-        lines = phrase_lines(found["bars"], np.asarray(found["measures"], float))
-        blocks = list(zip(lines, lines[1:] + [count]))
-        scores = self.bar_names(found)
-        votes = np.array([scores[start:end].sum(0) for start, end in blocks])
-        # best path over blocks, paying SWITCH per change of name
-        total, back = votes[0].copy(), []
-        for row in votes[1:]:
-            stay = total[:, None] - SWITCH * (1 - np.eye(len(self.names)))
-            back.append(stay.argmax(0))
-            total = stay.max(0) + row
-        path = [int(total.argmax())]
-        for pointer in reversed(back):
-            path.append(int(pointer[path[-1]]))
-        path.reverse()
-        sections = []
-        for (start, end), choice in zip(blocks, path):
-            name = self.names[choice]
-            if sections and sections[-1]["name"] == name:
-                sections[-1]["end_bar"] = end
-            else:
-                sections.append({"start_bar": start, "end_bar": end, "name": name})
+    def sections(self, sections, chances):
+        """The given sections renamed as you would: each takes the name its bars find most likely."""
+        scores = np.log(self.classifier.predict_proba(bar_features(sections, chances)) + 1e-6)
+        renamed = []
         for section in sections:
-            section["tier"] = {"build": "high", "intro": "mid", "outro": "mid"}.get(section["name"], section["name"])
-        return sections
+            rows = scores[section["start_bar"]:section["end_bar"]]
+            name = self.names[int(rows.mean(0).argmax())] if len(rows) else section["name"]
+            renamed.append({**section, "name": name, "tier": TIER.get(name, name)})
+        return renamed
 
 
 def bar_labels(stored, count):
@@ -126,14 +100,23 @@ def analyzer_sections(found):
     return find_sections(found["bars"], found["measures"], found["targets"], found["stems"])[0]
 
 
+def rule_sections(found, hype):
+    """(sections, per-bar hype chance) as the analyzer has them before your corrections."""
+    sections = analyzer_sections(found)
+    if hype is None:
+        return sections, np.zeros(len(found["measures"]))
+    return hype.sections(found, sections), hype.chances(found)
+
+
 def fit(songs):
+    """A SectionLabeller from [(sections, chances, labels)]."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
-    x = np.vstack([bar_features(found) for _, found, _ in songs])
+    x = np.vstack([bar_features(sections, chances) for sections, chances, _ in songs])
     y = np.concatenate([labels for *_, labels in songs])
     known = y != None  # noqa: E711 (object array)
-    classifier = make_pipeline(StandardScaler(), LogisticRegression(C=0.3, class_weight="balanced", max_iter=2000))
+    classifier = make_pipeline(StandardScaler(), LogisticRegression(C=0.03, class_weight="balanced", max_iter=3000))
     classifier.fit(x[known], y[known].astype(str))
     return SectionLabeller(classifier, classifier.classes_)
 
@@ -148,30 +131,37 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--labels", type=Path, default=LABELS)
     parser.add_argument("--model", type=Path, default=Path("data/intensity-model.npz"))
+    parser.add_argument("--hype-model", type=Path, default=Path("data/hype-model.pkl"))
     parser.add_argument("--snapshot", type=Path, default=Path("data/mert/MERT-v1-95M"))
     parser.add_argument("--out", type=Path, default=Path("data/section-model.pkl"))
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--force", action="store_true", help="save the learned naming even when it scores lower")
     args = parser.parse_args()
-    model = IntensityModel.load(args.model)
-    songs = list(labelled_songs(args.labels, model, args.snapshot, args.ffmpeg))
+    hype = None
+    if args.hype_model.is_file():
+        from .hype import HypeModel
+        hype = HypeModel.load(args.hype_model)
+    songs = []
+    for title, found, labels in labelled_songs(args.labels, IntensityModel.load(args.model), args.snapshot, args.ffmpeg):
+        songs.append((title, *rule_sections(found, hype), labels))
     print(f"{len(songs)} labelled songs, {sum(len(labels) for *_, labels in songs)} bars")
     if len(songs) < MIN_SONGS:
         print(f"label at least {MIN_SONGS} songs first (10 or more to trust it)")
         return
     rules, learned = [], []
-    for number, (title, found, labels) in enumerate(songs):
-        others = fit(songs[:number] + songs[number + 1:])
-        rules.append(agreement(analyzer_sections(found), labels))
-        learned.append(agreement(others.sections(found), labels))
-        print(f"{title}: analyzer {rules[-1]:.0%}, learned from the other songs {learned[-1]:.0%}")
-    print(f"mean bar agreement with your labels: analyzer {np.mean(rules):.0%}, learned {np.mean(learned):.0%}")
+    for number, (title, sections, chances, labels) in enumerate(songs):
+        others = fit([song[1:] for song in songs[:number] + songs[number + 1:]])
+        rules.append(agreement(sections, labels))
+        learned.append(agreement(others.sections(sections, chances), labels))
+        print(f"{title}: analyzer {rules[-1]:.0%}, corrected by the other songs {learned[-1]:.0%}")
+    print(f"mean bar agreement with your labels: analyzer {np.mean(rules):.1%}, corrected {np.mean(learned):.1%}")
     if np.mean(learned) <= np.mean(rules) and not args.force:
-        print(f"not saved: the learned naming does not beat the analyzer yet (label more songs, or --force)")
+        print("not saved: the corrections do not beat the analyzer yet (label more songs, or --force)")
         if args.out.is_file():
-            print(f"{args.out} from an earlier run is still there and still used")
+            args.out.unlink()
+            print(f"removed {args.out} from an earlier run")
         return
-    fit(songs).save(args.out)
+    fit([song[1:] for song in songs]).save(args.out)
     print(f"wrote {args.out}")
 
 

@@ -107,6 +107,31 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(failed, {"ok": False, "message": "Composition failed: no library"})
 
 
+class CorrectionTests(unittest.TestCase):
+    def test_labels_teach_how_to_rename_parts(self):
+        from astrodx.compose import section_labels
+
+        def song(seed):
+            rng = np.random.default_rng(seed)
+            parts = [{"start_bar": 0, "end_bar": 8, "name": "mid"}, {"start_bar": 8, "end_bar": 16, "name": "peak"},
+                     {"start_bar": 16, "end_bar": 24, "name": "peak"}]
+            chances = np.concatenate([rng.uniform(0, 0.1, 8), rng.uniform(0.8, 1, 8), rng.uniform(0.3, 0.45, 8)])
+            labels = np.array(["mid"] * 8 + ["peak"] * 8 + ["high"] * 8, dtype=object)
+            return parts, chances, labels
+        learned = section_labels.fit([song(1), song(2), song(3)])
+        parts, chances, labels = song(4)
+        renamed = learned.sections(parts, chances)
+        self.assertEqual([(s["name"], s["tier"]) for s in renamed], [("mid", "mid"), ("peak", "peak"), ("high", "high")])
+        self.assertEqual(section_labels.agreement(renamed, labels), 1.0)
+
+    def test_learning_reports_what_the_trainer_printed(self):
+        from types import SimpleNamespace
+        done = sections.learn_from_labels(run=lambda *a, **k: SimpleNamespace(returncode=0, stderr="", stdout="6 songs\n\nwrote model\n"))
+        self.assertEqual(done, {"ok": True, "lines": ["6 songs", "wrote model"]})
+        failed = sections.learn_from_labels(run=lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="x\nno Demucs\n"))
+        self.assertEqual(failed, {"ok": False, "lines": ["no Demucs"]})
+
+
 class StructuredSectionTests(unittest.TestCase):
     def test_bar_before_the_audio_reads_the_first_frames(self):
         from astrodx.compose.structure import structure_bars

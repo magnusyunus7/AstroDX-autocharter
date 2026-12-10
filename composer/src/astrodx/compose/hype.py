@@ -138,13 +138,17 @@ class HypeModel:
             stored = pickle.load(handle)
         return cls(stored["model"], stored["pca"], stored["cut"])
 
-    def marks(self, found):
-        """Which bars of an analysed song (sections.song_bars plus "structure") are hype, per bar."""
+    def chances(self, found):
+        """How likely each bar of an analysed song (sections.song_bars plus "structure") is hype."""
         count = len(found["bars"])
         structure = found.get("structure")
         structure = np.zeros((count, 22)) if structure is None else structure
         rows = bar_features(found["bars"], found["measures"], found["shape"], found["targets"], structure, self.pca)
-        return smooth_marks(self.classifier.predict_proba(rows)[:, 1] >= self.cut)
+        return self.classifier.predict_proba(rows)[:, 1]
+
+    def marks(self, found):
+        """Which bars are hype, as a mapper would mark them."""
+        return smooth_marks(self.chances(found) >= self.cut)
 
     def sections(self, found, sections):
         """The analyzer's sections with peaks decided by the marks and rising parts before a peak as builds."""
