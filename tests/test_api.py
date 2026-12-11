@@ -407,3 +407,41 @@ def test_compose_preview_report_feedback_and_adx(client, mp3, tmp_path, monkeypa
                                              "note": "Saved after recovery"})
     assert recovered.status_code == 200
     assert client.get(feedback).json() == [recovered.json(), second_note.json(), first_note.json()]
+
+
+def test_sections_draft_fix_and_reset(client, mp3):
+    import json
+
+    from backend import storage
+    from backend.api import sections
+
+    pid = upload(client, mp3).json()["id"]
+    assert client.get(f"/api/projects/{pid}/sections").json()["can_analyse"] is False
+    assert client.post(f"/api/projects/{pid}/sections/analyse").status_code == 400
+    assert client.put(f"/api/projects/{pid}/timing", json={"bpm": 120.0, "first": 0.0, "confirmed": True}).status_code == 200
+    state = client.get(f"/api/projects/{pid}/sections").json()
+    assert state["state"] == "none" and state["can_analyse"] is True
+    body = {"sections": [{"name": "intro", "start_bar": 0}]}
+    assert client.put(f"/api/projects/{pid}/sections", json=body).status_code == 409    # nothing analysed yet
+
+    (storage.project_dir(pid) / "sections-analysis.json").write_text(json.dumps({
+        "timing": {"bpm": 120.0, "first": 0.0}, "bar_starts": [2.0 * n for n in range(8)], "fake_quiet": [],
+        "sections": [{"name": "intro", "start_bar": 0}, {"name": "peak", "start_bar": 4}]}), encoding="utf-8")
+    state = client.get(f"/api/projects/{pid}/sections").json()
+    assert state["state"] == "ready" and state["yours"] is None and len(state["draft"]) == 2
+
+    fixed = {"sections": [{"name": "low", "start_bar": 0}, {"name": "build", "start_bar": 2}, {"name": "peak", "start_bar": 4}]}
+    assert client.put(f"/api/projects/{pid}/sections", json=fixed).json()["yours"] == fixed["sections"]
+    for bad in ([{"name": "low", "start_bar": 1}], [{"name": "loud", "start_bar": 0}],
+                [{"name": "low", "start_bar": 0}, {"name": "mid", "start_bar": 8}]):
+        assert client.put(f"/api/projects/{pid}/sections", json={"sections": bad}).status_code == 422
+    project = storage.load_project(pid)
+    stored = sections.labelling(pid, project)
+    assert stored["source"] == "yours" and stored["bar_count"] == 8
+
+    assert client.delete(f"/api/projects/{pid}/sections").json()["yours"] is None
+    assert sections.labelling(pid, project)["source"] == "draft"
+    # a new grid makes the old bars meaningless
+    client.put(f"/api/projects/{pid}/timing", json={"bpm": 121.0, "first": 0.0, "confirmed": True})
+    assert client.get(f"/api/projects/{pid}/sections").json()["state"] == "none"
+    assert client.post(f"/api/projects/{pid}/generate", json={"use_sections": True}).status_code == 409

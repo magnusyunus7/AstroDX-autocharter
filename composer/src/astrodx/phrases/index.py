@@ -134,6 +134,16 @@ class PhraseIndex:
             self.keys = arrays["keys"].astype(np.float32)
             self.mean, self.scale = arrays["mean"], arrays["scale"]
         self.entries = meta["entries"]
+        # Relative chart paths were written from the folder the index was built in (the composer folder,
+        # with the index in its data folder). Find them from any working folder.
+        base = Path(path).resolve().parent.parent
+        if base != Path.cwd():
+            moved = {}
+            for entry in self.entries:
+                maidata = entry["maidata"]
+                if maidata not in moved:
+                    moved[maidata] = maidata if Path(maidata).is_absolute() else str(base / maidata)
+                entry["maidata"] = moved[maidata]
 
     def query(self, vector: np.ndarray, top: int = 8, exclude_titles=()) -> list[tuple[float, dict]]:
         """Nearest phrases by cosine similarity, skipping the excluded song titles."""

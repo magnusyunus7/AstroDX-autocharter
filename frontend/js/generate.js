@@ -9,7 +9,8 @@ const LOOKAHEAD = 0.12;
 const LANE_H = 16;
 
 export class GeneratePanel {
-  constructor(player, timeline, timing) {
+  constructor(player, timeline, timing, sections) {
+    this.sections = sections;
     this.player = player;
     this.tl = timeline;
     this.timing = timing;
@@ -215,10 +216,11 @@ export class GeneratePanel {
     const slide_patterns = $("g-slide-patterns").checked;
     const seed = reroll ? (this.seed ?? 0) + 1 : null;
     $("g-generate").disabled = $("g-reroll").disabled = true;
-    this._info("Generating…");
+    this._info(this.sections.pacing ? "Generating by sections… this can take a few minutes." : "Generating…");
     try {
       const density_ranges = this.densityRanges.slice();
-      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns, density_ranges, timing_method });
+      const use_sections = this.sections.pacing;
+      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns, density_ranges, timing_method, use_sections });
       if (this.project !== p) return;
       this.result = next;
       this.seed = next.seed;
@@ -379,7 +381,9 @@ export class GeneratePanel {
         outside_training_range: " (level outside model range)",
         model_pacing: " (model pacing differed substantially)",
       }[report.timing_fallback] ?? "";
-      this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${method}${fallback}${warning}`, "ok-text");
+      const paced = this.result.sections === "yours" ? " · paced by your sections"
+        : this.result.sections === "draft" ? " · paced by the draft sections" : "";
+      this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches}${chains} · ${candidates} checked drafts${method}${fallback}${warning}${paced}`, "ok-text");
       return;
     }
     const slotName = { 4: "Expert", 5: "Master", 6: "Re:Master" }[this.result.slot];

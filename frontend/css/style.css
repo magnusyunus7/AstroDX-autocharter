@@ -164,3 +164,15 @@ a.button {
 }
 a.button:hover { border-color: var(--accent); }
 a.button.disabled { opacity: .5; pointer-events: none; }
+
+/* ---------------------------------------------------------------- sections */
+.sec-ribbon { position: relative; flex: none; height: 22px; background: #101114; border-top: 1px solid var(--line); }
+.sec-part {
+  position: absolute; top: 2px; bottom: 2px; overflow: hidden; white-space: nowrap; cursor: pointer;
+  border-left: 2px solid #101114; border-radius: 3px; padding: 0 5px;
+  font: 11px/18px ui-monospace, Consolas, monospace; color: #0b0c0f;
+}
+.sec-part:hover { filter: brightness(1.15); }
+.sec-part.picked { outline: 2px solid #fff; outline-offset: -2px; z-index: 1; }
+.sec-names { display: flex; gap: 4px; flex-wrap: wrap; }
+.sec-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }

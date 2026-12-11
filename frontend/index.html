@@ -75,6 +75,24 @@
         <span id="g-info" class="small hint" aria-live="polite"></span>
       </div>
       <p id="g-setup" class="hint small" role="status" hidden></p>
+      <div class="gen-row" id="s-row">
+        <b>Sections</b>
+        <button id="s-analyse" type="button" disabled>Analyse sections</button>
+        <label id="s-pace" hidden title="Density follows the sections: quiet in breaks, busiest in peaks">
+          <input type="checkbox" id="g-use-sections"> Pace the chart by sections</label>
+        <span id="s-status" class="small hint" aria-live="polite"></span>
+      </div>
+      <div class="gen-row" id="s-tools" hidden>
+        <span id="s-names" class="sec-names"></span>
+        <button id="s-prev" type="button" class="small-btn" title="Move the picked part's start one bar earlier (Shift+Left)">◀ bar</button>
+        <button id="s-next" type="button" class="small-btn" title="Move the picked part's start one bar later (Shift+Right)">bar ▶</button>
+        <button id="s-join" type="button" class="small-btn" title="Join the picked part to the one before (Delete)">Join to previous</button>
+        <button id="s-undo" type="button" class="small-btn" title="Ctrl+Z">Undo</button>
+        <button id="s-reset" type="button" class="small-btn">Back to the draft</button>
+        <span class="hint small">Click a part on the ribbon below, then <kbd>1</kbd>–<kbd>8</kbd> rename ·
+          <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> move its start · <kbd>Del</kbd> join · <kbd>Tab</kbd> next ·
+          <kbd>Esc</kbd> let go. Nothing picked: <kbd>1</kbd>–<kbd>8</kbd> start a section at the playhead.</span>
+      </div>
       <details class="pacing-editor" id="g-pacing">
         <summary>Phrase pacing</summary>
         <form class="row" id="g-pacing-form">
@@ -225,6 +243,7 @@
           <option value="0.5">0.5×</option><option value="0.25">0.25×</option>
         </select></label>
     </div>
+    <div id="s-ribbon" class="sec-ribbon" hidden></div>
     <canvas id="overview" class="overview"></canvas>
     <canvas id="wave" class="wave"></canvas>
   </footer>

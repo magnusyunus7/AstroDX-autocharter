@@ -21,6 +21,3 @@ astrodx-audit = "astrodx.dataset.audit:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-"astrodx.compose" = ["*.html"]

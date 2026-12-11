@@ -20,6 +20,26 @@ The app listens on 127.0.0.1. Put FFmpeg and ffprobe on PATH, or set the FFMPEG
 environment variable to the FFmpeg executable used for audio processing.
 Drop in an MP3, confirm its BPM and offset, then choose a level and click
 Generate. The waveform can display the draft's timing and play hit sounds.
+
+For a chart whose density follows the song, use the **Sections** row before
+generating:
+
+1. Press **Analyse sections**. The analyzer splits the song into intro, break,
+   low, mid, build, high, peak and outro. This takes a few minutes the first
+   time, and needs the models described under [Song sections](#song-sections).
+2. Fix the draft on the ribbon above the waveform. Click a part: playback jumps
+   to its start. The keys 1 to 8 rename it, Shift+Left/Right move its start one
+   bar, Delete joins it to the part before, Tab and Shift+Tab go to the next or
+   previous part, and Esc lets go of it. With no part picked, a name key starts
+   a section at the bar being played. Ctrl+Z undoes; changes save as you make
+   them, and **Back to the draft** throws them away.
+3. Leave **Pace the chart by sections** ticked and click Generate. Breaks stay
+   sparse, peaks get the most notes, and builds ramp up. This path also borrows
+   phrases from authored charts, so it takes about three minutes a song.
+
+Sections need one constant BPM; a song with tempo changes generates without
+them. Changing the confirmed timing discards the analysis, because its bars
+no longer line up.
 **Automatic** uses a trained model when the level is in its training range and
 the model gives a consistent difficulty progression for this song's beat grid.
 It compares active-hit pacing against audio rules at a common reference level
@@ -139,8 +159,8 @@ are not labelled; the hype model alone found as many and added 27.
 Treat the analyzer's sections as a first draft. About two bars in three get
 the name you would give them, and four in five get a chart density within one
 tier of yours. Where to draw the line between low, mid, high and peak changes
-from song to song, and no model tried here learned it. Fix the draft on the
-page (below) before generating a chart you care about.
+from song to song, and no model tried here learned it. Fix the draft in the
+app before generating a chart you care about.
 
 The analyzer uses `composer/data/hype-model.pkl` when the file exists. To build it, put `.osz` files of ranked maps in a
 folder and run these from the composer folder.
@@ -158,40 +178,20 @@ meter or a tempo outside 100 to 300 BPM are skipped). The second trains the
 models and, with --labels, reports agreement with your labelled songs.
 --sets is only needed for maps measured before bookmarks were kept.
 
-```powershell
-..\venv\Scripts\python.exe -m astrodx.compose.sections "song.mp3" "other.mp3@174" --json reports/sections/sections.json --out reports/sections/sections.html
-```
+The app runs the analyzer for you. To run it by hand, from the composer folder:
 
 ```powershell
-..\venv\Scripts\python.exe -m astrodx.compose.sections --from-json reports/sections/sections.json --serve 8765
+..\venv\Scripts\python.exe -m astrodx.compose.sections "song.mp3@174@0.06" --json reports/sections/sections.json
 ```
 
-With `--serve`, open http://localhost:8765/ and press **Label** on a song to
-mark your own sections. They save in `composer/labels/sections`, and a song
-you have labelled uses your sections from then on (`sections.chosen_sections`);
-the analyzer covers the rest.
+The numbers after each @ are the BPM and the seconds to beat zero; leave them
+out to have the tempo estimated.
 
-The quickest way to label a song is to press **Start from the analyzer's
-sections** and fix what is wrong. Click a part in the **Yours** ribbon: it
-plays from its start, the name keys 1 to 8 rename it, Shift+Left/Right move
-its start one bar, Delete joins it to the part before, Tab and Shift+Tab go
-to the next or previous part, and Esc lets go of it. With no part picked, a
-name key starts a section at the bar being played.
-
-**Learn from my labels** at the top of the page (or
-`python -m astrodx.compose.section_labels`) learns how you rename the
-analyzer's parts: from the name the rules gave each bar and the hype model's
-chance for it. Each labelled song is named by a model that never saw it, and
-the corrections are saved for the analyzer only when they agree with you more
-than the rules do. With six labelled songs they do not yet (62% against 63%),
-but they gain about three points per labelled song, so correct the analyzer's
-sections on more songs and press it again.
-
-Each song on the served page has a **Generate chart** button. Set the level
-(like 13+ or 14) and press it to chart the song by your sections, or by the
-analyzer's when you have none. It runs the same command as `--sections` below
-with the page's BPM and beat zero, one chart at a time, and writes the `.adx`,
-its trace and the sections it used to `composer/reports/generated`.
+`composer/labels/sections` holds sections labelled by hand for seven songs.
+They are the answer key the hype model's training reports against
+(`--labels` above). `python -m astrodx.compose.section_labels` trains a
+corrector on them and keeps it only when it agrees with the labels more than
+the rules do; with seven songs it does not (60% against 65%).
 
 ## Tempo changes and custom density
 
@@ -234,7 +234,7 @@ Use --bpm and --first for a manually verified constant tempo. Add
 --density-window START END SCALE to keep a passage sparse, or
 --density-ramp START END START_SCALE END_SCALE for a gradual build.
 Use scales from 0 to 2 and times in seconds from the song start.
-Add --sections with a labels file from the sections page
+Add --sections with a labels file
 (`labels/sections/<song>.json`) to pace the whole chart by your sections. The
 chart gets the average density of authored Master charts at its level (6.7
 notes per second at 14) and each bar a share of it by section, against a high
@@ -244,7 +244,7 @@ in each bar are hit, so a climax stays busy even where its attacks are hard to
 hear. Each beat keeps one rhythm, straight sixteenths or triplets, never both.
 Patterns change only on phrase lines: every 4 bars from each of your section
 starts, so a borrowed phrase or a 2-bar pattern never straddles a section start.
-Use the same --bpm and --first as the sections page shows for the song.
+Use the same --bpm and --first as the labels file gives for the song.
 
 Phrases borrowed from authored charts must come from a chart at most half a
 level below the target and keep at least 90% of the block's planned hits, so

@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
 
 from backend import config, storage
+from backend.api import sections
 from backend.api.projects import get_project_or_404
 from backend.export.astrodx import export_level, safe_name, with_artist
 
@@ -39,6 +40,7 @@ class GenerateIn(BaseModel):
     timing_method: Literal["auto", "trained", "audio_rules"] = "auto"
     festival: bool = False
     slide_patterns: bool = False
+    use_sections: bool = False
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
     density_ranges: list[DensityRange] = Field(default_factory=list)
 
@@ -134,16 +136,22 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
         raise HTTPException(503, "install the composer package before generating") from error
 
     folder = storage.project_dir(pid)
+    ramps = [(item.start, item.end, item.begin, item.finish) for item in body.density_ranges]
+    paced, source = {}, None
+    if body.use_sections:
+        paced = sections.compose_arguments(pid, p, parse_level(body.level))
+        source = paced.pop("source")
+        paced["density_ramps"] = [*paced["density_ramps"], *ramps]      # your phrase pacing still wins
+    else:
+        paced["density_ramps"] = ramps
     try:
         draft = compose(folder / "track.mp3", title=p.title, level=parse_level(body.level), slot=body.slot,
                         tempo=p.timing.chart_tempo(), first=p.timing.first,
                         model=model, library=library,
                         cache=folder / "composer-features.npz", ffmpeg=config.FFMPEG, seed=body.seed or 0,
                         festival=body.festival, slide_patterns=body.slide_patterns,
-                        automatic_timing=body.timing_method == "auto",
-                        density_ramps=[(item.start, item.end, item.begin, item.finish)
-                                       for item in body.density_ranges])
-    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+                        automatic_timing=body.timing_method == "auto", **paced)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, RuntimeError) as error:
         raise HTTPException(422, str(error)) from error
     latest = get_project_or_404(pid)
     if (latest.title, latest.timing) != (p.title, p.timing):
@@ -152,7 +160,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
              "nps": draft.report["note_count"] / draft.report["audio_duration_seconds"]}
     result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level,
               "slot": body.slot, "timing_method": body.timing_method, "festival": body.festival, "slide_patterns": body.slide_patterns,
-              "seed": draft.report["seed"], "stats": stats,
+              "sections": source, "seed": draft.report["seed"], "stats": stats,
               "density_ranges": [item.model_dump() for item in body.density_ranges],
               "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace,
               "timing_snapshot": p.timing.model_dump(mode="json")}

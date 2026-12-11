@@ -30,6 +30,10 @@ export const api = {
   suggestTempoChanges: async (id) =>
     (await req("POST", `/api/projects/${id}/suggest-tempo-changes`)).json(),
   generate: async (id, body) => (await req("POST", `/api/projects/${id}/generate`, body)).json(),
+  sections: async (id) => (await req("GET", `/api/projects/${id}/sections`)).json(),
+  analyseSections: async (id) => (await req("POST", `/api/projects/${id}/sections/analyse`)).json(),
+  putSections: async (id, body) => (await req("PUT", `/api/projects/${id}/sections`, body)).json(),
+  resetSections: async (id) => (await req("DELETE", `/api/projects/${id}/sections`)).json(),
   generationSetup: async () => (await req("GET", "/api/generation-setup")).json(),
   lastGenerated: async (id) => (await req("GET", `/api/projects/${id}/generated`)).json(),
   exportUrl: (id) => `/api/projects/${id}/export.adx`,

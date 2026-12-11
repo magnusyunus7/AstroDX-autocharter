@@ -6,12 +6,14 @@ import { Timeline } from "./timeline.js";
 import { measureDecoderOffset } from "./decodercheck.js";
 import { TimingControls } from "./timing.js";
 import { GeneratePanel } from "./generate.js";
+import { SectionsPanel } from "./sections.js";
 
 const player = new Player();
 let timeline = null;
 let timing = null;
 let current = null;   // project
 let gen = null;
+let sections = null;
 let raf = 0;
 
 export function initProject() {
@@ -20,8 +22,9 @@ export function initProject() {
     onSeek: (t) => { player.seek(t); timeline.draw(); },
   });
   timing = new TimingControls(player, timeline);
-  gen = new GeneratePanel(player, timeline, timing);
-  timing.onConfirmed = (p) => { current = p; gen.useConfirmedTiming(p); };
+  sections = new SectionsPanel(player, timeline);
+  gen = new GeneratePanel(player, timeline, timing, sections);
+  timing.onConfirmed = (p) => { current = p; gen.useConfirmedTiming(p); sections.load(p); };
   const prevChange = timing.onChange;
   timing.onChange = () => { prevChange(); gen.sync(); };
   player.onstate = () => {
@@ -91,6 +94,7 @@ export async function showProject(id) {
   timeline.setAudio(peaks, meta, current.duration);
   timing.load(current, meta);
   gen.load(current);
+  sections.load(current);
 
   const buf = await player.load(bytes);
   player.setVolume(+document.getElementById("vol").value);

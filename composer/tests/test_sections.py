@@ -50,22 +50,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class LabelledSectionTests(unittest.TestCase):
-    def test_your_labels_win_and_follow_the_grid(self):
-        bars = [{"start": 0.5 + 2.0 * n, "end": 2.5 + 2.0 * n, "target": float(n)} for n in range(12)]
-        song = {"title": "Song", "bars": bars, "sections": [{"start_bar": 0, "end_bar": 12, "name": "peak"}]}
-        # labelled on a grid one bar earlier: every mark moves one bar on, by time
-        stored = {"Song": {"bar_starts": [-1.5 + 2.0 * n for n in range(13)],
-                           "sections": [{"start_bar": 1, "name": "intro"}, {"start_bar": 5, "name": "build"},
-                                        {"start_bar": 9, "name": "peak"}]}}
-        found = sections.chosen_sections(song, stored)
-        self.assertEqual([(s["start_bar"], s["end_bar"], s["name"]) for s in found],
-                         [(0, 4, "intro"), (4, 8, "build"), (8, 12, "peak")])
-        self.assertEqual(found[1]["start"], 8.5)
-        self.assertEqual(found[1]["tier"], "high")
-        self.assertIs(sections.chosen_sections(song, {}), song["sections"])
-
-
 class SectionPacingTests(unittest.TestCase):
     def test_sections_become_density_windows_and_build_ramps(self):
         stored = {"bar_starts": [0.25 + 2.0 * n for n in range(8)],
@@ -76,35 +60,6 @@ class SectionPacingTests(unittest.TestCase):
         self.assertEqual(windows[1], (8.25, 14.25, sections.SECTION_DENSITY["peak"]))
         self.assertEqual(windows[2][:2], (14.25, 616.25))          # the outro runs to the end of the song
         self.assertEqual(ramps, [(4.25, 8.25, *sections.BUILD_DENSITY)])
-
-
-class GenerateTests(unittest.TestCase):
-    def test_generate_runs_the_composer_on_the_given_sections(self):
-        import json
-        import tempfile
-        from pathlib import Path
-        from types import SimpleNamespace
-        stored = {"title": "A: song", "audio": "song.mp3", "bpm": 180.0, "first": 0.06, "bar_count": 8,
-                  "bar_starts": [0.06 + n * 4 / 3 for n in range(8)],
-                  "sections": [{"start_bar": 0, "name": "intro"}, {"start_bar": 4, "name": "peak"}], "fake_quiet": []}
-        calls = []
-
-        def run(command, **options):
-            calls.append(command)
-            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"note_count": 12, "audio_duration_seconds": 6.0}))
-
-        with tempfile.TemporaryDirectory() as folder:
-            result = sections.generate_chart(stored, "13+", folder, run=run)
-            command = calls[0]
-            saved = Path(command[command.index("--sections") + 1])
-            self.assertEqual(json.loads(saved.read_text(encoding="utf-8"))["sections"], stored["sections"])
-            self.assertEqual(Path(command[command.index("--out") + 1]), Path(folder) / "A_ song lv13.5.adx")
-            failed = sections.generate_chart(stored, "14", folder, run=lambda *a, **k: SimpleNamespace(
-                returncode=1, stdout="", stderr="warning\nComposition failed: no library\n"))
-        self.assertEqual(command[command.index("--level") + 1], "13+")
-        self.assertEqual(command[command.index("--bpm") + 1], "180.0")
-        self.assertEqual((result["ok"], result["notes"]), (True, 12))
-        self.assertEqual(failed, {"ok": False, "message": "Composition failed: no library"})
 
 
 class CorrectionTests(unittest.TestCase):
@@ -123,13 +78,6 @@ class CorrectionTests(unittest.TestCase):
         renamed = learned.sections(parts, chances)
         self.assertEqual([(s["name"], s["tier"]) for s in renamed], [("mid", "mid"), ("peak", "peak"), ("high", "high")])
         self.assertEqual(section_labels.agreement(renamed, labels), 1.0)
-
-    def test_learning_reports_what_the_trainer_printed(self):
-        from types import SimpleNamespace
-        done = sections.learn_from_labels(run=lambda *a, **k: SimpleNamespace(returncode=0, stderr="", stdout="6 songs\n\nwrote model\n"))
-        self.assertEqual(done, {"ok": True, "lines": ["6 songs", "wrote model"]})
-        failed = sections.learn_from_labels(run=lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="x\nno Demucs\n"))
-        self.assertEqual(failed, {"ok": False, "lines": ["no Demucs"]})
 
 
 class StructuredSectionTests(unittest.TestCase):

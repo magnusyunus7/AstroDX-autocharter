@@ -1,20 +1,16 @@
-"""Preview how the intensity model reads songs: density per bar and sections, beside the audio.
+"""Split a song into sections: intro, break, low, mid, build, high, peak and outro.
 
-    python -m astrodx.compose.sections "song.mp3" "other.mp3@174" --level 14 --out sections.html
-    python -m astrodx.compose.sections --from-json sections.json --serve 8765
+    python -m astrodx.compose.sections "song.mp3@174@0.06" --level 14 --json sections.json
 
-Each song is analysed as `--reference-only` would see it: MERT bar vectors and
-loudness measures go through the intensity model for the density line, and
-`find_sections` splits the song on its phrase lines into intro, break, low,
-mid, build, high, peak and outro, with fake quiets (a bar or two that dips and
-comes straight back) marked but kept inside their section. The tempo is estimated unless given after an @. The page plays the
-audio with a playhead on the timeline, so the sections can be checked by ear.
-Opened from disk it plays the files directly; `--serve PORT` serves the page and
-the audio from localhost instead, for browsers that refuse local files.
+Each song is measured per bar (MERT vectors, loudness, stems, the structure models) and split on its phrase
+lines; the intensity model gives the notes per second each bar should have at the level. The optional hype
+model (hype.py) then places section starts and decides the peaks, and the optional corrections learned from
+your labels (section_labels.py) rename parts. The tempo is estimated unless given after an @ (BPM, then the
+seconds to beat zero). The web app runs this command for its Sections step; the sections it gets are a first
+draft to fix there.
 """
 
 import argparse
-import html
 import json
 from fractions import Fraction
 from pathlib import Path
@@ -488,7 +484,6 @@ def analyse(audio: Path, model: IntensityModel, snapshot: Path, *, level=14.0, b
     }
 
 
-PAGE = Path(__file__).with_name("sections_page.html")
 LABELS = Path("labels/sections")        # your sections, one JSON per song (kept in git)
 
 
@@ -504,42 +499,6 @@ def load_labels(folder=LABELS):
         stored = json.loads(path.read_text(encoding="utf-8"))
         found[stored["title"]] = stored
     return found
-
-
-def remap_labels(stored, bar_starts):
-    """Saved labels moved onto another bar grid (the analysis changed its beat zero) by their times."""
-    old = stored.get("bar_starts") or []
-    if not old or (len(old) == len(bar_starts) and max(abs(a - b) for a, b in zip(old, bar_starts)) < 0.05):
-        return stored
-    nearest = lambda bar: int(np.argmin(np.abs(np.asarray(bar_starts) - old[min(bar, len(old) - 1)])))
-    sections = {}
-    for section in stored["sections"]:
-        sections[nearest(section["start_bar"])] = section["name"]
-    return {**stored, "bar_starts": list(bar_starts), "bar_count": len(bar_starts),
-            "sections": [{"start_bar": bar, "name": name} for bar, name in sorted(sections.items())],
-            "fake_quiet": sorted({nearest(bar) for bar in stored.get("fake_quiet", [])})}
-
-
-def labelled_sections(song, labels=None):
-    """Your sections for an analysed song (analyse's result) when you have labelled it, on its bar grid with
-    start/end times, else None. labels: load_labels() output (read from LABELS when not given)."""
-    labels = load_labels() if labels is None else labels
-    stored = labels.get(song["title"])
-    if not stored or not stored.get("sections"):
-        return None
-    bars = song["bars"]
-    stored = remap_labels(stored, [bar["start"] for bar in bars])
-    marks = sorted((min(int(item["start_bar"]), len(bars) - 1), item["name"]) for item in stored["sections"])
-    sections = []
-    for number, (start, name) in enumerate(marks):
-        end = marks[number + 1][0] if number + 1 < len(marks) else len(bars)
-        if end <= start:
-            continue
-        sections.append({"start_bar": start, "end_bar": end, "name": name,
-                         "tier": {"build": "high", "intro": "mid", "outro": "mid"}.get(name, name),
-                         "start": bars[start]["start"], "end": bars[end - 1]["end"],
-                         "notes_per_second": round(float(np.mean([bar["target"] for bar in bars[start:end]])), 2)})
-    return sections or None
 
 
 # How busy each section of yours should be against a high section (1): each bar's share of the notes a chart of
@@ -592,230 +551,9 @@ def section_phrase_grid(stored):
     return frozenset(lines), frozenset(marks)
 
 
-def chosen_sections(song, labels=None):
-    """The sections to use for a song: yours when you have labelled it, else the analyzer's."""
-    return labelled_sections(song, labels) or song["sections"]
-
-
-GENERATED = Path("reports/generated")    # charts made with the page's Generate button
-
-
-def generation_command(stored, level, out, python=None):
-    """The composer command that charts one song by a labelling (a labels JSON already written to
-    stored["path"]): the same as python -m astrodx.compose ... --sections on the command line."""
-    import sys
-    return [python or sys.executable, "-X", "utf8", "-m", "astrodx.compose", stored["audio"], "--level", str(level),
-            "--bpm", str(stored["bpm"]), "--first", str(stored["first"]), "--title", stored["title"],
-            "--sections", str(stored["path"]), "--out", str(out), "--trace", str(Path(out).with_suffix(".json"))]
-
-
-def generate_chart(stored, level, folder=GENERATED, run=None):
-    """Chart one song by the sections given (stored: title, audio, bpm, first, bar_starts, sections). Writes
-    the sections, the .adx and its trace into folder; returns {"ok", "archive", "notes", "message"}."""
-    import os
-    import subprocess
-    from astrodx.when.data import parse_level
-    number = parse_level(str(level))
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    name = label_path(stored["title"], folder).stem
-    sections = folder / f"{name}.sections.json"
-    sections.write_text(json.dumps(stored, ensure_ascii=False, indent=1), encoding="utf-8")
-    out = folder / f"{name} lv{number:g}.adx"
-    environment = dict(os.environ)
-    for key, default in (("HF_HOME", Path("data/mert/.hf")), ("TORCH_HOME", Path("data/demucs"))):
-        if key not in environment and default.is_dir():
-            environment[key] = str(default)
-    done = (run or subprocess.run)(generation_command({**stored, "path": sections}, level, out), capture_output=True,
-                                   text=True, encoding="utf-8", errors="replace", env=environment)
-    if done.returncode != 0:
-        lines = [line for line in (done.stderr or "").splitlines() if line.strip()]
-        return {"ok": False, "message": lines[-1] if lines else f"composer exited with {done.returncode}"}
-    report = {}
-    for line in reversed((done.stdout or "").splitlines()):
-        if line.startswith("{"):
-            report = json.loads(line)
-            break
-    return {"ok": True, "archive": str(out.resolve()), "notes": report.get("note_count"),
-            "seconds": report.get("audio_duration_seconds")}
-
-
-def learn_from_labels(labels=LABELS, run=None):
-    """Retrain the corrections from your labels (python -m astrodx.compose.section_labels); returns
-    {"ok", "lines"}: what it printed about each song and whether the corrections are now used."""
-    import os
-    import subprocess
-    import sys
-    environment = dict(os.environ)
-    for key, default in (("HF_HOME", Path("data/mert/.hf")), ("TORCH_HOME", Path("data/demucs"))):
-        if key not in environment and default.is_dir():
-            environment[key] = str(default)
-    done = (run or subprocess.run)([sys.executable, "-X", "utf8", "-m", "astrodx.compose.section_labels",
-                                    "--labels", str(labels)], capture_output=True, text=True, encoding="utf-8",
-                                   errors="replace", env=environment)
-    if done.returncode != 0:
-        lines = [line for line in (done.stderr or "").splitlines() if line.strip()]
-        return {"ok": False, "lines": lines[-1:] or [f"training exited with {done.returncode}"]}
-    return {"ok": True, "lines": [line for line in (done.stdout or "").splitlines() if line.strip()]}
-
-
-def _audio_path(song):
-    from urllib.parse import urlparse
-    from urllib.request import url2pathname
-    return Path(url2pathname(urlparse(song["audio"]).path))
-
-
-def serve(songs, level, port, labels=LABELS):
-    """Serve the page, each song's audio (with byte ranges, so seeking works) and your labels on localhost."""
-    import http.server
-    import mimetypes
-    import re
-    import threading
-    paths = [_audio_path(song) for song in songs]
-    served = [{**song, "audio": f"audio/{number}"} for number, song in enumerate(songs)]
-    body = page(served, level, served_labels=True).encode("utf-8")
-    titles = [song["title"] for song in songs]
-    starts = [[bar["start"] for bar in song["bars"]] for song in songs]
-    jobs, busy = {}, threading.Lock()          # one chart at a time: {song number: status}
-
-    def learn():
-        with busy:
-            jobs["learn"] = {"state": "running"}
-            try:
-                result = learn_from_labels(labels)
-            except OSError as error:
-                result = {"ok": False, "lines": [str(error)]}
-            jobs["learn"] = {"state": "done" if result.pop("ok") else "failed", **result}
-
-    def work(number, stored, wanted):
-        with busy:
-            jobs[number] = {"state": "running", "level": wanted}
-            try:
-                result = generate_chart(stored, wanted)
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                result = {"ok": False, "message": str(error)}
-            jobs[number] = {"state": "done" if result.pop("ok") else "failed", "level": wanted, **result}
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            if self.path in ("/", "/index.html", "/sections.html"):
-                self._send(200, "text/html; charset=utf-8", body)
-                return
-            if self.path == "/learn":
-                self._send(200, "application/json", json.dumps(jobs.get("learn", {"state": "none"})).encode("utf-8"))
-                return
-            job = re.fullmatch(r"/generate/(\d+)", self.path)
-            if job:
-                self._send(200, "application/json", json.dumps(jobs.get(int(job[1]), {"state": "none"})).encode("utf-8"))
-                return
-            label = re.fullmatch(r"/labels/(\d+)", self.path)
-            if label and int(label[1]) < len(titles):
-                path = label_path(titles[int(label[1])], labels)
-                if path.is_file():
-                    stored = remap_labels(json.loads(path.read_text(encoding="utf-8")), starts[int(label[1])])
-                    self._send(200, "application/json", json.dumps(stored, ensure_ascii=False).encode("utf-8"))
-                else:
-                    self._send(200, "application/json", b'{"sections": [], "fake_quiet": []}')
-                return
-            match = re.fullmatch(r"/audio/(\d+)", self.path)
-            if not match or int(match[1]) >= len(paths) or not paths[int(match[1])].is_file():
-                self._send(404, "text/plain", b"not found")
-                return
-            path = paths[int(match[1])]
-            size = path.stat().st_size
-            kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
-            start, end = 0, size - 1
-            if wanted:
-                if wanted[1]:
-                    start = int(wanted[1])
-                    end = int(wanted[2]) if wanted[2] else size - 1
-                elif wanted[2]:
-                    start = max(0, size - int(wanted[2]))
-                end = min(end, size - 1)
-            with path.open("rb") as handle:
-                handle.seek(start)
-                data = handle.read(end - start + 1)
-            self.send_response(206 if wanted else 200)
-            self.send_header("Content-Type", kind)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(len(data)))
-            if wanted:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            self.end_headers()
-            self.wfile.write(data)
-
-        def do_POST(self):
-            if self.path == "/learn":
-                if busy.locked():
-                    self._send(409, "text/plain", b"busy with another job")
-                    return
-                jobs["learn"] = {"state": "running"}
-                threading.Thread(target=learn, daemon=True).start()
-                self._send(200, "application/json", b"{}")
-                return
-            label = re.fullmatch(r"/(labels|generate)/(\d+)", self.path)
-            if not label or int(label[2]) >= len(titles):
-                self._send(404, "text/plain", b"not found")
-                return
-            number = int(label[2])
-            try:
-                sent = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-                stored = {"title": titles[number], "audio": str(paths[number]),
-                          "bpm": sent["bpm"], "first": sent["first"], "bar_count": int(sent["bar_count"]),
-                          "bar_starts": [round(float(value), 4) for value in sent["bar_starts"]],
-                          "sections": [{"start_bar": int(item["start_bar"]), "name": str(item["name"])}
-                                       for item in sent["sections"]],
-                          "fake_quiet": sorted(int(bar) for bar in sent.get("fake_quiet", []))}
-                if label[1] == "generate":
-                    from astrodx.when.data import parse_level
-                    wanted = str(sent["level"]).strip()
-                    parse_level(wanted)
-                    if not stored["sections"]:
-                        raise ValueError("no sections to chart")
-            except (ValueError, KeyError, TypeError) as error:
-                self._send(400, "text/plain", str(error).encode())
-                return
-            if label[1] == "generate":
-                if busy.locked():
-                    self._send(409, "text/plain", b"busy with another job")
-                    return
-                jobs[number] = {"state": "running", "level": wanted}
-                threading.Thread(target=work, args=(number, stored, wanted), daemon=True).start()
-                self._send(200, "application/json", b"{}")
-                return
-            path = label_path(stored["title"], labels)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(stored, ensure_ascii=False, indent=1), encoding="utf-8")
-            self._send(200, "application/json", b"{}")
-
-        def _send(self, status, kind, data):
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"serving http://localhost:{port}/", flush=True)
-    server.serve_forever()
-
-
-def page(songs, level, served_labels=False):
-    data = json.dumps(songs, ensure_ascii=False).replace("</", "<\\/")
-    return (PAGE.read_text(encoding="utf-8").replace("__DATA__", data).replace("__SERVED__", json.dumps(served_labels))
-            .replace("__LEVEL__", html.escape(str(level))))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("songs", nargs="*", help="audio files, each optionally followed by @BPM or @BPM@FIRST")
-    parser.add_argument("--from-json", type=Path, help="reuse an analysis written with --json instead of analysing")
-    parser.add_argument("--serve", type=int, metavar="PORT", help="serve the page, audio and labelling on localhost")
-    parser.add_argument("--labels", type=Path, default=LABELS, help="folder your section labels are saved in")
+    parser.add_argument("songs", nargs="+", help="audio files, each optionally followed by @BPM or @BPM@FIRST")
     parser.add_argument("--level", type=float, default=14.0)
     parser.add_argument("--model", type=Path, default=Path("data/intensity-model.npz"))
     parser.add_argument("--arrangement", type=Path, default=Path("data/arrangement-model.npz"),
@@ -823,23 +561,11 @@ def main():
     parser.add_argument("--section-model", type=Path, default=Path("data/section-model.pkl"),
                         help="corrections to the naming learned from your labels, used when the file exists")
     parser.add_argument("--hype-model", type=Path, default=Path("data/hype-model.pkl"),
-                        help="hype passages learned from osu! maps (astrodx.compose.hype), used when the file exists")
+                        help="hype passages and section starts learned from osu! maps, used when the file exists")
     parser.add_argument("--snapshot", type=Path, default=Path("data/mert/MERT-v1-95M"))
     parser.add_argument("--ffmpeg", default="ffmpeg")
-    parser.add_argument("--out", type=Path, default=Path("sections.html"))
-    parser.add_argument("--json", type=Path, help="also write the analysis as JSON")
+    parser.add_argument("--json", type=Path, help="write the analysis of every song here")
     args = parser.parse_args()
-    if args.from_json:
-        songs = json.loads(args.from_json.read_text(encoding="utf-8"))
-        level = songs[0]["level"] if songs else args.level
-        if args.serve:
-            serve(songs, level, args.serve, args.labels)
-        else:
-            args.out.write_text(page(songs, level), encoding="utf-8")
-            print(f"wrote {args.out}")
-        return
-    if not args.songs:
-        parser.error("give audio files or --from-json")
     model = IntensityModel.load(args.model)
     arrangement = None
     if args.arrangement.is_file():
@@ -853,27 +579,22 @@ def main():
     if args.hype_model.is_file():
         from .hype import HypeModel
         hype = HypeModel.load(args.hype_model)
-    songs, labels = [], load_labels(args.labels)
+    songs = []
     for item in args.songs:
         path, numbers = item, []
-        while "@" in path and path.rsplit("@", 1)[1].replace(".", "").isdigit():
+        while "@" in path and path.rsplit("@", 1)[1].replace(".", "").replace("-", "").isdigit():
             path, number = path.rsplit("@", 1)
             numbers.insert(0, float(number))
         bpm, first = (numbers + [None, None])[:2]
-        result = analyse(Path(path), model, args.snapshot, level=args.level, bpm=bpm, first=first, arrangement=arrangement, labeller=labeller,
-                         hype=hype, ffmpeg=args.ffmpeg)
-        yours = labelled_sections(result, labels)
+        result = analyse(Path(path), model, args.snapshot, level=args.level, bpm=bpm, first=first,
+                         arrangement=arrangement, labeller=labeller, hype=hype, ffmpeg=args.ffmpeg)
         print(f"{result['title']}: {result['bpm']} BPM, " + ", ".join(
-            f"{section['name']} {section['start']:.0f}s" for section in (yours or result["sections"]))
-            + (" (your labels)" if yours else ""), flush=True)
+            f"{section['name']} {section['start']:.0f}s" for section in result["sections"]), flush=True)
         songs.append(result)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(page(songs, args.level), encoding="utf-8")
     if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(songs, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"wrote {args.out}")
-    if args.serve:
-        serve(songs, args.level, args.serve, args.labels)
+        print(f"wrote {args.json}")
 
 
 if __name__ == "__main__":
