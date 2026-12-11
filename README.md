@@ -4,6 +4,77 @@ The local app generates a draft from an audio upload, confirmed timing, and a
 requested level. The starter vocabulary covers taps, pairs, streams, holds,
 slides with straight, curved, and grand V routes, and single-hit touch notes.
 
+## Where the project stands
+
+Development is paused. What works today:
+
+- **The app** takes a song from upload to an exported `.adx`: confirm the
+  timing, analyse and fix the sections, generate, export.
+- **Section-paced charts.** A level 13+ chart of a 175 BPM song came out at
+  1004 notes, with 7.0 to 7.3 hits a second in peaks, 4.9 to 5.5 in high
+  parts and 2.5 to 3.5 in low parts and the outro. Generated charts have been
+  measured but not playtested.
+- **The section analyzer is a first draft.** On seven hand-labelled songs it
+  gives 64.5% of bars the name the labels give. The target was 85%, and the
+  analyzer alone does not reach it. With fixes made in the app, a song reaches
+  85% after about three (one to six across the seven songs, picking the most
+  useful fix each time), and 90% after about four.
+
+What was tried to raise the analyzer's score and did not help, so is not in
+the code:
+
+- a full section classifier trained on osu! maps (50 to 51%);
+- tiers from an osu!-trained intensity score with learned cut-offs (58 to 60%);
+- hitsound volume and slider speed from osu! maps as intensity (no better
+  than the existing score);
+- a ranker trained on which of two parts the labels call more intense;
+- models trained on the labels themselves (below the rules with seven songs,
+  gaining about 3 points per added song);
+- repeated sections sharing a tier (48 to 54%);
+- spreading one fix to similar-sounding parts, and snapping section starts
+  to a 4-bar grid (60.8%).
+
+Two limits explain the gap. The analyzer's section starts cap agreement at
+about 81% even with perfect names. And the line between low, mid, high and
+peak moves from song to song in the labels, which seven songs are too few to
+learn. More labelled songs are the one thing that kept improving results.
+
+The older ML generator (`ml/`, the chart codec, layout, checker and simai
+modules) was removed; the composer under `composer/` replaced it.
+
+## Set up from a fresh clone
+
+Use Python 3.11 or later and a virtual environment in `venv`.
+
+```powershell
+python -m venv venv
+```
+
+```powershell
+venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+That is enough to run the app and generate with the built-in patterns. The
+files below are not in the repository (except where noted) and each adds a
+feature:
+
+| File or folder | Used for | How to get it |
+|---|---|---|
+| `data/maisquared` | Chart corpus behind patterns and phrases | Your own folder of songs, each with `track.mp3` and `maidata.txt` |
+| `composer/data/maisquared-patterns.sqlite3`, `maisquared-festival.sqlite3` | Motif libraries | [Local models and pattern data](#local-models-and-pattern-data) |
+| `composer/data/when-model.json` | Trained timing | In the repository; retrain as described in the same section |
+| torch with CUDA, `transformers` | MERT features | `pip install torch --index-url https://download.pytorch.org/whl/cu126`, then `pip install "transformers>=4.48,<5"` |
+| `composer/data/mert/MERT-v1-95M` | Section analysis and phrase reuse | Download the `m-a-p/MERT-v1-95M` model from Hugging Face into that folder |
+| `composer/data/phrase-index.npz` | Phrases borrowed from authored charts | From the composer folder: `python -m astrodx.phrases build ../data/maisquared --out data/phrase-index.npz` |
+| `composer/data/intensity-model.npz` | Per-bar density targets | In the repository; rebuild with `python -m astrodx.compose.intensity data/phrase-index.npz` |
+| `composer/data/allinone`, `composer/data/demucs` | Structure models and stems | [Song sections](#song-sections) |
+| `composer/data/hype-model.pkl` | Peaks and section starts | In the repository. Retraining needs ranked osu! map sets, which are not kept |
+| `data/projects` | Songs loaded into the app | Created as you use it |
+
+The analyzer and the app's section step need MERT, the intensity model and
+the structure models. Without the hype model the analyzer still runs, at
+about 54% agreement.
+
 ## Run locally
 
 Install the app and composer into the same Python environment from the repo root.
@@ -151,10 +222,11 @@ becomes high, and a part splits where the marks start or end inside it. A
 low, mid or high part of 3 to 18 bars that gets busier into a peak becomes a
 build. A second model learns where sections start from the editor bookmarks
 mappers leave, and cuts the song there before the parts are named;
-neighbouring parts that end up with one name are joined. On six hand-labelled
-songs the two name 64% of bars as the labels do, against 54% without them.
-They find 36 of the 58 labelled section starts within a bar and add 15 that
-are not labelled; the hype model alone found as many and added 27.
+neighbouring parts that end up with one name are joined. On seven
+hand-labelled songs the two name 64.5% of bars as the labels do; on the first
+six, 64% against 54% without them. On those six they find 36 of the 58
+labelled section starts within a bar and add 15 that are not labelled; the
+hype model alone found as many and added 27.
 
 Treat the analyzer's sections as a first draft. About two bars in three get
 the name you would give them, and four in five get a chart density within one
@@ -162,8 +234,10 @@ tier of yours. Where to draw the line between low, mid, high and peak changes
 from song to song, and no model tried here learned it. Fix the draft in the
 app before generating a chart you care about.
 
-The analyzer uses `composer/data/hype-model.pkl` when the file exists. To build it, put `.osz` files of ranked maps in a
-folder and run these from the composer folder.
+The analyzer uses `composer/data/hype-model.pkl` when the file exists. The
+file in the repository was trained on 198 ranked maps; the maps themselves
+were deleted afterwards. To build it again, put `.osz` files of ranked maps
+in a folder and run these from the composer folder.
 
 ```powershell
 ..\venv\Scripts\python.exe -m astrodx.compose.hype features data/osu/corpus data/osu/audio data/osu/features
@@ -270,5 +344,6 @@ python -m astrodx.compose.benchmark path/to/paired-songs --library composer/data
 ## Verify a local build
 
 With the app dependencies installed and FFmpeg available, run
-`python -m pytest tests composer/tests`. Tests that require the optional
-legacy Torch model are skipped when Torch is absent.
+`python -m pytest tests` from the repo root for the app (39 tests) and
+`python -m unittest discover -s tests` from the composer folder for the
+composer (223 tests).
