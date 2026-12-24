@@ -1,0 +1,52 @@
+{
+ "close calls (either hand could take it), per 100 moments": [
+  21.994100772566064,
+  16.496641197602127,
+  28.199535151589945
+ ],
+ "close calls where the other hand leads into a move no hand can make, %": [
+  1.73675009201325,
+  0.0,
+  4.353295050587914
+ ],
+ "the same, close calls on touch notes, %": [
+  1.0287584755669863,
+  0.0,
+  0.17543859649126795
+ ],
+ "the same, close calls on slides, %": [
+  1.0036693287286855,
+  0.0,
+  3.395675043834016
+ ],
+ "such traps per 1000 moments": [
+  3.81982565405028,
+  0.0,
+  9.301434816872641
+ ],
+ "close calls where the other hand makes the next moves hard (effort over 0.8), %": [
+  4.676573426573427,
+  0.6285377358490566,
+  9.79933110367893
+ ],
+ "close calls where the other hand makes the next moves brisk (effort over 0.6), %": [
+  14.420776591829224,
+  6.6635071090047395,
+  22.302500237665182
+ ],
+ "for comparison: close calls followed by brisk moves anyway, %": [
+  31.785977180714024,
+  8.333333333333334,
+  51.71143137897152
+ ],
+ "extra effort in the next 0.8 s if the other hand is used": [
+  0.04035757536569757,
+  -0.02876748650811542,
+  0.09559707537450865
+ ],
+ "of which leave a note no free hand can reach, per 1000": [
+  0.0,
+  0.0,
+  0.0
+ ]
+}

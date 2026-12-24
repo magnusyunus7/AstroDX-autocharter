@@ -1,0 +1,247 @@
+{
+ "charts": 60,
+ "median": 5.5,
+ "p10": 2.0,
+ "p90": 8.0,
+ "mean": 5.6,
+ "counts": [
+  1,
+  1,
+  1,
+  2,
+  2,
+  2,
+  2,
+  3,
+  3,
+  3,
+  3,
+  3,
+  4,
+  4,
+  4,
+  4,
+  4,
+  4,
+  4,
+  4,
+  4,
+  4,
+  4,
+  5,
+  5,
+  5,
+  5,
+  5,
+  5,
+  5,
+  6,
+  6,
+  6,
+  6,
+  6,
+  6,
+  6,
+  6,
+  6,
+  6,
+  6,
+  6,
+  7,
+  7,
+  7,
+  7,
+  7,
+  7,
+  7,
+  7,
+  8,
+  8,
+  8,
+  8,
+  8,
+  8,
+  9,
+  14,
+  15,
+  17
+ ],
+ "rows": {
+  "rests per minute (gaps of 0.6 s+)": [
+   9,
+   60
+  ],
+  "share of time with 2 notes/s or fewer": [
+   13,
+   60
+  ],
+  "longest stretch without a breather (s)": [
+   7,
+   60
+  ],
+  "notes per second, average": [
+   5,
+   60
+  ],
+  "notes per second, busiest second": [
+   7,
+   60
+  ],
+  "beats containing 32nds or odd subdivisions": [
+   3,
+   60
+  ],
+  "beats where the subdivision changes": [
+   4,
+   60
+  ],
+  "hand effort, 90th percentile move": [
+   5,
+   60
+  ],
+  "hand effort, hardest move": [
+   9,
+   60
+  ],
+  "same-hand leaps of 3+ buttons in under 0.25 s, per minute": [
+   3,
+   60
+  ],
+  "share of moments with crossed hands": [
+   3,
+   60
+  ],
+  "moves where a hand reaches the far side's middle buttons": [
+   8,
+   60
+  ],
+  "moves where a hand stays on its own half": [
+   7,
+   60
+  ],
+  "share of notes played by the right hand": [
+   4,
+   60
+  ],
+  "two-button chords with both notes on one side": [
+   6,
+   60
+  ],
+  "two-button chords on 2+3 or 6+7": [
+   2,
+   60
+  ],
+  "speed-up before the hardest moves hit the hand limit": [
+   11,
+   60
+  ],
+  "during a hold, the free hand must jump far within an 8th": [
+   3,
+   54
+  ],
+  "switches into touch notes within an 8th note": [
+   6,
+   60
+  ],
+  "switches out of touch notes within an 8th note": [
+   3,
+   60
+  ],
+  "slides after which the tracing hand gets a beat or more": [
+   9,
+   60
+  ],
+  "slide leaves a hand out of place, needed again within an 8th": [
+   8,
+   60
+  ],
+  "side-changing slides with a note right on their end": [
+   8,
+   60
+  ],
+  "opening 10 seconds: notes on the right half": [
+   7,
+   60
+  ],
+  "how unusual the note positions are (bits per note)": [
+   30,
+   60
+  ],
+  "notes in places official charts almost never use": [
+   27,
+   60
+  ],
+  "opening 10 seconds: distance from the most natural positions (bits)": [
+   20,
+   60
+  ],
+  "notes that must be read under a pinned arm, per 1000": [
+   1,
+   60
+  ],
+  "notes drawn on top of or right behind another, per 1000": [
+   2,
+   60
+  ],
+  "notes where the natural hand is not the comfortable one, per 100": [
+   10,
+   60
+  ],
+  "close calls: the other hand leads into an impossible move, %": [
+   5,
+   60
+  ],
+  "close calls: the other hand makes the next moves hard, %": [
+   8,
+   60
+  ],
+  "opening 10 s: notes played by the right hand, %": [
+   9,
+   60
+  ],
+  "opening 10 s: longest run by the left hand alone, % of it": [
+   10,
+   60
+  ],
+  "during a hold: notes the free hand plays beyond the holding hand, %": [
+   7,
+   33
+  ],
+  "slides that travel a beat or more, % of slides": [
+   9,
+   60
+  ],
+  "notes that start while a slide is travelling, %": [
+   10,
+   60
+  ],
+  "touch holds on the centre line, per 1000 notes": [
+   4,
+   60
+  ],
+  "chord-single-chord-single runs, % of onsets": [
+   9,
+   60
+  ],
+  "longest chord-single-chord-single run, onsets": [
+   9,
+   60
+  ],
+  "one button four or more times running, % of onsets": [
+   5,
+   60
+  ],
+  "in chord-single runs: presses on the other hand's half, per 100 onsets": [
+   4,
+   37
+  ],
+  "slide chains: fastest trace, screen radii per second": [
+   5,
+   60
+  ],
+  "5-second stretches that tilt more than nine official ones in ten, %": [
+   2,
+   60
+  ]
+ }
+}

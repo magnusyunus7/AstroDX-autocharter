@@ -14,6 +14,12 @@ Development is paused. What works today:
   1004 notes, with 7.0 to 7.3 hits a second in peaks, 4.9 to 5.5 in high
   parts and 2.5 to 3.5 in low parts and the outro. Generated charts have been
   measured but not playtested.
+- **Checks, a player and a second engine.** Any draft can be checked against
+  official charts, watched being played by two simulated hands, or played in
+  the browser; see [Check and watch a chart](#check-and-watch-a-chart). Charts
+  from the second engine, `autochart/`, have been played, and what the player
+  said is in [docs/FINDINGS.md](docs/FINDINGS.md), beside what both engines
+  measured.
 - **The section analyzer is a first draft.** On seven hand-labelled songs it
   gives 64.5% of bars the name the labels give. The target was 85%, and the
   analyzer alone does not reach it. With fixes made in the app, a song reaches
@@ -69,6 +75,8 @@ feature:
 | `composer/data/intensity-model.npz` | Per-bar density targets | In the repository; rebuild with `python -m astrodx.compose.intensity data/phrase-index.npz` |
 | `composer/data/allinone`, `composer/data/demucs` | Structure models and stems | [Song sections](#song-sections) |
 | `composer/data/hype-model.pkl` | Peaks and section starts | In the repository. Retraining needs ranked osu! map sets, which are not kept |
+| `data/library.pkl`, `placement.pkl`, `corpus.pkl` | The Autochart engine | Built from your own charts: [docs/ENGINE.md](docs/ENGINE.md#make-charts-from-your-own-library) |
+| `autochart/models` | Playability checks | In the repository; rebuild as described in [docs/ENGINE.md](docs/ENGINE.md#rebuilding-the-references) |
 | `data/projects` | Songs loaded into the app | Created as you use it |
 
 The analyzer and the app's section step need MERT, the intensity model and
@@ -124,6 +132,35 @@ The CLI and chart benchmark accept `--timing-method auto` and
 
 Reroll evaluates another set of candidates. Use Export ADX to play the draft
 in AstroDX. You can save a playtest note at the current playback timestamp.
+
+## Check and watch a chart
+
+After generating, two buttons help before you copy anything to a phone:
+
+- **Check playability** plays the chart with a simulated pair of hands (one
+  finger each, as on AstroDX) and compares it with official charts of the
+  level: how hard it plays, stretches without a light moment, places where the
+  chart gets lighter although the music gets heavier, spins that force the
+  other hand to take over, rule problems, and measures outside the official
+  range. Click a time to jump there. Official charts are outside a few ranges
+  themselves, so read it as a list of places to look at.
+- **Watch it played** opens the chart as AstroDX shows it, with two fingers
+  and hit sounds. You can play it yourself there with keys, mouse or touch, or
+  save the playthrough as a video.
+
+The same check runs on any `maidata.txt`:
+
+~~~text
+python -m autochart.playability path/to/maidata.txt --level 13+ --audio path/to/track.mp3
+~~~
+
+**Engine: Autochart** generates with the second engine instead of the
+composer. It stitches whole phrases of charts players like, for levels 13 to 15
+at one constant BPM, and needs a pattern library built from your own charts.
+[docs/ENGINE.md](docs/ENGINE.md) explains the setup and how it works,
+[docs/FINDINGS.md](docs/FINDINGS.md) compares what both engines found out about
+good charts, [docs/RESEARCH.md](docs/RESEARCH.md) is the research log, and
+[tools/README.md](tools/README.md) lists the research scripts.
 
 ## Local models and pattern data
 
@@ -344,6 +381,6 @@ python -m astrodx.compose.benchmark path/to/paired-songs --library composer/data
 ## Verify a local build
 
 With the app dependencies installed and FFmpeg available, run
-`python -m pytest tests` from the repo root for the app (39 tests) and
+`python -m pytest tests` from the repo root for the app and the checks (58 tests) and
 `python -m unittest discover -s tests` from the composer folder for the
 composer (223 tests).

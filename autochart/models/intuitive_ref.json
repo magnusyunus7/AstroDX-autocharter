@@ -1,0 +1,27 @@
+{
+ "natural hand is not the comfortable one, per 100 notes": [
+  6.586724324675167,
+  2.624499806376662,
+  10.693545794778776
+ ],
+ "by gut: notes no free hand can reach, per 1000": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "by gut: moves faster than a hand can go, per 1000": [
+  19.990994316683636,
+  0.0,
+  55.51791189955367
+ ],
+ "planned: moves faster than a hand can go, per 1000": [
+  19.999107544896578,
+  0.0,
+  49.01481295182087
+ ],
+ "extra effort per move when playing by gut": [
+  0.005527616340792916,
+  0.0008656994014270864,
+  0.011216957799936464
+ ]
+}

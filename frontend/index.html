@@ -63,6 +63,9 @@
         <label>Difficulty <select id="g-slot">
           <option value="4">Expert</option><option value="5" selected>Master</option><option value="6">Re:Master</option>
         </select></label>
+        <label title="The composer builds patterns from the song's attacks. Autochart borrows whole phrases from charts players like; it needs a pattern library built from your own charts.">Engine <select id="g-engine">
+          <option value="composer" selected>Composer</option><option value="autochart">Autochart</option>
+        </select></label>
         <label>Timing method <select id="g-timing-method">
           <option value="auto" selected>Automatic</option>
           <option value="trained">Trained model</option><option value="audio_rules">Audio rules</option>
@@ -110,10 +113,17 @@
       </details>
       <div class="gen-row" id="g-review-tools" hidden>
         <a id="g-report" class="button" target="_blank" rel="noopener">Generation report</a>
+        <button id="g-play-check" type="button">Check playability</button>
+        <a id="g-watch" class="button" target="_blank" rel="noopener" title="See two hands play the chart, play it yourself, or save it as a video">Watch it played</a>
         <label>Playtest note <input id="g-review-note" type="text" maxlength="1000" autocomplete="off"></label>
         <button id="g-review-save" type="button">Save at current time</button>
         <span id="g-review-status" class="small hint" aria-live="polite"></span>
+        <span id="g-play-status" class="small hint" aria-live="polite"></span>
       </div>
+      <details class="pacing-editor" id="g-play" hidden>
+        <summary id="g-play-summary">Playability</summary>
+        <ul id="g-play-list"></ul>
+      </details>
       <div class="gen-row" id="g-draft-preview" hidden>
         <span id="g-draft-preview-status" class="small hint" role="status"></span>
         <button id="g-close-draft-preview" type="button">Close draft preview</button>
