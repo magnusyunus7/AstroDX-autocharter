@@ -1,0 +1,67 @@
+{
+ "notes read while a hand is pinned, per 1000": [
+  78.39390736374231,
+  33.9957285205082,
+  136.23175704887768
+ ],
+ "  of those: under that arm": [
+  5.496974935177183,
+  0.0,
+  12.739361702127662
+ ],
+ "  of those: would be under it if mirrored": [
+  8.683376548545088,
+  2.2380952380952386,
+  16.0
+ ],
+ "  touch notes among those: under the arm": [
+  6.559057135536767,
+  0.0,
+  21.36904761904762
+ ],
+ "  touch notes: would be if mirrored": [
+  9.018703561363054,
+  0.0,
+  25.0
+ ],
+ "notes under an arm, per 1000 notes": [
+  4.3092934384909345,
+  0.0,
+  10.086043710204788
+ ],
+ "  played by the other hand, per 1000": [
+  3.1077504042785775,
+  0.0,
+  8.27443765818988
+ ],
+ "  arm raised to the top half, per 1000": [
+  3.2116432230262624,
+  0.0,
+  8.294883727070506
+ ],
+ "stacked: hold tail, per 1000": [
+  0.3839517214588359,
+  0.0,
+  1.2428563674289126
+ ],
+ "stacked: under a hold, per 1000": [
+  0.4291225122186989,
+  0.0,
+  1.3815980777765875
+ ],
+ "stacked: on a tap's lane, per 1000": [
+  0.20778563749537,
+  0.0,
+  0.0
+ ],
+ "stacked: touch on touch, per 1000": [
+  0.2123027165713563,
+  0.0,
+  0.0
+ ],
+ "stacked notes of any kind, per 1000": [
+  1.2331625877442611,
+  0.0,
+  3.2582071443430514
+ ]
+}

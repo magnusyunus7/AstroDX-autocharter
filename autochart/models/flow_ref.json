@@ -1,0 +1,197 @@
+{
+ "first note on the right": [
+  0.7103448275862069,
+  null,
+  null
+ ],
+ "first hold or slide on the right": [
+  0.6514084507042254,
+  null,
+  null
+ ],
+ "opening 10 s right-heavier": [
+  0.5275862068965518,
+  null,
+  null
+ ],
+ "opening 10 s left-heavier": [
+  0.32413793103448274,
+  null,
+  null
+ ],
+ "opening 10 s: notes on the right": [
+  0.5112548741581,
+  0.4370833333333333,
+  0.6
+ ],
+ "all notes on the right": [
+  0.5034980765169809,
+  0.48773583169209817,
+  0.5186207942457266
+ ],
+ "first note after a 2-beat rest on the right": [
+  0.5637181409295352,
+  0.33035714285714285,
+  0.8166666666666667
+ ],
+ "stream starts on the right": [
+  0.579581483830057,
+  0.4364130434782609,
+  0.75
+ ],
+ "during a hold: touch notes": [
+  0.37656343061346037,
+  0.0,
+  0.7514150943396227
+ ],
+ "during a hold: fast notes on the hold's own side*": [
+  0.09898793369154432,
+  0.0,
+  0.38461538461538464
+ ],
+ "after a hold: next note at once*": [
+  0.6774161778915078,
+  0.3992857142857143,
+  0.9475033738191633
+ ],
+ "after a hold, quick: next note 3 buttons away*": [
+  0.1838597919174703,
+  0.0,
+  0.35336134453781526
+ ],
+ "after a hold, quick: next note opposite*": [
+  0.0786178184005881,
+  0.0,
+  0.2
+ ],
+ "while one hand holds: other hand's move is quick and far": [
+  0.018403852769177848,
+  0.0,
+  0.06666666666666667
+ ],
+ "while one hand holds: other hand's move is quick": [
+  0.3715170278637771,
+  0.0,
+  0.6807017543859651
+ ],
+ "while one hand holds: other hand's effort, 90th pct*": [
+  0.4444709864997627,
+  0.17283948280357853,
+  0.8067242318741188
+ ],
+ "into touches within an 8th": [
+  0.25259564784525673,
+  0.0,
+  0.6034782608695652
+ ],
+ "into touches within an 8th, and far away": [
+  0.06898023040819229,
+  0.0,
+  0.20773993808049537
+ ],
+ "out of touches within an 8th": [
+  0.18990504747626186,
+  0.0,
+  0.4935897435897436
+ ],
+ "out of touches within an 8th, and far away": [
+  0.09095452273863068,
+  0.0,
+  0.245
+ ],
+ "touch notes per 1000": [
+  74.866068605397,
+  21.659130060292853,
+  130.69569230409743
+ ],
+ "after a slide (hand ends home): that hand rests a beat+": [
+  0.40582255083179297,
+  0.19391891891891894,
+  0.6666666666666666
+ ],
+ "after a slide (hand ends centre): that hand rests a beat+": [
+  0.38329979879275655,
+  0.15692307692307694,
+  0.6414285714285715
+ ],
+ "after a slide (hand ends far): that hand rests a beat+": [
+  0.36966394187102636,
+  0.12196969696969698,
+  0.6428571428571429
+ ],
+ "after a slide (hand ends crossed): that hand rests a beat+": [
+  0.4678860059549128,
+  0.15473684210526317,
+  0.8
+ ],
+ "after a slide: that hand rests a beat+": [
+  0.3971007961544239,
+  0.20767244094488188,
+  0.6172239108409322
+ ],
+ "after a slide away from home: that hand needed within an 8th": [
+  0.015625,
+  0.0,
+  0.044838709677419444
+ ],
+ "after a side-changing slide: next note at once": [
+  0.36039686975964225,
+  0.1836734693877551,
+  0.5490044798407169
+ ],
+ "after a side-changing slide: whole chart rests a beat+": [
+  0.12073784237003912,
+  0.03021390374331551,
+  0.2324579831932774
+ ],
+ "two-note chords on 2+3 or 6+7": [
+  0.009238931577021587,
+  0.0,
+  0.028465980280002183
+ ],
+ "placement: bits per note (grader)": [
+  1.974606380135689,
+  1.771765997668312,
+  2.2296362096770688
+ ],
+ "placement: notes above the official 99% line": [
+  0.010002652482863564,
+  0.0014370647746682434,
+  0.020762843909414977
+ ],
+ "placement: notes above the official 95% line": [
+  0.05000628219625581,
+  0.023825739149235175,
+  0.07550430504305043
+ ],
+ "placement: bits per note while the other hand holds": [
+  2.5103160188559355,
+  1.8078266728858026,
+  3.4042973147549573
+ ],
+ "placement: bits per note, opening 10 s": [
+  2.071902095339605,
+  1.6416361166580606,
+  2.6652836910802655
+ ],
+ "placement: bits behind the grader's first choice": [
+  0.6728316284996277,
+  0.5311217666517614,
+  0.8336096547224824
+ ],
+ "placement: notes 4+ bits behind the first choice": [
+  0.01590093674526392,
+  0.004634827538053345,
+  0.026818916093883628
+ ],
+ "placement: bits behind first choice, opening 10 s": [
+  0.6909132783821873,
+  0.36806617686863924,
+  1.0974712914752367
+ ],
+ "placement: notes 4+ bits behind, opening 10 s": [
+  0.01775147928994083,
+  0.0,
+  0.049350649350649374
+ ]
+}
