@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
 
-from backend import config, storage
+from backend import config, engines, storage
 from backend.api import sections
 from backend.api.projects import get_project_or_404
 from backend.export.astrodx import export_level, safe_name, with_artist
@@ -35,6 +35,7 @@ class DensityRange(BaseModel):
 
 
 class GenerateIn(BaseModel):
+    engine: Literal["composer", "autochart"] = "composer"
     level: str = "13+"
     slot: int = 5
     timing_method: Literal["auto", "trained", "audio_rules"] = "auto"
@@ -107,6 +108,36 @@ def generation_setup() -> dict[str, bool]:
     }
 
 
+@router.get("/engines")
+def list_engines() -> dict:
+    missing = engines.needs()
+    return {"composer": {"ready": find_spec("astrodx") is not None, "levels": LEVELS, "missing": []},
+            "autochart": {"ready": not missing, "levels": engines.LEVELS, "missing": missing}}
+
+
+def _generate_with_autochart(pid: str, p, body: GenerateIn) -> dict:
+    from astrodx.chart.maidata import read_maidata
+    from astrodx.compose.pipeline import _preview
+
+    if body.level not in engines.LEVELS:
+        raise HTTPException(400, f"the autochart engine makes levels {', '.join(engines.LEVELS)}")
+    if missing := engines.needs():
+        raise HTTPException(503, f"build the pattern library first (docs/ENGINE.md): {', '.join(missing)} missing in data/")
+    if len(p.timing.chart_tempo()) > 1:
+        raise HTTPException(422, "the autochart engine needs one constant BPM here; use the composer for this song")
+    if body.festival or body.slide_patterns or body.use_sections or body.density_ranges:
+        raise HTTPException(422, "Festival slides, technical patterns, sections and phrase pacing belong to the composer; turn them off or choose it")
+    try:
+        text, report = engines.generate(storage.project_dir(pid) / "track.mp3", title=p.title, level=body.level, slot=body.slot,
+                                        bpm=p.timing.bpm, first=p.timing.first, seed=body.seed or 0)
+        document = read_maidata(text)
+        difficulty, = document.difficulties
+        preview = _preview(document.parse(difficulty))
+    except (OSError, ValueError, LookupError, TypeError, RuntimeError) as error:
+        raise HTTPException(422, str(error)) from error
+    return {"notes": preview, "report": report, "maidata": text, "trace": report, "sections": None}
+
+
 @router.post("/projects/{pid}/generate")
 def generate_chart(pid: str, body: GenerateIn) -> dict:
     p = get_project_or_404(pid)
@@ -118,6 +149,8 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
         raise HTTPException(400, "confirm the timing first")
     if any(not (item.start < item.end <= p.duration) for item in body.density_ranges):
         raise HTTPException(422, "density ranges must start and end inside the song, in that order")
+    if body.engine == "autochart":
+        return _keep(pid, p, body, _generate_with_autochart(pid, p, body))
     library = config.FESTIVAL_LIBRARY if body.festival else config.MOTIF_LIBRARY
     if body.festival and not library.is_file():
         raise HTTPException(503, "build the festival slide motif library before enabling this option")
@@ -153,16 +186,23 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
                         automatic_timing=body.timing_method == "auto", **paced)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, RuntimeError) as error:
         raise HTTPException(422, str(error)) from error
+    return _keep(pid, p, body, {"notes": draft.preview, "report": draft.report, "maidata": draft.text,
+                                "trace": draft.trace, "sections": source})
+
+
+def _keep(pid: str, p, body: GenerateIn, draft: dict) -> dict:
+    """Save a finished draft, unless the song changed while it was being made."""
     latest = get_project_or_404(pid)
     if (latest.title, latest.timing) != (p.title, p.timing):
         raise HTTPException(409, "title or timing changed during generation; generate again")
-    stats = {"notes": draft.report["note_count"],
-             "nps": draft.report["note_count"] / draft.report["audio_duration_seconds"]}
-    result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level,
+    report = draft["report"]
+    stats = {"notes": report["note_count"],
+             "nps": report["note_count"] / report["audio_duration_seconds"]}
+    result = {"draft_id": uuid.uuid4().hex, "title": p.title, "level": body.level, "engine": body.engine,
               "slot": body.slot, "timing_method": body.timing_method, "festival": body.festival, "slide_patterns": body.slide_patterns,
-              "sections": source, "seed": draft.report["seed"], "stats": stats,
+              "sections": draft["sections"], "seed": report["seed"], "stats": stats,
               "density_ranges": [item.model_dump() for item in body.density_ranges],
-              "notes": draft.preview, "report": draft.report, "maidata": draft.text, "trace": draft.trace,
+              "notes": draft["notes"], "report": report, "maidata": draft["maidata"], "trace": draft["trace"],
               "timing_snapshot": p.timing.model_dump(mode="json")}
     _save_json(_gen_path(pid), result)
     return _public(result)

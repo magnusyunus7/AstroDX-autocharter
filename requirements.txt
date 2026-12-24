@@ -4,6 +4,11 @@ python-multipart
 pydantic>=2
 numpy
 librosa
+scipy
+scikit-learn
+soundfile
+imageio-ffmpeg
+pillow
 mutagen
 pytest
 httpx2

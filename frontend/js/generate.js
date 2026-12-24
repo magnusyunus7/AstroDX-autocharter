@@ -3,6 +3,7 @@
 // playback (scheduled on the audio clock, like the metronome).
 
 import { api, fmtTime } from "./api.js";
+import { PlayabilityPanel } from "./playability.js";
 
 const $ = (id) => document.getElementById(id);
 const LOOKAHEAD = 0.12;
@@ -23,6 +24,8 @@ export class GeneratePanel {
     this.densityRanges = [];
     this.feedback = [];
     this.setup = null;
+    this.engines = null;
+    this.playability = new PlayabilityPanel(player, timeline);
     this.showNotes = true;
     this.hitSounds = false;
     this.hitVolume = 0.5;
@@ -38,6 +41,7 @@ export class GeneratePanel {
     $("g-close-draft-preview").onclick = () => this._closeDraftPreview();
     $("g-timing-method").onchange = () => this._showSetup();
     $("g-festival").onchange = () => this._showSetup();
+    $("g-engine").onchange = () => this._showSetup();
     $("g-pacing-form").onsubmit = (event) => { event.preventDefault(); this.addDensityRange(); };
     for (const button of document.querySelectorAll("[data-pacing-playhead]")) {
       button.onclick = () => {
@@ -58,6 +62,7 @@ export class GeneratePanel {
     $("g-pacing-form").reset();
     this._renderDensityRanges();
     this._info("");
+    $("g-engine").value = "composer";
     $("g-timing-method").value = "auto";
     $("g-festival").checked = false;
     $("g-slide-patterns").checked = false;
@@ -81,6 +86,7 @@ export class GeneratePanel {
         this._renderDensityRanges();
         $("g-level").value = last.level;
         $("g-slot").value = String(last.slot);
+        $("g-engine").value = last.engine ?? "composer";
         $("g-timing-method").value = last.timing_method ?? "auto";
         $("g-festival").checked = !!last.festival;
         $("g-slide-patterns").checked = !!last.slide_patterns;
@@ -95,7 +101,7 @@ export class GeneratePanel {
 
   async _loadSetup() {
     try {
-      this.setup = await api.generationSetup();
+      [this.setup, this.engines] = await Promise.all([api.generationSetup(), api.engines()]);
       this._showSetup();
     } catch (error) {
       console.warn(error);
@@ -106,8 +112,15 @@ export class GeneratePanel {
     const setup = this.setup;
     const festival = $("g-festival").checked;
     const method = $("g-timing-method").value;
+    const engine = this.engines?.autochart;
+    const autochart = $("g-engine").value === "autochart";
+    for (const id of ["g-timing-method", "g-festival", "g-slide-patterns"]) $(id).disabled = autochart;
     let message = "";
-    if (setup && !setup.composer_installed) {
+    if (autochart && engine && !engine.ready) {
+      message = "Autochart needs a pattern library built from your own charts. See docs/ENGINE.md.";
+    } else if (autochart) {
+      message = "Autochart makes levels 13 to 15 at one constant BPM. Sections and phrase pacing apply to the composer.";
+    } else if (setup && !setup.composer_installed) {
       message = "Install the composer with python -m pip install -r requirements.txt from the repository root.";
     } else if (setup && festival && !setup.festival_library) {
       message = "Build the Festival slide motif library before using Festival slides.";
@@ -167,7 +180,11 @@ export class GeneratePanel {
     else $("g-export").removeAttribute("href");
     const review = !!this.result?.draft_id && !this.reviewPreview;
     $("g-review-tools").hidden = !review;
-    if (review) $("g-report").href = api.generationReportUrl(this.project.id);
+    if (review) {
+      $("g-report").href = api.generationReportUrl(this.project.id);
+      $("g-watch").href = api.playerUrl(this.project.id);
+    }
+    this.playability.show(this.project, this.result);
     if (!ok && !this.result) this._info("Confirm the timing to generate a chart.");
   }
 
@@ -212,20 +229,21 @@ export class GeneratePanel {
     this.project = p;
     const level = $("g-level").value, slot = +$("g-slot").value;
     const timing_method = $("g-timing-method").value;
-    const festival = $("g-festival").checked;
-    const slide_patterns = $("g-slide-patterns").checked;
+    const engine = $("g-engine").value, autochart = engine === "autochart";
+    const festival = !autochart && $("g-festival").checked;
+    const slide_patterns = !autochart && $("g-slide-patterns").checked;
     const seed = reroll ? (this.seed ?? 0) + 1 : null;
     $("g-generate").disabled = $("g-reroll").disabled = true;
-    this._info(this.sections.pacing ? "Generating by sections… this can take a few minutes." : "Generating…");
+    this._info(autochart ? "Autochart is working… this can take a few minutes." : this.sections.pacing ? "Generating by sections… this can take a few minutes." : "Generating…");
     try {
-      const density_ranges = this.densityRanges.slice();
-      const use_sections = this.sections.pacing;
-      const next = await api.generate(p.id, { level, slot, seed, festival, slide_patterns, density_ranges, timing_method, use_sections });
+      const density_ranges = autochart ? [] : this.densityRanges.slice();
+      const use_sections = !autochart && this.sections.pacing;
+      const next = await api.generate(p.id, { engine, level, slot, seed, festival, slide_patterns, density_ranges, timing_method, use_sections });
       if (this.project !== p) return;
       this.result = next;
       this.seed = next.seed;
       this._closeDraftPreview();
-      if (JSON.stringify(this.densityRanges) === JSON.stringify(density_ranges)) this._renderDensityRanges();
+      if (autochart || JSON.stringify(this.densityRanges) === JSON.stringify(density_ranges)) this._renderDensityRanges();
       $("g-review-status").textContent = "";
       this._summary();
       this._renderFeedback();
@@ -373,6 +391,11 @@ export class GeneratePanel {
       const types = `${report.note_types.hold || 0} holds · ${report.note_types.slide || 0} slides`;
       const touches = report.note_types.touch ? ` · ${report.note_types.touch} touches` : "";
       const chains = this.result.festival ? " · " + (report.festival_slides || 0) + " festival slides" : "";
+      if (report.engine === "autochart") {
+        const from = report.borrowed_from?.length ? " · borrows from " + report.borrowed_from.slice(0, 3).join(", ") : "";
+        this._info(`Lv ${this.result.level} · ${notes} · ${types}${touches} · autochart${from}`, "ok-text");
+        return;
+      }
       const candidates = report.candidates.filter((candidate) => !candidate.error).length;
       const warning = report.level_in_training_range === false ? " · level outside the timing model’s training range" : "";
       const method = report.timing_method === "audio_rules" ? " · audio rules" :
