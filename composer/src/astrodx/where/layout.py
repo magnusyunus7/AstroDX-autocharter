@@ -1,6 +1,6 @@
 """Assign relative motifs to the ring and construct a two-hand schedule."""
 
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -8,6 +8,7 @@ from fractions import Fraction
 from functools import cached_property, lru_cache
 from itertools import chain, groupby, islice, pairwise, product
 from math import dist, isfinite
+from random import Random
 
 from astrodx.chart.ir import GRID, ChartData, Hold, Path, Segment, SENSOR_GROUPS, Slide, Tap, Touch, TouchHold, valid_grand_v
 from astrodx.chart.maidata import TimedChart
@@ -18,6 +19,7 @@ from .rules import (CONTACT, EPSILON, HOLD_HAND_RECOVERY, QUICK_SLIDE, SLIDE_HAN
                     slide_duration, slide_landing_gap)
 
 from .repeats import repeat_allowed, run_contact, tap_history, tap_groups
+from .slide_style import MIRRORED, group_preference, ranked_routes, star_preference
 from .techniques import paired_slide_cells, preserve_surroundings, technique_options
 from .touch import point, slide_touch_ranges, turn_fraction
 from .transform import transform_notes
@@ -464,6 +466,12 @@ def _ordinary_slide_span(start, segment):
     return {"cw": clockwise, "ccw": counterclockwise}.get(segment.shape, min(clockwise, counterclockwise))
 
 
+def _crosses(note):
+    """Whether a slide runs straight to the button across the ring."""
+    return isinstance(note, Slide) and len(note.paths[0].segments) == 1 and (
+        note.paths[0].segments[0].shape == "-" and (note.paths[0].segments[0].end - note.start) % 8 == 4)
+
+
 def _authored_key(note):
     return (note.beat, note.start) if isinstance(note, Slide) else None
 
@@ -508,8 +516,8 @@ def _nearby_slide_endings(note, timing, shifts):
             yield end
 
 
-def _notes_fit_two_hands(notes, timing):
-    if any(not _slide_spans(note, timing) for note in notes):
+def _notes_fit_two_hands(notes, timing, authored=frozenset()):
+    if any(not _slide_spans(note, timing, authored) for note in notes):
         return False
     actions = _actions(notes, timing)
     return not has_pad_conflict(actions) and bool(_schedule(actions, EMPTY_HANDS))
@@ -1377,7 +1385,6 @@ def _spaced_slide_wait(bpm):
     return Fraction(1, 2) if bpm < 90 else Fraction(1)
 LONG_SLIDE_TRAVEL = (Fraction(2), Fraction(1))    # beats
 LONG_SLIDE_SPACING = 2.0          # seconds between the long slides added here
-LONG_SLIDE_ROUTES = ((4, "-"), (3, "cw"), (-3, "-"), (-4, "ccw"), (3, "-"), (-3, "ccw"), (4, "cw"))
 SPACED_SLIDE_ROUTES = ((2, "-"), (-2, "-"), (3, "-"), (-3, "-"), (2, "^"), (-2, "^"), (3, "^"), (-3, "^"))
 
 
@@ -1390,12 +1397,11 @@ def _paths_cross(first, second):
     return inside(c) != inside(d)
 
 
-def _spaced_slide_options(taps, timing, rotation, duration=None):
+def _spaced_slide_options(taps, timing, rotation):
     """Slides launched from these taps: one route, mirrored for a pair."""
     bpm = timing.chart.bpm_at(taps[0].beat)
-    routes = SPACED_SLIDE_ROUTES if duration is None else LONG_SLIDE_ROUTES
-    duration = duration or slide_duration(QUICK_SLIDE, bpm)
-    routes = routes[rotation % len(routes):] + routes[:rotation % len(routes)]
+    duration = slide_duration(QUICK_SLIDE, bpm)
+    routes = SPACED_SLIDE_ROUTES[rotation % len(SPACED_SLIDE_ROUTES):] + SPACED_SLIDE_ROUTES[:rotation % len(SPACED_SLIDE_ROUTES)]
     for step, shape in routes:
         slides = []
         for index, tap in enumerate(taps):
@@ -1407,6 +1413,27 @@ def _spaced_slide_options(taps, timing, rotation, duration=None):
         if len(slides) == 2 and _paths_cross(*((slide.start, slide.paths[0].segments[-1].end) for slide in slides)):
             continue
         yield slides
+
+
+def _styled_slide_options(taps, timing, travel, others):
+    """Slides launched from these taps, in the order authored charts suggest; of a pair, one may stay a tap."""
+    beat, bpm = taps[0].beat, timing.chart.bpm_at(taps[0].beat)
+    wait, travel = _spaced_slide_wait(bpm), travel or slide_duration(QUICK_SLIDE, bpm)
+
+    def slide(tap, step, shape):
+        end = (tap.button - 1 + step) % 8 + 1
+        return Slide(beat, tap.button, (Path((Segment(shape, end, length=travel),), wait),))
+    if len(taps) == 2:
+        first, second = taps
+        for step, shape in ranked_routes(beat, first.button, wait, travel, others):
+            for pair in ((slide(first, step, shape), slide(second, -step, MIRRORED[shape])),
+                         (slide(first, step, shape), slide(second, step, shape))):
+                if not _paths_cross(*((star.start, star.paths[0].segments[-1].end) for star in pair)):
+                    yield list(pair)
+    for tap in taps:
+        rest = [other for other in taps if other is not tap]
+        for step, shape in ranked_routes(beat, tap.button, wait, travel, [*others, *rest]):
+            yield [slide(tap, step, shape), *rest]
 
 
 def _brushes(notes, timing):
@@ -1456,8 +1483,9 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff,
     per second. The best supported launches go first, and tap pairs become
     mirrored slide pairs. `long_share` of the slides travel a beat or more:
     those go first, where the fewest hits fall during the travel. Taps at the
-    `skip` beats stay taps. With a set of `failed` tries, which it grows, no
-    slide may pass a button as that is hit.
+    `skip` beats stay taps. With a set of `failed` tries, which it grows, the
+    slides take authored habits (see slide_style), and none may pass a button
+    as that is hit.
     """
     moments = [(timing.audio_seconds(beat), tuple(notes))
                for beat, notes in groupby(layout.notes, key=lambda note: note.beat)]
@@ -1501,10 +1529,29 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff,
     long_wanted = min(wanted, round(long_share * target * len(active)) - already)
     queue = [(seconds, taps, travel) for _, _, seconds, taps, travel in
              sorted(long_candidates, key=lambda item: (item[0], -item[4], item[1], item[2]))]
-    queue += [(seconds, taps, None) for _, seconds, taps in sorted(candidates, key=lambda item: (-item[0], item[1]))]
+    hits = [notes[0].beat for _, notes in moments]
+    stars = [float(notes[0].beat) for _, notes in moments if any(isinstance(note, Slide) for note in notes)]
+
+    def short_slides():
+        """The best supported first; with authored habits, each choice also looks at the slides placed so far."""
+        left = sorted(candidates, key=lambda item: (-item[0], item[1]))
+        if failed is None:
+            yield from ((seconds, taps, None) for _, seconds, taps in left)
+            return
+        scored = []
+        for strength, seconds, taps in left:
+            beat = taps[0].beat
+            bpm = timing.chart.bpm_at(beat)
+            landing = beat + _spaced_slide_wait(bpm) + slide_duration(QUICK_SLIDE, bpm)
+            low, high = bisect_left(hits, landing - 1), bisect_right(hits, landing + 1)
+            scored.append((strength * star_preference(beat, landing, hits[low:high]), float(beat), seconds, taps))
+        while scored:
+            best = max(range(len(scored)), key=lambda index: scored[index][0] * group_preference(scored[index][1], stars))
+            _, _, seconds, taps = scored.pop(best)
+            yield seconds, taps, None
     added = 0
     long_times, used = [], set()
-    for seconds, taps, travel in queue:
+    for seconds, taps, travel in chain(queue, short_slides()):
         if wanted <= 0:
             break
         if seconds in used or (travel is not None and (
@@ -1516,12 +1563,16 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff,
             if (seconds, travel) in failed:
                 continue
             brushes = _brushes([*context, *taps], timing)
-        for slides in _spaced_slide_options(taps, timing, added, travel):
-            if not all(_slide_spans(slide, timing) for slide in slides):
+        options = (_spaced_slide_options(taps, timing, added) if failed is None
+                   else _styled_slide_options(taps, timing, travel, context))
+        for slides in options:
+            # Half a beat is enough to cross the ring in a straight line, as a quarter of authored slides do.
+            keys = layout.authored | {_authored_key(slide) for slide in slides if failed is not None and _crosses(slide)}
+            if not all(_slide_spans(slide, timing, keys) for slide in slides):
                 continue
             if failed is not None and _brushes([*context, *slides], timing) > brushes:
                 continue
-            if not _notes_fit_two_hands([*context, *slides], timing):
+            if not _notes_fit_two_hands([*context, *slides], timing, keys):
                 continue
             ordered = ChartData(timing.chart.tempo, [*others, *slides]).canonical().notes
             actions = _actions(ordered, timing, layout.techniques)
@@ -1529,13 +1580,15 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff,
                     or not (schedules := _schedule(actions, EMPTY_HANDS))):
                 continue
             _, hands, schedule = schedules[0]
-            reason = "spaced_slide_pair" if len(slides) == 2 else "spaced_slide"
+            launched = sum(isinstance(note, Slide) for note in slides)
+            reason = "spaced_slide_pair" if launched == 2 else "spaced_slide"
             used.add(seconds)
+            insort(stars, float(taps[0].beat))
             if travel is not None:
                 reason = "long_" + reason
                 long_wanted -= 1
                 long_times.append(seconds)
-            layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
+            layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule, authored=frozenset(keys),
                              adjustments=layout.adjustments + ((int(taps[0].beat // 4), reason),))
             wanted -= 1
             added += 1
@@ -1592,6 +1645,7 @@ def _finish_trigger_taps(layout, timing, repeat_accents, drop_landings=False, cl
     silent wait.
     """
     slides = [note for note in layout.notes if isinstance(note, Slide) and note.paths]
+    landings = set(_untriggered_landings(layout.notes, timing)) if clear else ()
     for slide in slides:
         beat = _launch_moment(slide, timing)
         if beat is None:
@@ -1608,6 +1662,9 @@ def _finish_trigger_taps(layout, timing, repeat_accents, drop_landings=False, cl
         others = [note for note in layout.notes if note is not tap]
         trigger = replace(tap, button=slide.start)
         if clear:
+            # Authored charts let about half of these stars leave without a tap; one that ends on a hit needs it.
+            if slide not in landings and Random(f"{beat}").random() < 0.5:
+                continue
             near = _nearby(others, timing, timing.audio_seconds(beat))
             if _brushes([*near, trigger], timing) > _brushes([*near, tap], timing):
                 continue

@@ -360,7 +360,9 @@ phrase line, where the music is calmest: at least every 32 seconds at 14 and
 every 22 at 13+, where the sections leave room for one. They stay out of the
 bars that lead into a heavier section, and out of builds unless one is too long
 to play through. These charts also get about 48 slides a minute as their target,
-a quarter of them travelling a beat or more. Your own density windows and ramps
+a quarter of them travelling a beat or more. Each slide added this way repeats
+or mirrors the one before it where it can and takes its route as often as
+authored charts do ([what was measured](docs/RESEARCH.md#technical-slides)). Your own density windows and ramps
 win over all of this.
 Use the same --bpm and --first as the labels file gives for the song.
 

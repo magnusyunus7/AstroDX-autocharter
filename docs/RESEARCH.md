@@ -3061,3 +3061,42 @@ Measured bar by bar on 235 official charts, 13+ to 14+, whose audio is in `data/
 
 `python tools/energy.py check KEY CHART.txt [first bar number]` prints both curves and lists each 2-bar step where the chart goes against the sound; `python tools/energy.py learn` relearns the weights (45 s).
 L (`out/L`) was checked too: .76, 2.28 times, no step against the sound; left as it is.
+
+## Technical slides
+
+How authored charts place slides, to guide the slides the composer adds to section-paced charts. Three sources:
+the motif library (50,989 simple slides of 1,191 charts, levels 13 to 14.9, one- and two-bar patterns), passages of
+six chart videos and a few tutorials read without sound, and what players and charters write.
+
+The library has no BPM, no left or right hand and no compound shapes, so it cannot speak on those. It shows what is
+common, not what is fun.
+
+| | authored | added slides before | paced drafts before | paced drafts now |
+|---|---|---|---|---|
+| same or mirrored route as the slide up to 2 beats before (chance 18%) | 55% | 19% | 39% | 54% |
+| straight across the ring | 26% | 10% | 4% | 9% |
+| a tap beside the star | 24% | 2% | 18% | 27% |
+| ends on a hit | 37% | 60% | 56% | 55% |
+| a hit on the star's button as it leaves | 34% | 72% | 73% | 68% |
+
+"Added slides" are only those the composer adds; "paced drafts" are all slides in the seven labelled songs at 13+ and
+14, seed 0. "Same or mirrored" counts in the library are for the next slide in the same pattern.
+
+- **What decides a route** is how common it is, then the slide before it, then a slide at the same time. Where the
+  next hit falls mostly rules out ending on that button. Carrying on the movement of the taps before the star, and
+  chaining the next star from the end button, are near chance, so neither is a rule.
+- **Free hand:** a hit at the landing lies on the side the star does not sweep 86% of the time (chance 50%).
+- **Groups:** about half of all slides have another star within a beat; 76% of stars sit on a beat.
+- **Seen in videos:** a tap that launches the star; loops of a launching tap and the next star on the mirrored
+  button ([Umiyuri](https://www.youtube.com/watch?v=9ngvnYT4ydc)); one hand tracing a chain while the other presses
+  the stars, closed by a longer arc ([Fantasia](https://www.youtube.com/watch?v=H-3E94u01oY)); stars that keep
+  coming back to one button ([Last Kingdom](https://www.youtube.com/watch?v=L5_dcvy49rA)); whole phrases answered in
+  mirror ([Fragrance](https://www.youtube.com/watch?v=4rovR-EZctE)).
+- **Players write** that slides eating a nearby note are what they dislike most
+  ([one example](https://keionkakimasen.hatenadiary.com/entry/2021/01/10/120000)), and that slides which untwist the
+  body or launch in time with the taps feel good ([one player](https://note.com/halphy/n/n4ef2e39b9a36)).
+
+Built: route weights, answers, groups, the free hand's side and single slides out of chords
+(`composer/src/astrodx/where/slide_style.py`). Not built: whole loops and one-hand chains as patterns of their own.
+Landings on a hit barely moved, because at these densities most half-beat landings have one. Nobody has played these
+charts yet.
