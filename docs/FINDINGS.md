@@ -78,6 +78,10 @@ After playing two section-paced charts of the composer (2027-01-01): the amount 
 table above had been inside the official range. What was behind it, and what changed, is in
 [RESEARCH.md](RESEARCH.md#follow-the-music-and-the-hands).
 
+On the next version, the same day: "still not enough". Not every beat needs a note; a chart has to know when to rest.
+The end of each pattern has to lead into the next: a slide that leaves the right hand on the left half is fine when the
+next pattern starts with that hand there. See [Rests and hand-overs](RESEARCH.md#rests-and-hand-overs).
+
 ## Open questions
 
 - Apart from what play counts and votes say, "liked" and "disliked" here mean one player's opinion. Comments from more

@@ -177,7 +177,7 @@ def labelling(pid: str, project) -> dict | None:
 
 def compose_arguments(pid: str, project, level: float) -> dict:
     """Extra arguments for compose() that pace a chart by the project's sections."""
-    from astrodx.compose.sections import level_notes_per_second, section_pacing, section_phrase_grid, section_shape
+    from astrodx.compose.sections import paced_notes_per_second, section_pacing, section_phrase_grid, section_shape
 
     stored = labelling(pid, project)
     if stored is None:
@@ -190,7 +190,7 @@ def compose_arguments(pid: str, project, level: float) -> dict:
             os.environ.setdefault(key, value)
     extra = {"section_windows": windows, "section_shape": partial(section_shape, stored, level),
              "section_ramps": ramps, "phrase_grid": section_phrase_grid(stored),
-             "section_shares": level_notes_per_second(level), "source": stored["source"]}
+             "section_shares": paced_notes_per_second(level), "source": stored["source"]}
     if (snapshot / "config.json").is_file():
         extra["mert_model"] = snapshot
         if (data / "phrase-index.npz").is_file():

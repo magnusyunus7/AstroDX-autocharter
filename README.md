@@ -10,10 +10,11 @@ Development is paused. What works today:
 
 - **The app** takes a song from upload to an exported `.adx`: confirm the
   timing, analyse and fix the sections, generate, export.
-- **Section-paced charts.** A level 13+ chart of a 175 BPM song came out at
-  1004 notes, with 7.0 to 7.3 hits a second in peaks, 4.9 to 5.5 in high
-  parts and 2.5 to 3.5 in low parts and the outro. Generated charts have been
-  measured but not playtested.
+- **Section-paced charts.** Density follows the song's sections, and the
+  rhythms are whole two-bar rhythms of authored charts, with their rests. Two
+  versions were played and called too hectic and too full; what changed is in
+  [docs/RESEARCH.md](docs/RESEARCH.md#rests-and-hand-overs). The latest version
+  has been measured but not played.
 - **Checks, a player and a second engine.** Any draft can be checked against
   official charts, watched being played by two simulated hands, or played in
   the browser; see [Check and watch a chart](#check-and-watch-a-chart). Charts
@@ -400,4 +401,4 @@ python -m astrodx.compose.benchmark path/to/paired-songs --library composer/data
 With the app dependencies installed and FFmpeg available, run
 `python -m pytest tests` from the repo root for the app and the checks (58 tests) and
 `python -m unittest discover -s tests` from the composer folder for the
-composer (264 tests).
+composer (288 tests).

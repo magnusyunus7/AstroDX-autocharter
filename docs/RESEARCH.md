@@ -3144,4 +3144,67 @@ Built:
 
 Still open: fewer full rests than most authored charts of 13+ (FORTALiCE goes 51 s without one, authored 16 to 30),
 which follows from keeping peaks full. The peak to quiet ratio is above the authored 1.7 to 2.5 in most songs (up to
-3.4). Nobody has played these charts yet.
+3.4). These charts were played next: still not enough, see [Rests and hand-overs](#rests-and-hand-overs).
+
+## Rests and hand-overs
+
+2027-01-01. Verdict on the charts above: "still not enough, not every beat needs to have notes, know when to rest", and
+the start and end of a pattern should lead into the next. A slide may end at button 6 with the right hand if the next
+pattern starts so that the right hand belongs there.
+
+### What authored charts and players do
+
+Two-bar rhythms of the motif library, straight sixteenths:
+
+- About one beat in six has no hit on the beat: 8 to 9% are empty and 8 to 9% are hit off the beat only. Ours: 4 to 7%.
+- Notes bunch into runs and then stop. At level 14, 44% of gaps are sixteenths (ours 33%).
+- At 6 to 8 hits a bar, one two-bar window in four holds a whole beat of silence. Eight beats alike are 4% of windows.
+
+Six hand-cam videos at 13 to 14, and shorter looks at two more, stepped through by eye, 17 transitions noted:
+
+- A slide that ended crossed was followed by that hand's next slide from about the same button, leading home, or by
+  0.65 s or more without a note for that hand. None was followed by a quick tap on the far side.
+- One hand resting on a hold while the other walks is much more common than both hands resting. Both rest at the ends of
+  phrases, for half a beat to a beat, and not at every one.
+
+### Built
+
+- `when/rhythms.py` takes whole two-bar rhythms from charts near the level, in place of positions one by one. A rhythm
+  is chosen for how it sits on the attacks, how near it comes to the hits each bar asks for, how common it is, whether
+  the phrase has played it, and its shape: bare beats and a breath at the end of a phrase count for it, eight equal
+  beats and stray bursts against it. Bars that ask for very different numbers of hits do not share a rhythm.
+- Paced charts aim at 0.9 of the average notes per second of their level. Very dense bars come out up to a tenth short of
+  their share on top of that, which was left alone because the charts were called hectic twice.
+- `where/layout.py` weighs whole hand-overs when it turns and mirrors a pattern: the time a move needs against the time
+  there is, whose half the button is on, and whether the arms cross. A slide may end on the far side at no cost; what
+  costs is a hit for that hand in the next 0.65 s that is not a slide from there, or the other hand reaching past it.
+  Added slides choose among the first four authored routes by the same cost.
+
+### Measured
+
+Eleven of the fourteen labelled charts (seven songs at 13+, four at 14; Manic, OiL and Verflucht 14 were not remade),
+seed 0. Hands are those of the simulated player in `autochart/`.
+
+| | before | now | authored |
+|---|---|---|---|
+| joins between patterns with arms crossed | 9.9% | 7.6% | 3.7% |
+| joins more unusual than nine in ten authored ones | 14.3% | 10.5% | 10% |
+| slides ending deep on the far side | 27% | 21% | 19% |
+| quick press on the far side after such a slide | 24% | 25% | 27-29% (none in the videos) |
+| empty beats, 13+ / 14 | 7% / 4% | 17% / 12% | 9% / 8% |
+| beats hit off the beat only (`..x.`), 13+ / 14 | 0.1% / 0.1% | 11% / 6% | 8% / 7% |
+| longest stretch without a rest, FORTALiCE 13+ | 51 s | 20 s | 16-30 s |
+
+The authored hand figures are estimates: the library stores patterns turned one by one, so 814 chains of overlapping
+patterns were put back together and given one rotation each.
+
+Still open:
+
+- Crossed arms at joins are still twice as common as in authored charts. In a test with fixed rhythms they fell to 6.0%.
+- After a slide that ends deep, the other hand reaches past its own half as often as before: 57 times in about 600
+  slides in the test with fixed rhythms.
+- Six hits in the eleven charts land on a button a slide has just swept over (one in Aoi 14, none in FORTALiCE 13+).
+  The charts before had one in fourteen.
+- Level 14 charts are now estimated at 13.4 to 13.6 and 13+ at 13.1 to 13.5. They are lighter than their label.
+- Level 14 has 29% of gaps in sixteenths against 44%: runs are still rarer than in authored charts.
+- Nobody has played these charts yet.

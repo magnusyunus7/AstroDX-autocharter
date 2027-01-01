@@ -42,6 +42,25 @@ HAND_SHIFT_FAR_FLOOR = 0.06
 HAND_SHIFT_COMFORT = 0.10
 HAND_SHIFT_COST = 0.35
 MOTIF_VARIATION_EXTRA_COST = 0.25
+# Section-paced charts weigh a whole hand-over: how hard the move is in the time there is, whose half the button
+# is on, and whether the arms end up crossed. Seconds a hand needs to act again, still and per ring radius, from
+# 553,000 same-hand moves of official charts (autochart/player.py); a move that takes all of its time costs 1.
+MOVE_SECONDS, MOVE_SECONDS_PER_RADIUS = 0.0107, 0.0583
+# How rarely the left hand presses buttons 1 to 8 in official charts, scaled to 1; the right hand mirrors it.
+FAR_SIDE = (0.47, 0.99, 0.94, 0.26, 0.08, 0.01, 0.0, 0.08)
+FAR_SIDE_COST = 0.5
+# Arms cross when the left hand is this far to the right of the right hand, in ring radii. In hand videos a hand
+# that had ended a slide on the far side was home 0.65 s later, unless its next slide started from there.
+CROSSED_BY = 0.35
+CROSSED_COST = 0.5
+HOME_SECONDS = 0.65
+# Until then such a hand takes no other hit, and the other hand keeps off the buttons beyond it.
+DEEP_END = 0.9                  # of FAR_SIDE: the middle buttons of the other half
+DEEP_END_COST = 1.0
+# An added slide takes the easiest hand-over among the first routes drawn from authored charts. A later route has
+# to be easier by this much per place, so that the mix of routes stays theirs.
+SLIDE_ROUTES_WEIGHED = 4
+SLIDE_ROUTE_COST = 0.15
 TRIPLET_SLIDE_DURATIONS = (Fraction(1, 6), Fraction(1, 3))
 SLOW_SLIDE_WAITS = (Fraction(1), Fraction(5, 6), Fraction(3, 4), Fraction(2, 3))
 
@@ -61,6 +80,7 @@ class Action:
     sweep: tuple[tuple[int, float, float], ...] = ()
     sensor: str | None = None
     touch_sweep: tuple[tuple[str, float, float], ...] = ()
+    linked: bool = False            # cost this action as part of a hand-over (section-paced charts)
 
 
 @dataclass(frozen=True)
@@ -68,6 +88,7 @@ class Hand:
     until: float = -1.0
     button: int = -1
     sensor: str | None = None
+    slid: bool = False              # got there on a slide (section-paced charts)
 
 
 EMPTY_HANDS = (Hand(), Hand())
@@ -92,6 +113,8 @@ class Layout:
 
 
 class _LayoutTiming(TimedChart):
+    linked_hands = False
+
     @cached_property
     def _cached_audio_seconds(self):
         return lru_cache(maxsize=4096)(super().audio_seconds)
@@ -102,6 +125,41 @@ class _LayoutTiming(TimedChart):
 
 def _distance(a, b):
     return min((a - b) % 8, (b - a) % 8)
+
+
+@lru_cache(maxsize=None)
+def _far_side(button, side):
+    return FAR_SIDE[button if side == 0 else 7 - button]
+
+
+def _ended_deep(hand, side, now):
+    return (hand.slid and hand.until + HOME_SECONDS > now and not hand.sensor
+            and _far_side(hand.button, side) >= DEEP_END)
+
+
+def _hand_over_cost(hands, action, side):
+    """What it takes one hand to go on from where it is, and whether the arms cross while the other is still there."""
+    hand, other = hands[side], hands[1 - side]
+    to = point(action.button, action.sensor)
+    far = 0.0 if action.sensor == "C" else _far_side(action.button, side)
+    cost = 0.0
+    if hand.button != -1:
+        # `until` holds the time a finger stays down; the official figures count from press to press.
+        free = max(0.03, action.start - hand.until + CONTACT)
+        needed = MOVE_SECONDS + MOVE_SECONDS_PER_RADIUS * dist(point(hand.button, hand.sensor), to)
+        cost += (needed / free) ** 2
+        if (not hand.sensor and hand.until + HOME_SECONDS > action.start
+                and _distance(hand.button, action.button) <= 1
+                and (action.kind == "slide" or (action.kind == "star" and hand.slid))):
+            far = 0.0           # already there from its last slide, or its star: the next slide takes it on
+        elif _ended_deep(hand, side, action.start):
+            cost += DEEP_END_COST
+    cost += FAR_SIDE_COST * far
+    if other.button != -1 and other.until + HOME_SECONDS > action.start:
+        across = to[0] - point(other.button, other.sensor)[0]
+        if (across if side == 0 else -across) > CROSSED_BY:
+            cost += DEEP_END_COST if _ended_deep(other, 1 - side, action.start) else CROSSED_COST
+    return cost
 
 
 def _hand_cost(hands, action, side, floors=None):
@@ -127,12 +185,19 @@ def _hand_cost(hands, action, side, floors=None):
             return None
         # Farther moves need more room, so the cost grows with the distance.
         shift = HAND_SHIFT_COST * (movement - 1) * max(0.0, HAND_SHIFT_COMFORT - free) / HAND_SHIFT_COMFORT
+    if action.linked:
+        return _hand_over_cost(hands, action, side)
     away = action.sensor != "C" and (action.button >= 4) == (side == 1)
     return 0.075 * movement + 0.18 * away + shift
 
 
+def _hand_after(action):
+    return Hand(action.end + action.recovery, action.destination, action.sensor,
+                action.linked and action.kind == "slide")
+
+
 def _replace_hand(hands, side, action):
-    replacement = Hand(action.end + action.recovery, action.destination, action.sensor)
+    replacement = _hand_after(action)
     return (replacement, hands[1]) if side == 0 else (hands[0], replacement)
 
 
@@ -143,7 +208,7 @@ def _schedule(actions, initial_hands, floors=None):
     for action in actions:
         candidates = {}
         group, opposite = action.affinity if action.affinity is not None else (None, 0)
-        replacement = Hand(action.end + action.recovery, action.destination, action.sensor)
+        replacement = _hand_after(action)
         for total, hands, used in states:
             sides = (0, 1)
             if affinities:
@@ -325,6 +390,8 @@ def _actions(notes, timing, techniques=()):
                                pad_gap=last.pad_gap, handoffs=turns,
                                sweep=tuple(contact for part in parts for contact in part.sweep),
                                touch_sweep=tuple(contact for part in parts for contact in part.touch_sweep)))
+    if getattr(timing, "linked_hands", False):
+        actions = [replace(action, linked=True) for action in actions]
     return sorted(actions, key=lambda action: (action.start, action.end, action.button, action.destination))
 
 
@@ -780,7 +847,7 @@ def _fit_repeats(history, notes, accents, timing=None, carried=()):
     return tuple(varied)
 
 
-def _single_taps(start, anchors, bar, fallback, quiet, repeat_accents):
+def _single_taps(start, anchors, bar, fallback, quiet, repeat_accents, linked=False):
     state = start
     dropped = start.dropped
     adjustments = ((bar, "single_tap_fallback"),) if fallback else ()
@@ -801,7 +868,7 @@ def _single_taps(start, anchors, bar, fallback, quiet, repeat_accents):
                 tap = Tap(beat, lane + 1)
                 if not repeat_allowed(tap, recent, repeat_accents):
                     continue
-                action = Action(time, time + CONTACT, lane, lane, "tap")
+                action = Action(time, time + CONTACT, lane, lane, "tap", linked=linked)
                 cost = _hand_cost(state.hands, action, side)
                 if cost is None or (carried and has_pad_conflict([*carried, action])):
                     continue
@@ -1438,6 +1505,23 @@ def _styled_slide_options(taps, timing, travel, others):
             yield [slide(tap, step, shape), *rest]
 
 
+def _easiest_first(options, context, timing):
+    """Of the first routes, the one that leaves the hands best placed for what comes next, then the others."""
+    first = list(islice(options, SLIDE_ROUTES_WEIGHED))
+    weighed, others = [], []
+    for rank, slides in enumerate(first):
+        # A lone slide always asks less of the hands than a pair, so only like is weighed against like.
+        if sum(isinstance(note, Slide) for note in slides) != sum(isinstance(note, Slide) for note in first[0]):
+            others.append(slides)
+            continue
+        notes = sorted([*context, *slides], key=lambda note: note.beat)
+        states = _schedule(_actions(notes, timing), EMPTY_HANDS)
+        weighed.append((states[0][0] + SLIDE_ROUTE_COST * rank if states else float("inf"), rank, slides))
+    yield from (slides for _, _, slides in sorted(weighed, key=lambda item: item[:2]))
+    yield from others
+    yield from options
+
+
 def _brushes(notes, timing):
     """How many buttons are hit just as a star passes them, or right after a star on the same button.
 
@@ -1577,7 +1661,7 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff,
                 continue
             brushes = _brushes([*context, *taps], timing)
         options = (_spaced_slide_options(taps, timing, added) if failed is None
-                   else _styled_slide_options(taps, timing, travel, context))
+                   else _easiest_first(_styled_slide_options(taps, timing, travel, context), context, timing))
         for slides in options:
             # Half a beat is enough to cross the ring in a straight line, as a quarter of authored slides do.
             keys = layout.authored | {_authored_key(slide) for slide in slides if failed is not None and _crosses(slide)}
@@ -2142,6 +2226,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     if not isfinite(cutoff) or not 0 < cutoff <= duration:
         raise ValueError("song end must lie inside the audio")
     timing = _LayoutTiming(ChartData(tempo, []), first, {})
+    timing.linked_hands = paced
     trimmed = 0
     states = [Layout()]
     requested = 0
@@ -2234,7 +2319,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                 states = technical
                 continue
         if option is None:
-            states = [_single_taps(state, anchors, bar, False, quiet, repeat_accents) for state in states]
+            states = [_single_taps(state, anchors, bar, False, quiet, repeat_accents, paced) for state in states]
             continue
         groups = option["gestures_by_anchor"][:count]
         choices = _layout_candidates(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
@@ -2371,7 +2456,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
         if not choices:
             choices = _partial_motif(states, anchors, groups, timing, motif_scale, boundary, bar, quiet,
                                      repeat_accents, next_anchors)
-        states = choices or [_single_taps(state, anchors, bar, True, quiet, repeat_accents) for state in states]
+        states = choices or [_single_taps(state, anchors, bar, True, quiet, repeat_accents, paced) for state in states]
     best = min(states, key=lambda item: (item.dropped, item.cost))
     simplified_contacts = _simplified_contacts(windows, best.notes, best.adjustments, scale)
     paired_slides = None
