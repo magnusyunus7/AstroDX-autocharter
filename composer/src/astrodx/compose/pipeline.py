@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from astrodx.audio.command import build_features
+from astrodx.audio.timing import grid_offset
 from astrodx.chart.ir import ChartData, Hold, Slide, Touch, TouchHold
 from astrodx.chart.maidata import TimedChart
 from astrodx.patterns.retrieve import retrieve
@@ -21,7 +22,7 @@ from astrodx.phrases.repeats import copied_repeats, repeat_plan
 from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
 from astrodx.when.data import candidate_grid, difficulty_grid
-from astrodx.when.density import REFERENCE_LEVEL, difficulty_settings
+from astrodx.when.density import REFERENCE_LEVEL, difficulty_settings, override_density
 from astrodx.when.rules import doubled_pulse_starts
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange, arrangeable, motif_window_checker
@@ -39,6 +40,7 @@ SPACED_CHORD_RATE = 0.45
 # Authored Master slide share is close to this divided by the active hits per second.
 SPACED_SLIDE_SHARE = 0.6
 PACED_SLIDE_SHARE = 0.8     # charts paced by sections: 48 slides a minute, the middle of popular charts at 13+ and 14
+GRID_OFFSET_WARNING = 0.015      # seconds between the grid and the attacks that a player hears
 # Share of hit times that start a hold in authored Master charts.
 CHORD_HOLD_SHARE = 0.10
 # A reference phrase is reused when it sounds this close (cosine of index-standardized
@@ -130,14 +132,23 @@ def _candidate_modes(candidates, festival, slide_patterns):
     return [(False, False)] + [requested] * max(1, candidates - 1)
 
 
-def _layered_pacing(windows, builds, breathers, own_windows, own_ramps):
-    """One list of ramps in which later ones win: the sections, their builds, the light beats, your own edits."""
+def _kept_share(grid, named, shaped):
+    """What shaping the bars leaves of the hits the sections ask for: notes taken from a quiet bar are gone,
+    not moved into the climax."""
+    audible = grid.density_scale > 0 if grid.density_scale is not None else np.ones(len(grid.seconds), bool)
+    before, after = (np.nan_to_num(override_density(grid.seconds, np.ones(len(grid.seconds)), (), ramps)[audible]).sum()
+                     for ramps in (named, shaped))
+    return min(1.0, after / before) if before > 0 else 1.0
+
+
+def _layered_pacing(windows, builds, shape, own_windows, own_ramps):
+    """One list of ramps in which later ones win: the sections, their builds, the sound of each bar, your own edits."""
     def flat(items):
         return [(start, stop, scale, scale) for start, stop, scale in items]
-    return (*flat(windows), *builds, *flat(breathers), *flat(own_windows), *own_ramps)
+    return (*flat(windows), *builds, *flat(shape), *flat(own_windows), *own_ramps)
 
 
-def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic, shares=False):
+def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic, shares=False, phrase_lines=()):
     def plan(selected_model, at_level, **pacing):
         feature_level, multiplier = difficulty_settings(at_level, selected_model)
         # Models predating calibrated pacing read the level directly from the grid.
@@ -148,7 +159,8 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
                                  **pacing)
         return timed, multiplier
 
-    pacing = {"density_windows": density_windows, "density_ramps": density_ramps, "shares": shares}
+    pacing = {"density_windows": density_windows, "density_ramps": density_ramps, "shares": shares,
+              "phrase_lines": phrase_lines}
     if not automatic or model is None:
         timed, multiplier = plan(model, level, **pacing)
         return timed, model, multiplier, None
@@ -322,7 +334,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             automatic_timing: bool = False, mert_model: Path | None = None, mert_device: str | None = None,
             phrase_index: Path | None = None, repeat_sections: bool = True, reference_only: bool = False,
             intensity_model: Path | None = None, section_shares: bool | float = False, phrase_grid=None,
-            section_windows=(), section_ramps=(), section_breathers=None,
+            section_windows=(), section_ramps=(), section_shape=None,
             log=lambda message: None) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
@@ -355,21 +367,30 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         accents = BreakAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["log_mel"])
         slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
         onsets = onset_peaks(arrays["frame_seconds"], arrays["onset_strength"])
-        frame_seconds, onset_strength = arrays["frame_seconds"], arrays["onset_strength"]
-    if section_breathers is not None:
-        def busyness(start, stop):
-            low, high = np.searchsorted(frame_seconds, [start, stop])
-            return float(onset_strength[low:high].mean()) if high > low else 0.0
-        section_breathers = section_breathers(busyness)
+        frame_seconds, onset_strength, loudness = arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"]
+    late = grid_offset(frame_seconds, onset_strength, tempo[0][1], first) if len(tempo) == 1 else None
+    if late is not None and abs(late) >= GRID_OFFSET_WARNING:
+        log(f"warning: the first beat ({first:.3f} s) looks {abs(late) * 1000:.0f} ms {'late' if late < 0 else 'early'} "
+            f"against the music; {first + late if first + late >= 0 else first + late + 240 / tempo[0][1]:.3f} s fits it")
     if section_windows or section_ramps:
-        density_ramps = _layered_pacing(section_windows, section_ramps, section_breathers or (),
-                                        density_windows, density_ramps)
-        density_windows = ()
+        named = _layered_pacing(section_windows, section_ramps, (), density_windows, density_ramps)
+        if section_shape is not None:
+            def measure(values):
+                def mean(start, stop):
+                    low, high = np.searchsorted(frame_seconds, [start, stop])
+                    return float(values[low:high].mean()) if high > low else 0.0
+                return mean
+            shape = section_shape(measure(loudness), measure(onset_strength))
+            shaped = _layered_pacing(section_windows, section_ramps, shape, density_windows, density_ramps)
+            if section_shares is not True:
+                section_shares *= _kept_share(grid, named, shaped)
+            named = shaped
+        density_windows, density_ramps = (), named
     slide_support = lru_cache(maxsize=8192)(slide_accents.score)
     hold_support = lru_cache(maxsize=8192)(slide_accents.hold_score)
     when, model_data, density_multiplier, timing_fallback = _choose_timing(
         grid, model_data, level, source_title or title, density_windows, density_ramps, automatic=automatic_timing,
-        shares=section_shares,
+        shares=section_shares, phrase_lines=phrase_grid[0] if phrase_grid else (),
     )
     if reference_only:
         return _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data,
@@ -413,7 +434,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         variant_seed = None if seed == 0 and index == 0 else seed * 8 + index
         selected = select_patterns(alternatives[allow_festival], phrases, seed=variant_seed,
                                    slide_support=slide_support, hold_support=hold_support, driving_ticks=driving_ticks,
-                                   chord_strength=chord_strength)
+                                   chord_strength=chord_strength, steady=bool(section_shares))
         result = {"candidate": number, "seed": variant_seed,
                   "festival_enabled": allow_festival, "slide_patterns_enabled": allow_slide_patterns}
         try:
@@ -463,7 +484,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         "level_in_training_range": training_range[0] <= level <= training_range[1] if training_range else None,
         "training_level_range": training_range,
         "active_density_multiplier": round(density_multiplier, 4), "tempo_map": [[str(beat), bpm] for beat, bpm in tempo],
-        "first_seconds": first, "audio_duration_seconds": duration, "feature_cache_hit": cache_hit,
+        "first_seconds": first, "grid_offset_ms": None if late is None else round(late * 1000),
+        "audio_duration_seconds": duration, "feature_cache_hit": cache_hit,
         "timing_model_song_groups": len((model_data or {}).get("training_song_groups", ())),
         "phrase_reuse_planned": {"repeats": sum(item["kind"] == "repeat" for item in reuse),
                                  "retrieved": sum(item["kind"] == "retrieved" for item in reuse)},

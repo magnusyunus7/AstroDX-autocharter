@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -78,7 +79,7 @@ class SectionPacingTests(unittest.TestCase):
         self.assertEqual([round(end) for _, end, _ in found], [32, 56])
         for start, end, scale in found:
             self.assertGreaterEqual(end - start, 1.9)
-            self.assertEqual(scale, sections.BREATHER_DENSITY)
+            self.assertEqual(scale, sections.BREATHER_SHARE)
         lit = [8.0, *(end for _, end, _ in found), 72.0]
         self.assertLessEqual(max(b - a for a, b in zip(lit, lit[1:])), 34)
         self.assertGreater(len(sections.section_breathers(stored, 13.5, lambda start, end: 1.0)), len(found))
@@ -107,6 +108,65 @@ class SectionPacingTests(unittest.TestCase):
         found = sections.section_breathers(stored, 13.5, lambda start, end: 1.0)
         edges = [0.0, *(end for _, end, _ in found), 300.0]
         self.assertLessEqual(max(b - a for a, b in zip(edges, edges[1:])), 40)
+
+    def test_a_climax_eases_off_but_never_empties(self):
+        found = sections.section_breathers(self.labels(("peak", 40)), 14, lambda start, end: 1.0)
+        self.assertTrue(found)
+        for _, _, scale in found:
+            self.assertGreaterEqual(scale, 0.5 * sections.SECTION_DENSITY["peak"] - 1e-9)
+
+    def test_bars_are_charted_as_they_sound(self):
+        stored = self.labels(("intro", 4), ("build", 8), ("peak", 8), ("break", 4))
+        quiet = lambda start: start < 7 or 15 < start < 23                  # the build falls silent before the drop
+        sound = lambda start, end: 0.2 if quiet(start) else 1.0
+        scales = [scale for _, _, scale in sections.section_shape(stored, 14, sound, sound)][:24]
+        self.assertLess(max(scales[8:12]), 0.5 * sections.BUILD_DENSITY[0])                        # silent bars
+        self.assertGreater(min(scales[4:8]), 2 * max(scales[8:12]))
+        self.assertEqual(len(set(scales[12:20])), 1)                        # the peak holds
+        self.assertEqual(scales[12], sections.SECTION_DENSITY["peak"])
+        self.assertGreater(min(scales[20:24]), sections.SECTION_DENSITY["break"])   # a loud break is no gap
+        self.assertEqual(sections.section_shape(self.labels(("peak", 1)), 14, sound, sound), [])
+        faint = sections.section_shape(self.labels(("peak", 32)), 14, sound, lambda start, end: 0.0 if start > 20 else 1.0)
+        for start, end, scale in faint[32:]:                                # light beats never add hits to a quiet bar
+            self.assertLessEqual(scale, min(s for a, b, s in faint[:32] if a < end and start < b))
+
+    def test_odd_labels_leave_the_rest_of_the_song_alone(self):
+        loud = lambda start, end: 1.0
+        late = {"bar_starts": [2.0 * n for n in range(24)], "sections": [{"start_bar": 8, "name": "high"}]}
+        self.assertGreater(min(start for start, _, _ in sections.section_shape(late, 14, loud, loud)), 15)
+        beyond = self.labels(("peak", 24))
+        beyond["sections"].append({"start_bar": 60, "name": "break"})
+        self.assertEqual(len(sections.section_shape(beyond, 14, loud, loud)[:24]), 24)
+
+    def test_softer_bars_of_a_mid_section_are_still_charted_like_it(self):
+        from astrodx.when.density import section_phrase
+        self.assertEqual(section_phrase(0.85 * sections.SECTION_DENSITY["mid"]), "active")
+
+    def test_the_first_beat_is_found_where_the_music_attacks(self):
+        from unittest import mock
+        rate, bpm, first = 22050, 180, 0.0742
+        samples = np.zeros(rate * 40, np.float32)
+        click = np.random.default_rng(0).normal(0, 1, 1200) * np.exp(-np.arange(1200) / 250)
+        for beat in range(115):
+            start = round((first + beat * 60 / bpm) * rate)
+            samples[start:start + 1200] += (0.9 if beat % 4 == 0 else 0.5) * click
+        with mock.patch("astrodx.dataset.alignment.decode_audio", return_value=samples):
+            _, found = sections.estimate_timing(Path("song.mp3"), bpm=bpm)
+        beat = 60 / bpm
+        self.assertLess(abs((found - first + beat / 2) % beat - beat / 2), 0.015)
+
+    def test_the_models_choose_the_bar_and_the_attacks_the_moment(self):
+        fits = lambda heard, attacks: sections.bar_start_on_attacks(heard, attacks, 200)     # a bar is 1.2 s
+        self.assertAlmostEqual(fits(0.064, 0.044), 0.044)
+        self.assertAlmostEqual(fits(0.664, 0.044), 0.644)
+        self.assertAlmostEqual(fits(1.19, 0.01), 0.01)                      # just before the next bar
+        self.assertEqual(fits(None, 0.044), 0.044)
+
+    def test_bars_before_the_first_label_have_phrases_too(self):
+        lines, marks = sections.section_phrase_grid(
+            {"bar_starts": [2.0 * n for n in range(24)], "sections": [{"start_bar": 14, "name": "high"}]})
+        self.assertEqual(sorted(lines), [0, 2, 6, 10, 14, 18, 22, 24])
+        self.assertEqual(marks, {14})
 
     def test_one_bar_gets_no_light_beats(self):
         self.assertEqual(sections.section_breathers(self.labels(("peak", 1)), 14, lambda start, end: 1.0), [])

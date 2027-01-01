@@ -73,6 +73,11 @@ From one person's comments after playing the engine's charts. They counted for m
 - Slides are welcome when they end on the beat and leave the hand somewhere useful.
 - Endings may be the hardest part, if the last hit lands with the song.
 
+After playing two section-paced charts of the composer (2027-01-01): the amount of slides was fine, but the charts were
+"too hectic", quiet parts dense, peaks sometimes empty, and notes "too random and unplayable". Every measure in the
+table above had been inside the official range. What was behind it, and what changed, is in
+[RESEARCH.md](RESEARCH.md#follow-the-music-and-the-hands).
+
 ## Open questions
 
 - Apart from what play counts and votes say, "liked" and "disliked" here mean one player's opinion. Comments from more

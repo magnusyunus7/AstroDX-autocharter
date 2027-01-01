@@ -24,6 +24,22 @@ WIDE_JUMP_REWARD = 0.5
 HOLD_SHARE_LEVEL = 13
 HOLD_SHARE = 0.2
 HOLD_EXCESS_COST = 0.45
+# How three quick single hits in even time move, in the library's charts of 13+ to 14+: 22 to 30% roll on to the
+# next button the same way, 27 to 36% go back and forth between two, 27% turn back to a third button, 7 to 10%
+# keep their way in wider steps. More of the last two than that, and the hands have nothing to follow.
+FLOW_SECONDS = 0.2
+ROLL_RATE, TURN_RATE, LEAP_RATE = 0.3, 0.25, 0.08
+ROLL_REWARD = 0.25
+STRAY_COST = 0.3
+# Rolls are short: two bars hold at most four hits in a row of them in 86% of cases, eight in 96%.
+ROLL_LENGTH = 5
+LONG_ROLL_COST = 0.3
+# A slide that ends on a hit and has no tap to start it is turned back into a tap later on.
+LOST_SLIDE_COST = 0.3
+# A star hit again this soon is one blurred press; in a slower song the same pattern leaves time for both.
+STAR_REPRESS_SECONDS, STAR_REPRESS_COST = 0.125, 1.0
+# A phrase may say the same thing twice; after that it wears out.
+WORN_PATTERN_USES, WORN_PATTERN_COST = 2, 1.0
 
 
 @dataclass(frozen=True)
@@ -74,7 +90,8 @@ def _contexts(window, directives, typical_density):
     return tuple(phrase_at(anchor, directives, automatic) for anchor in anchors)
 
 
-def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support, hold_support, driving_ticks, chord_strength):
+def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slide_support, hold_support, driving_ticks, chord_strength,
+            steady=False):
     occupied = []
     pending_heads = {}
     previous_buttons = set()
@@ -161,7 +178,11 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
     cost -= 0.65 * min(1.6, counts["hold_audio_support"])
     cost = _mix_cost(cost, target_level, active, counts)
     cost -= 0.29 * min(2.0, counts["chord_audio_support"])
-    if target_level >= WIDE_JUMP_LEVEL:
+    if steady:
+        cost += _flow_cost(groups, anchors, counts)
+        cost += STAR_REPRESS_COST * _star_represses(groups, anchors)
+        cost += LOST_SLIDE_COST * _lost_slides(groups, anchors, when_scale, motif_scale)
+    elif target_level >= WIDE_JUMP_LEVEL:
         # Master phrases move across the ring: about a fifth of quick single-hit
         # moves in authored charts jump three or more positions.
         cost -= WIDE_JUMP_REWARD * min(counts["wide_jumps"], WIDE_JUMP_RATE * counts["fast_pairs"])
@@ -185,6 +206,54 @@ def _choice(motif, anchors, phrases, target_level, when_scale, motif_scale, slid
         # Source timing and note flags can differ while the movement is the same.
         pattern = movement_signature(groups)
     return Choice(motif, cost, counts["technique_accents"] / len(anchors), dict(counts), pattern)
+
+
+def _flow_cost(groups, anchors, counts):
+    """Favor runs a hand can follow: rolls around the ring and trills over zigzags and uneven leaps."""
+    lanes = [group[0]["ring_offset"] if len(group) == 1 and group[0]["kind"] != "touch" else None for group in groups]
+    seconds = [anchor["seconds"] for anchor in anchors]
+    rolling = 0
+    for at in range(len(lanes) - 2):
+        rolling, before = 0, rolling
+        first, second, third = lanes[at:at + 3]
+        gaps = seconds[at + 1] - seconds[at], seconds[at + 2] - seconds[at + 1]
+        if None in (first, second, third) or max(gaps) > FLOW_SECONDS or abs(gaps[0] - gaps[1]) > 0.01:
+            continue
+        counts["quick_triples"] += 1
+        step, following = (second - first + 4) % 8 - 4, (third - second + 4) % 8 - 4
+        if step == following and abs(step) == 1:
+            counts["rolls"] += 1
+            rolling = before + 1
+            counts["long_roll_hits"] += rolling + 2 > ROLL_LENGTH
+        elif first != third and step and following:
+            # straight across the ring is no direction
+            counts["leaps" if step * following > 0 and -4 not in (step, following) else "turns"] += 1
+    triples = counts["quick_triples"]
+    stray = max(0, counts["turns"] - TURN_RATE * triples) + max(0, counts["leaps"] - LEAP_RATE * triples)
+    return (STRAY_COST * stray + LONG_ROLL_COST * counts["long_roll_hits"]
+            - ROLL_REWARD * min(counts["rolls"], ROLL_RATE * triples))
+
+
+def _star_represses(groups, anchors):
+    """Stars whose button the next hit presses again too soon to tell the two apart."""
+    return sum(after["seconds"] - star["seconds"] < STAR_REPRESS_SECONDS
+               and bool({note["ring_offset"] for note in group if note["kind"] == "slide"}
+                        & {note["ring_offset"] for note in following if note["kind"] != "touch"})
+               for star, after, group, following in zip(anchors, anchors[1:], groups, groups[1:]))
+
+
+def _lost_slides(groups, anchors, when_scale, motif_scale):
+    """Slides of a motif that end on a hit without a tap on their star's button as they start to move."""
+    lanes = {round(anchor["beat_tick"] * motif_scale / when_scale):
+             {note["ring_offset"] for note in group if note["kind"] != "touch"}
+             for anchor, group in zip(anchors, groups)}
+    lost = 0
+    for anchor, group in zip(anchors, groups):
+        for note in group:
+            if note["kind"] == "slide" and not note.get("segments"):
+                start = round(anchor["beat_tick"] * motif_scale / when_scale) + note.get("wait_ticks", 0)
+                lost += bool(lanes.get(start + note["duration_ticks"])) and note["ring_offset"] not in lanes.get(start, ())
+    return lost
 
 
 def _mix_cost(cost, level, active, counts):
@@ -243,8 +312,8 @@ def _metrics(sequence, windows):
 
 
 def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, slide_support=None,
-                    hold_support=None, driving_ticks=frozenset(), chord_strength=None) -> dict:
-    """Select a pattern per matched window and preserve each WHEN anchor."""
+                    hold_support=None, driving_ticks=frozenset(), chord_strength=None, steady=False) -> dict:
+    """Select a pattern per matched window and preserve each WHEN anchor. `steady` prefers runs that flow."""
     if retrieval.get("schema_version") != 1:
         raise ValueError("expected a version 1 retrieval")
     chord_strength = chord_strength or {}
@@ -259,7 +328,7 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, 
     candidates = [
         [choice for motif in window["alternatives"]
          if (choice := _choice(motif, window["anchors"], context, level, when_scale, motif_scale,
-                               slide_support, hold_support, driving_ticks, chord_strength)) is not None]
+                               slide_support, hold_support, driving_ticks, chord_strength, steady)) is not None]
         for window, context in zip(windows, contexts, strict=True)
     ]
     if seed is not None:
@@ -293,6 +362,8 @@ def select_patterns(retrieval: dict, directives=(), *, seed: int | None = None, 
                 history = recent
                 if option.pattern is not None:
                     cost += PATTERN_REUSE_COST * uses[option.pattern]
+                    if steady:
+                        cost += WORN_PATTERN_COST * max(0, uses[option.pattern] + 1 - WORN_PATTERN_USES)
                     history += ((end_bar, option.pattern),)
                 key = (index, run, next_bar, history)
                 old = next_states.get(key)

@@ -1476,6 +1476,17 @@ def _nearby(notes, timing, seconds, reach=3.5):
     return [note for note in notes if abs(timing.audio_seconds(note.beat) - seconds) < reach]
 
 
+STAR_REPRESS_SECONDS = 0.125        # a star's button hit again this soon is one blurred press
+
+
+def _pressed_again(slides, others, timing):
+    """Whether a hit lands on the button of one of these stars right after it."""
+    return any(isinstance(star, Slide) and isinstance(note, (Tap, Hold, Slide))
+               and star.start == (note.start if isinstance(note, Slide) else note.button)
+               and 0 < timing.audio_seconds(note.beat) - timing.audio_seconds(star.beat) < STAR_REPRESS_SECONDS
+               for star in slides for note in others)
+
+
 def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff, *, gap=SPACED_SLIDE_GAP, long_share=0.0,
                           skip=frozenset(), failed=None, repeat_accents=frozenset()):
     """Launch slides from spaced taps until the song carries its share of slides.
@@ -1572,7 +1583,8 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff,
             keys = layout.authored | {_authored_key(slide) for slide in slides if failed is not None and _crosses(slide)}
             if not all(_slide_spans(slide, timing, keys) for slide in slides):
                 continue
-            if failed is not None and _brushes([*context, *slides], timing) > brushes:
+            if failed is not None and (_brushes([*context, *slides], timing) > brushes
+                                       or _pressed_again(slides, context, timing)):
                 continue
             if not _notes_fit_two_hands([*context, *slides], timing, keys):
                 continue
@@ -1642,6 +1654,34 @@ def _jack_neighbour(layout, slide, beat):
                and note.button == slide.start for note in layout.notes)
 
 
+FLOW_SECONDS = 0.25                # quick hits: the hands follow their direction
+
+
+def _raggedness(notes, timing, beat):
+    """How badly the quick single hits around a beat flow: a roll counts -1, back and forth between two buttons 0,
+    a turn to a third button or an uneven leap 1, for each three hits in even time."""
+    rows = {}
+    for note in notes:
+        if abs(note.beat - beat) <= 4:
+            rows.setdefault(note.beat, []).append(note)
+    beats = sorted(rows)
+    here = bisect_left(beats, beat)
+    window = [(timing.audio_seconds(moment), rows[moment]) for moment in beats[max(0, here - 2):here + 3]]
+    total = 0
+    for three in zip(window, window[1:], window[2:]):
+        gaps = three[1][0] - three[0][0], three[2][0] - three[1][0]
+        if max(gaps) > FLOW_SECONDS or abs(gaps[0] - gaps[1]) > 0.01 or any(
+                len(row) != 1 or not isinstance(row[0], (Tap, Hold, Slide)) for _, row in three):
+            continue
+        first, second, third = (row[0].start if isinstance(row[0], Slide) else row[0].button for _, row in three)
+        step, following = (second - first + 4) % 8 - 4, (third - second + 4) % 8 - 4
+        if step == following and abs(step) == 1:
+            total -= 1
+        elif first != third and step and following:
+            total += 1
+    return total
+
+
 def _finish_trigger_taps(layout, timing, repeat_accents, drop_landings=False, clear=False):
     """Let a tap start each slide: the lone tap at a star's launch moves onto the star's pad.
 
@@ -1672,6 +1712,9 @@ def _finish_trigger_taps(layout, timing, repeat_accents, drop_landings=False, cl
                 continue
             near = _nearby(others, timing, timing.audio_seconds(beat))
             if _brushes([*near, trigger], timing) > _brushes([*near, tap], timing):
+                continue
+            # A run that rolls on past the star reads better than one that jumps back to it.
+            if _raggedness([*near, trigger], timing, beat) > _raggedness([*near, tap], timing, beat):
                 continue
         ordered = ChartData(timing.chart.tempo, [*others, trigger]).canonical().notes
         actions = _actions(ordered, timing, layout.techniques)
@@ -1715,7 +1758,20 @@ def _drop_untriggered_landings(layout, timing, repeat_accents):
 
     Borrowed phrases are chosen without this pattern and are left as written."""
     technique_beats = {beat for item in layout.techniques for beat in item.beats}
-    for slide in _untriggered_landings(layout.notes, timing, technique_beats):
+    return _stars_to_taps(layout, timing, repeat_accents, _untriggered_landings(layout.notes, timing, technique_beats),
+                          "untriggered_slide_to_tap")
+
+
+def _drop_blurred_stars(layout, timing, repeat_accents):
+    """Keep a star as a tap where its button is hit again at once; a fallback pattern can bring one."""
+    technique_beats = {beat for item in layout.techniques for beat in item.beats}
+    blurred = [note for note in layout.notes if isinstance(note, Slide) and note.beat not in technique_beats
+               and _pressed_again([note], _nearby(layout.notes, timing, timing.audio_seconds(note.beat)), timing)]
+    return _stars_to_taps(layout, timing, repeat_accents, blurred, "blurred_star_to_tap")
+
+
+def _stars_to_taps(layout, timing, repeat_accents, slides, reason):
+    for slide in slides:
         if _locked(layout, slide.beat) or slide not in layout.notes:
             continue
         others = [note for note in layout.notes if note is not slide]
@@ -1729,7 +1785,7 @@ def _drop_untriggered_landings(layout, timing, repeat_accents):
             continue
         _, hands, schedule = schedules[0]
         layout = replace(layout, notes=tuple(ordered), hands=hands, schedule=schedule,
-                         adjustments=layout.adjustments + ((int(slide.beat // 4), "untriggered_slide_to_tap"),))
+                         adjustments=layout.adjustments + ((int(slide.beat // 4), reason),))
     return layout
 
 
@@ -2265,7 +2321,7 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
                     break
         if track_movement and accent_groups is not None:
             key = movement_signature(accent_groups)
-            if recent_uses[key]:
+            if recent_uses[key] and not paced:      # by sections, a phrase may say the same thing twice
                 variants = ((movement_signature(item), item)
                             for item in _tap_variations(anchors, accent_groups, repeat_accents))
                 fresh = ((signature, item) for signature, item in variants if not recent_uses[signature])
@@ -2347,7 +2403,8 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     best = _finish_touch_holds(best, timing, hold_support, touch_holds, repeat_accents)
     best = _finish_trigger_taps(best, timing, repeat_accents, drop_landings=landing_support is not None, clear=paced)
     if paced and slide_support is not None and spaced_slide_share > 0:
-        # Some slides went back to taps because they ended on a hit; give others their place, now also in
+        best = _drop_blurred_stars(best, timing, repeat_accents)
+        # Some slides went back to taps, most because they ended on a hit; give others their place, now also in
         # dense parts where the other hand can play on.
         skip, failed = set(), set()
         for _ in range(SLIDE_ROUNDS):

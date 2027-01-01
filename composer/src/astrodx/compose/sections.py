@@ -44,10 +44,12 @@ VOLUME = {"break": 0, "low": 1, "mid": 2, "full": 3}
 def estimate_timing(audio: Path, ffmpeg="ffmpeg", bpm=None):
     """Tempo kept within 110-240 BPM, and the bar phase where onsets and bass land on bar starts."""
     import librosa
-    from astrodx.dataset.alignment import decode_audio
-    rate = 22050
-    samples = decode_audio(audio, ffmpeg, sample_rate=rate)
-    envelope = librosa.onset.onset_strength(y=samples, sr=rate)
+    from astrodx.audio.features import extract_dsp
+    from astrodx.audio.timing import grid_offset
+    from astrodx.dataset.alignment import SAMPLE_RATE as rate, decode_audio
+    samples = decode_audio(audio, ffmpeg)
+    # Its frames are centred already: librosa's own centring on top put attacks about 45 ms late.
+    envelope = librosa.onset.onset_strength(y=samples, sr=rate, center=False)
     given = bpm
     if bpm is None:
         tempo, _ = librosa.beat.beat_track(onset_envelope=envelope, sr=rate, start_bpm=170)
@@ -78,6 +80,8 @@ def estimate_timing(audio: Path, ffmpeg="ffmpeg", bpm=None):
         bpm = float(rounded) if whole_scores[rounded] >= 0.985 * max(scores) else round(best, 2)
     beat = 60 / bpm
     phase = fit(bpm)[1]
+    fine = extract_dsp(samples)                 # its shorter frames place the attacks exactly
+    phase = (phase + (grid_offset(fine["frame_seconds"], fine["onset_strength"], bpm, phase) or 0.0)) % beat
     low = librosa.feature.rms(y=librosa.effects.percussive(samples), hop_length=512)[0]
     low_times = np.arange(len(low)) * hop
     downbeat = max(range(4), key=lambda shift: np.interp(np.arange(phase + shift * beat, low_times[-1], 4 * beat),
@@ -440,6 +444,15 @@ def song_bars(audio: Path, model: IntensityModel, snapshot: Path, bpm, first, *,
                 duration=duration)
 
 
+def bar_start_on_attacks(heard, attacks, bpm):
+    """The bar start the structure models hear, moved to the nearest eighth of the grid the attacks lie on: the
+    models know which beat starts a bar, but place it tens of milliseconds off."""
+    if heard is None:
+        return attacks
+    eighth = 30 / bpm
+    return round((attacks + round((heard - attacks) / eighth) * eighth) % (8 * eighth), 4)
+
+
 def analyse(audio: Path, model: IntensityModel, snapshot: Path, *, level=14.0, bpm=None, first=None,
             ffmpeg="ffmpeg", device=None, arrangement=None, stems_cache=Path("data/stems"), labeller=None,
             hype=None):
@@ -453,7 +466,7 @@ def analyse(audio: Path, model: IntensityModel, snapshot: Path, *, level=14.0, b
     frames = song_structure(audio, require_confident=False)
     sure = frames is not None and confident(frames)
     if sure and given_first is None:
-        first = downbeat_phase(frames, bpm) or first      # the models' downbeats beat onset-based phase
+        first = bar_start_on_attacks(downbeat_phase(frames, bpm), first, bpm)
     found = song_bars(audio, model, snapshot, bpm, first, level=level, ffmpeg=ffmpeg, device=device,
                       arrangement=arrangement, stems_cache=stems_cache)
     bars, measures, shape, targets, stems, bounds, duration = (
@@ -524,9 +537,15 @@ EDGE_SECONDS = 0.002
 # Hands recover in two seconds with few hits. A passage of sections busier than LIGHT_SECTION gets such a
 # breather at least this often (level, seconds); popular charts go 15 to 33 s without one at 13+, 33 to 49 s at 14.
 LIGHT_SECTION = 0.55
-BREATHER_DENSITY = 0.4
+BREATHER_SHARE = 0.5          # of its section's hits: lighter, never empty
 BREATHER_SECONDS = 2.0
 BREATHER_EVERY = ((13.5, 22.0), (14.0, 32.0))
+# A section's name sets its density, its bars' own sound shapes it. Sound is the mean of loudness and new attacks,
+# 1 in the song's full bars. Whatever the name, a quiet bar takes at most QUIET_CAP and a full one at least FULL_FLOOR.
+QUIET_CAP = ((0.0, 0.15), (0.25, 0.38), (0.5, 0.62), (0.75, 1.05), (0.95, 1.4))
+FULL_FLOOR = ((0.5, 0.2), (0.75, 0.4), (0.95, 0.6))
+SHAPE_LIMITS = (0.6, 1.15)    # a bar against the middle bar of its section
+SAME_SOUND = 0.1              # bars this close to their phrase's sound get its density, so rhythms can repeat
 
 
 def _bar_edges(stored):
@@ -543,7 +562,8 @@ def _bar_edges(stored):
 def _section_spans(stored):
     """[(first bar, bar after the last, name)] of one saved labelling."""
     marks = sorted((int(item["start_bar"]), item["name"]) for item in stored["sections"])
-    ends = [first for first, _ in marks[1:]] + [len(stored["bar_starts"])]
+    count = len(stored["bar_starts"])
+    ends = [min(first, count) for first, _ in marks[1:]] + [count]
     return [(first, end, name) for (first, name), end in zip(marks, ends) if end > first]
 
 
@@ -590,9 +610,47 @@ def section_breathers(stored, level, busyness):
                     chosen = min((end for end in [*ends, *growing] if end - length - since > longest), default=None)
                 if chosen is None:
                     break
-                windows.append((chosen - length, chosen, BREATHER_DENSITY))
+                name = next(name for first, last, name in passage if edge(first) < chosen <= edge(last))
+                windows.append((chosen - length, chosen, BREATHER_SHARE * weight(name)))
                 since = chosen
         passage = []
+    return windows
+
+
+def section_shape(stored, level, loudness, busyness):
+    """Windows (seconds, scale) that fit each bar to what it sounds like, then the light beats.
+
+    Sections say what a part is; a build that drops to near silence or a loud bar in a break still has to be
+    charted as it sounds. loudness(start, end) and busyness(start, end) measure the music."""
+    edge, _ = _bar_edges(stored)
+    spans = _section_spans(stored)
+    count = len(stored["bar_starts"])
+    if count < 2:
+        return []
+    measures = np.array([[measure(edge(bar), edge(bar + 1)) for measure in (loudness, busyness)]
+                         for bar in range(count)], dtype=float)
+    sound = (measures / np.maximum(1e-9, np.quantile(measures, 0.9, axis=0))).mean(axis=1)
+    scales = np.full(count, np.nan)             # bars before the first label keep the chart's own pacing
+    for first, last, name in spans:
+        last = min(last, count)
+        part = sound[first:last].copy()
+        for start in range(0, len(part), 4):
+            phrase = part[start:start + 4]
+            middle = np.median(phrase)
+            phrase[np.abs(phrase - middle) <= SAME_SOUND] = middle
+        if name == "build":
+            places = (np.arange(len(part)) // 2 * 2 + 1) / max(2, len(part))      # grows every two bars
+            base = BUILD_DENSITY[0] + (BUILD_DENSITY[1] - BUILD_DENSITY[0]) * np.minimum(1, places)
+        else:
+            base = np.full(len(part), SECTION_DENSITY.get(name, 1.0))
+        shaped = base * np.clip(part / max(1e-9, np.median(part)), *SHAPE_LIMITS)
+        floor = np.where(part >= FULL_FLOOR[0][0], np.interp(part, *zip(*FULL_FLOOR)), 0.0)
+        scales[first:last] = np.minimum(np.maximum(shaped, floor), np.interp(part, *zip(*QUIET_CAP)))
+    windows = [(edge(bar), edge(bar + 1), float(scale)) for bar, scale in enumerate(scales)
+               if np.isfinite(scale) and edge(bar + 1) > edge(bar)]
+    for start, end, scale in section_breathers(stored, level, busyness):
+        quietest = min((value for low, high, value in windows if low < end and start < high), default=scale)
+        windows.append((start, end, min(scale, quietest)))
     return windows
 
 
@@ -623,6 +681,8 @@ def section_phrase_grid(stored):
     for number, start in enumerate(marks):
         end = marks[number + 1] if number + 1 < len(marks) else count
         lines.update(range(start, end, 4))
+    if marks:                                   # the bars before the first label, counted back from it
+        lines.update(range(marks[0] % 4, marks[0], 4))
     lines.add(0)
     lines.add(count)
     return frozenset(lines), frozenset(marks)

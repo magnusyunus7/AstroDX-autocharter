@@ -95,10 +95,11 @@ def density_phrase(scale: float) -> str:
 
 def section_phrase(scale: float) -> str:
     """The same for a chart paced by sections, where the scale is a share of the chart's hits: a mid section
-    (0.75) has fewer notes than a high one but is charted like it. Only breaks are kept bare."""
+    (0.75) has fewer notes than a high one but is charted like it, also in its softer bars. Only breaks are kept
+    bare."""
     if scale <= 0.35:
         return "break"
-    return "pre-drop" if scale < 0.7 else "active"
+    return "pre-drop" if scale < 0.6 else "active"
 
 
 def break_density(frames, rms, bass, onset=None) -> np.ndarray:

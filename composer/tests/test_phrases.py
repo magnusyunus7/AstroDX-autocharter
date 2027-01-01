@@ -6,7 +6,7 @@ import numpy as np
 
 from astrodx.chart.ir import ChartData, Path, Segment, Slide, Tap, Touch, TouchHold
 from astrodx.phrases.repeats import copied_repeats, repeat_plan, repeated_bars
-from astrodx.where.layout import (Layout, _LayoutTiming, _actions, _apply_reuse, _drop_untriggered_landings,
+from astrodx.where.layout import (Layout, _LayoutTiming, _actions, _apply_reuse, _drop_blurred_stars, _drop_untriggered_landings,
                                   _finish_touch_holds, _finish_trigger_taps, _schedule, _slide_spans, EMPTY_HANDS,
                                   arrangeable)
 from astrodx.where.rules import has_pad_conflict
@@ -70,6 +70,14 @@ class TriggerTapTests(unittest.TestCase):
         start = layout([slide(0, 1, 5), Tap(Fraction(1, 2), 7), Tap(Fraction(1), 3), Tap(Fraction(2), 6)])
         locked = replace(start, locked=((Fraction(0), Fraction(4)),))
         self.assertEqual(_finish_trigger_taps(locked, timing(), frozenset()).notes, start.notes)
+
+    def test_a_star_whose_button_is_hit_again_at_once_becomes_a_tap(self):
+        fast = _LayoutTiming(ChartData([(Fraction(0), 150)], []), 0.0, {})         # a quarter beat is 0.1 s
+        start = layout([slide(0, 4, 7), Tap(Fraction(1, 4), 4), Tap(Fraction(3), 2)])
+        result = _drop_blurred_stars(start, fast, frozenset())
+        self.assertIn(Tap(Fraction(0), 4), result.notes)
+        self.assertIn((0, "blurred_star_to_tap"), result.adjustments)
+        self.assertEqual(_drop_blurred_stars(start, timing(), frozenset()).notes, start.notes)     # 0.125 s is enough
 
     def test_a_slide_that_starts_on_its_own_and_lands_on_a_hit_becomes_a_tap(self):
         # {8}1^4[8:1],8,7,1 : the hit at the slide's end lands with it.

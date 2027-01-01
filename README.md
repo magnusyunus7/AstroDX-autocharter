@@ -341,22 +341,30 @@ the density into a busier passage. Use up to 200% to ask for more hits in a
 range. Generate to apply the ranges. The timing plan keeps its original hits
 outside those ranges.
 
-Use --bpm and --first for a manually verified constant tempo. Add
+Use --bpm and --first for a manually verified constant tempo. If the music's
+attacks sit 15 ms or more off the grid they make, in most of the song, the
+command says so and names the start time that fits. Add
 --density-window START END SCALE to keep a passage sparse, or
 --density-ramp START END START_SCALE END_SCALE for a gradual build.
 Use scales from 0 to 2 and times in seconds from the song start.
 Add --sections with a labels file
 (`labels/sections/<song>.json`) to pace the whole chart by your sections. The
-chart gets the average density of authored Master charts at its level (6.7
+chart gets at most the average density of authored Master charts at its level (6.7
 notes per second at 14) and each bar a share of it by section, against a high
 section: break 0.3, intro and low 0.5, outro 0.45, mid 0.75, high 1, peak 1.4,
-and a build ramps from 0.75 to 1.15. The audio then only picks which positions
-in each bar are hit, so a climax stays busy even where its attacks are hard to
-hear. Each beat keeps one rhythm, straight sixteenths or triplets, never both.
+and a build ramps from 0.75 to 1.15. The sound of each bar then shapes its
+share: a quiet bar stays light even inside a build, a loud bar in a break is no
+gap, and the notes a quiet bar gives up are not moved into the climax. The audio
+picks which positions in each bar are hit, and the bars of a phrase lean towards
+the same rhythm. Each phrase keeps one feel, straight sixteenths or triplets,
+whichever the audio plays. Pattern choice prefers runs a hand can follow, short
+rolls and trills, over zigzags and uneven leaps
+([what was measured](docs/RESEARCH.md#follow-the-music-and-the-hands)).
 Patterns change only on phrase lines: every 4 bars from each of your section
 starts, so a borrowed phrase or a 2-bar pattern never straddles a section start.
-A long run of busy sections gets about two seconds of light beats before a
-phrase line, where the music is calmest: at least every 32 seconds at 14 and
+A long run of busy sections gets about two seconds of light beats, half as
+dense as their section and never empty, before a phrase line, where the music is
+calmest: at least every 32 seconds at 14 and
 every 22 at 13+, where the sections leave room for one. They stay out of the
 bars that lead into a heavier section, and out of builds unless one is too long
 to play through. These charts also get about 48 slides a minute as their target,
@@ -392,4 +400,4 @@ python -m astrodx.compose.benchmark path/to/paired-songs --library composer/data
 With the app dependencies installed and FFmpeg available, run
 `python -m pytest tests` from the repo root for the app and the checks (58 tests) and
 `python -m unittest discover -s tests` from the composer folder for the
-composer (223 tests).
+composer (264 tests).

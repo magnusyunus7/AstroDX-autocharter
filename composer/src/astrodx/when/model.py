@@ -154,7 +154,8 @@ def select(grid, ranking: np.ndarray, offsets, budgets, *, reference_budgets=Non
         return np.array([], dtype=np.int64)
     ends = np.r_[offsets[1:], len(grid.seconds)]
     if grid.density_scale is not None:
-        ranking = np.where(grid.density_scale > 0, ranking * grid.density_scale, -np.inf)
+        with np.errstate(invalid="ignore"):      # positions ruled out at minus infinity, in a silent part
+            ranking = np.where(grid.density_scale > 0, ranking * grid.density_scale, -np.inf)
     indices = []
     reference = budgets if reference_budgets is None else reference_budgets
     active = np.ones(len(ranking), dtype=bool) if grid.density_scale is None else grid.density_scale >= 1.0
