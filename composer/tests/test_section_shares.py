@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from astrodx.compose.sections import level_notes_per_second
+from astrodx.compose.sections import level_notes_per_second, paced_notes_per_second
 from astrodx.when.command import _shared_budgets
 
 
@@ -81,6 +81,7 @@ class SectionShareTests(unittest.TestCase):
     def test_level_density_rises_with_level(self):
         self.assertAlmostEqual(level_notes_per_second(14.0), 6.7)
         self.assertLess(level_notes_per_second(12.5), level_notes_per_second(13.5))
+        self.assertLess(paced_notes_per_second(14.0), level_notes_per_second(14.0))
         self.assertAlmostEqual(level_notes_per_second(9.0), level_notes_per_second(11.0))
 
 

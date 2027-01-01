@@ -9,6 +9,7 @@ from unittest import mock
 import numpy as np
 
 from astrodx.compose import pipeline, sections
+from astrodx.when.rhythms import Rhythms
 
 BARS = 32
 BAR = 2.0                       # seconds at 120 BPM
@@ -37,7 +38,7 @@ def features(path):
     return metadata, True
 
 
-def plan(name="peak", shape=True):
+def plan(name="peak", shape=True, rhythms=None):
     """What compose asks of the stages after the audio, for a song labelled as one section."""
     stored = {"bar_starts": [BAR * n for n in range(BARS)], "sections": [{"start_bar": 0, "name": name}]}
     windows, ramps = sections.section_pacing(stored)
@@ -61,6 +62,7 @@ def plan(name="peak", shape=True):
         library.touch()
         audio.touch()
         with mock.patch.object(pipeline, "build_features", lambda audio, cache, *a, **k: features(cache)), \
+                mock.patch.object(pipeline, "load_rhythms", lambda library, level: rhythms), \
                 mock.patch.object(pipeline, "retrieve", retrieve), \
                 mock.patch.object(pipeline, "_choose_timing", timing), \
                 mock.patch.object(pipeline, "select_patterns", select):
@@ -92,6 +94,18 @@ class PacedWiringTests(unittest.TestCase):
         self.assertLessEqual(np.mean([hits[bar] for bar in loud]), np.mean([before[bar] for bar in loud]) * 1.1 + 0.5)
         self.assertEqual(self.unshaped["shares"], 6.7)
         self.assertLess(self.plan["shares"], 6.3)
+
+    def test_whole_rhythms_of_authored_charts_are_used(self):
+        rhythm = np.array([place == "x" for place in "x.x.x.x.xxx.......x.x.x.x.x.xxx."])
+        quiet = rhythm.copy()
+        quiet[:] = np.arange(32) % 16 == 0
+        hits = np.array([rhythm, quiet])
+        played = plan(rhythms=Rhythms({4: hits, 3: np.zeros((0, 24), bool)}, {4: np.zeros(2), 3: np.zeros(0)}))["bars"]
+        authored = {frozenset(Fraction(int(place), 4) for place in np.flatnonzero(row[half:half + 16]))
+                    for row in hits for half in (0, 16)}
+        self.assertTrue(set(played) <= authored)
+        self.assertEqual({len(played[bar]) for bar in QUIET}, {1})
+        self.assertGreater(len(played[6]), 5)
 
     def test_no_bar_mixes_sixteenths_and_triplets(self):
         for bar in self.plan["bars"]:

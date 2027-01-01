@@ -15,7 +15,8 @@ from .data import (GRID, TimingExample, candidate_grid, count_reference_bars, di
                    label_candidates, parse_level, read_reference)
 from .density import density_phrase, difficulty_settings, override_density, section_phrase
 from .model import (choose_scored_timing, evaluate, fit, keep_reference_quiet, keep_unedited_timing, select,
-                    probabilities, rank_slow_attacks)
+                    probabilities, rank_slow_attacks, separate_contacts)
+from .rhythms import BAR_BEATS, FEELS, choose_rhythms
 from .rules import audio_rule_timing, guided_ranking
 
 EXCLUDED = {"02.5. 舞萌中国", "25A. KALEIDXSCOPE Playlists", "legacy_maidata (DO NOT DOWNLOAD)"}
@@ -132,8 +133,35 @@ def _shared_rhythm(grid, ranking, phrases):
     return (1 - SHARED_RHYTHM) * ranking + SHARED_RHYTHM * mean[groups]
 
 
+def _authored_rhythms(grid, ranking, allowed, budgets, offsets, phrases, rhythms, picked):
+    """Replace the positions picked one by one with whole rhythms of authored charts, bar by bar."""
+    if not len(offsets):
+        return picked
+    ticks = np.rint(grid.beats * GRID).astype(int) % (BAR_BEATS * GRID)
+    ends = np.append(offsets[1:], len(ticks))
+    feels, attacks, places, where = [], [], [], []
+    for start, end in zip(offsets, ends):
+        straight = (allowed[start:end] & (ticks[start:end] % (GRID // 3) > 0)).any()
+        feel = FEELS[0] if straight or not allowed[start:end].any() else FEELS[1]
+        step = GRID // feel
+        at = np.full(BAR_BEATS * feel, -1)
+        on_feel = np.flatnonzero(ticks[start:end] % step == 0)
+        at[ticks[start:end][on_feel] // step] = start + on_feel
+        feels.append(feel)
+        where.append(at)
+        places.append((at >= 0) & allowed[at])
+        # Roots, so one crash cymbal does not outweigh the bar; weighted, so light beats and ramps show.
+        attacks.append(np.where(at >= 0, np.sqrt(np.maximum(0, grid.onset[at]) * grid.density_scale[at]), 0.0))
+    chosen = choose_rhythms(rhythms, feels, attacks, places, budgets, phrases)
+    bars = np.searchsorted(offsets, picked, side="right") - 1
+    kept = [at[hits] if hits is not None else picked[bars == bar]
+            for bar, (at, hits) in enumerate(zip(where, chosen))]
+    return separate_contacts(grid, np.concatenate(kept).astype(np.int64), np.where(allowed, ranking, -np.inf),
+                             allowed, offsets, ends)
+
+
 def plan_audio_timing(grid, model, level, feature_level, *, source, active_multiplier,
-                      density_windows=(), density_ramps=(), guide=None, shares=False, phrase_lines=()):
+                      density_windows=(), density_ramps=(), guide=None, shares=False, phrase_lines=(), rhythms=None):
     """Plan hit times; with audio rules, an optional trained guide helps rank straight positions.
 
     Density windows and ramps scale the audio's hit likelihood in their ranges. With `shares`
@@ -141,7 +169,8 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
     notes even where the audio has few sharp attacks, and the audio only picks which positions in
     the bar are hit, in one feel and much the same rhythm through a phrase (the bars between
     `phrase_lines`). `shares` as a number is the chart's average notes per second over the song
-    (authored charts of the level); True keeps the automatic plan's hit count."""
+    (authored charts of the level); True keeps the automatic plan's hit count. With `rhythms` (see
+    when.rhythms) the hits of two bars together form a rhythm of an authored chart."""
     calibrated = model is not None and "difficulty_step" in model
     original = difficulty_grid(grid, feature_level) if calibrated else grid
     if not (density_windows or density_ramps):
@@ -171,6 +200,8 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
             total = round(float(shares) * seconds / NOTES_PER_HIT)
         budgets = _shared_budgets(total, np.add.reduceat(weights, offsets) / sizes, playable, phrases[offsets])
         selected = select(paced, priorities, offsets, budgets)
+        if rhythms is not None:
+            selected = _authored_rhythms(paced, priorities, allowed, budgets, offsets, phrases[offsets], rhythms, selected)
         return _plan(paced, model, level, source=source, selected=selected, guide=guide, phrase=section_phrase)
 
     in_range = np.isfinite(manual)

@@ -170,7 +170,11 @@ def select(grid, ranking: np.ndarray, offsets, budgets, *, reference_budgets=Non
                 removed = chosen[active[chosen]][-(original_count - count):]
                 chosen = chosen[~np.isin(chosen, removed)]
         indices.extend(chosen)
-    indices = np.array(sorted(indices), dtype=np.int64)
+    return separate_contacts(grid, np.array(sorted(indices), dtype=np.int64), ranking, active, offsets, ends)
+
+
+def separate_contacts(grid, indices, ranking, active, offsets, ends):
+    """Move or drop hits where three would fall within the time of one contact."""
     if len(indices) >= 3 and np.any(grid.seconds[indices[2:]] - grid.seconds[indices[:-2]] < CONTACT - EPSILON):
         indices = _repair_contact_clusters(grid, indices, ranking, active, offsets, ends)
     return indices

@@ -531,6 +531,14 @@ def level_notes_per_second(level):
     return float(np.interp(level, levels, values))
 
 
+# Paced charts stay under that average: players found the average itself hectic, with one finger for each hand.
+PACED_SHARE = 0.9
+
+
+def paced_notes_per_second(level):
+    return PACED_SHARE * level_notes_per_second(level)
+
+
 # Bar times are stored to the millisecond, so an edge can land just after its downbeat and leave that
 # hit in the section before. Every edge sits this much early instead.
 EDGE_SECONDS = 0.002

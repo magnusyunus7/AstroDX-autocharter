@@ -23,6 +23,7 @@ from astrodx.what.select import phrase_at, select_patterns
 from astrodx.when.command import plan_audio_timing
 from astrodx.when.data import candidate_grid, difficulty_grid
 from astrodx.when.density import REFERENCE_LEVEL, difficulty_settings, override_density
+from astrodx.when.rhythms import load_rhythms
 from astrodx.when.rules import doubled_pulse_starts
 from astrodx.where.__main__ import export_text
 from astrodx.where.layout import arrange, arrangeable, motif_window_checker
@@ -148,7 +149,8 @@ def _layered_pacing(windows, builds, shape, own_windows, own_ramps):
     return (*flat(windows), *builds, *flat(shape), *flat(own_windows), *own_ramps)
 
 
-def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic, shares=False, phrase_lines=()):
+def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic, shares=False, phrase_lines=(),
+                   rhythms=None):
     def plan(selected_model, at_level, **pacing):
         feature_level, multiplier = difficulty_settings(at_level, selected_model)
         # Models predating calibrated pacing read the level directly from the grid.
@@ -160,7 +162,7 @@ def _choose_timing(grid, model, level, source, density_windows, density_ramps, *
         return timed, multiplier
 
     pacing = {"density_windows": density_windows, "density_ramps": density_ramps, "shares": shares,
-              "phrase_lines": phrase_lines}
+              "phrase_lines": phrase_lines, "rhythms": rhythms}
     if not automatic or model is None:
         timed, multiplier = plan(model, level, **pacing)
         return timed, model, multiplier, None
@@ -391,6 +393,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
     when, model_data, density_multiplier, timing_fallback = _choose_timing(
         grid, model_data, level, source_title or title, density_windows, density_ramps, automatic=automatic_timing,
         shares=section_shares, phrase_lines=phrase_grid[0] if phrase_grid else (),
+        rhythms=load_rhythms(library, level) if section_shares and library is not None else None,
     )
     if reference_only:
         return _reference_draft(audio, title, slot, level, tempo, first, duration, end, when, model_data,
