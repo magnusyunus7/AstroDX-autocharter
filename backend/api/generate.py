@@ -174,9 +174,7 @@ def generate_chart(pid: str, body: GenerateIn) -> dict:
     if body.use_sections:
         paced = sections.compose_arguments(pid, p, parse_level(body.level))
         source = paced.pop("source")
-        paced["density_ramps"] = [*paced["density_ramps"], *ramps]      # your phrase pacing still wins
-    else:
-        paced["density_ramps"] = ramps
+    paced["density_ramps"] = ramps                                       # wins over the sections' pacing
     try:
         draft = compose(folder / "track.mp3", title=p.title, level=parse_level(body.level), slot=body.slot,
                         tempo=p.timing.chart_tempo(), first=p.timing.first,

@@ -355,6 +355,13 @@ in each bar are hit, so a climax stays busy even where its attacks are hard to
 hear. Each beat keeps one rhythm, straight sixteenths or triplets, never both.
 Patterns change only on phrase lines: every 4 bars from each of your section
 starts, so a borrowed phrase or a 2-bar pattern never straddles a section start.
+A long run of busy sections gets about two seconds of light beats before a
+phrase line, where the music is calmest: at least every 32 seconds at 14 and
+every 22 at 13+, where the sections leave room for one. They stay out of the
+bars that lead into a heavier section, and out of builds unless one is too long
+to play through. These charts also get about 48 slides a minute as their target,
+a quarter of them travelling a beat or more. Your own density windows and ramps
+win over all of this.
 Use the same --bpm and --first as the labels file gives for the song.
 
 Phrases borrowed from authored charts must come from a chart at most half a

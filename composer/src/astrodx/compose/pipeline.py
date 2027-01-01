@@ -38,6 +38,7 @@ from .accents import BreakAccents, SlideAccents
 SPACED_CHORD_RATE = 0.45
 # Authored Master slide share is close to this divided by the active hits per second.
 SPACED_SLIDE_SHARE = 0.6
+PACED_SLIDE_SHARE = 0.8     # charts paced by sections: 48 slides a minute, the middle of popular charts at 13+ and 14
 # Share of hit times that start a hold in authored Master charts.
 CHORD_HOLD_SHARE = 0.10
 # A reference phrase is reused when it sounds this close (cosine of index-standardized
@@ -127,6 +128,13 @@ def _candidate_modes(candidates, festival, slide_patterns):
     # An enabled technique is eligible. Keep a plain candidate in the same
     # comparison, including when the caller asks for just one technical draft.
     return [(False, False)] + [requested] * max(1, candidates - 1)
+
+
+def _layered_pacing(windows, builds, breathers, own_windows, own_ramps):
+    """One list of ramps in which later ones win: the sections, their builds, the light beats, your own edits."""
+    def flat(items):
+        return [(start, stop, scale, scale) for start, stop, scale in items]
+    return (*flat(windows), *builds, *flat(breathers), *flat(own_windows), *own_ramps)
 
 
 def _choose_timing(grid, model, level, source, density_windows, density_ramps, *, automatic, shares=False):
@@ -314,6 +322,7 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
             automatic_timing: bool = False, mert_model: Path | None = None, mert_device: str | None = None,
             phrase_index: Path | None = None, repeat_sections: bool = True, reference_only: bool = False,
             intensity_model: Path | None = None, section_shares: bool | float = False, phrase_grid=None,
+            section_windows=(), section_ramps=(), section_breathers=None,
             log=lambda message: None) -> Draft:
     """Generate a draft and its preview, retaining a trace of the selected stages."""
     if not 1 <= candidates <= 5:
@@ -346,6 +355,16 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
         accents = BreakAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["log_mel"])
         slide_accents = SlideAccents(arrays["frame_seconds"], arrays["onset_strength"], arrays["rms"], tempo)
         onsets = onset_peaks(arrays["frame_seconds"], arrays["onset_strength"])
+        frame_seconds, onset_strength = arrays["frame_seconds"], arrays["onset_strength"]
+    if section_breathers is not None:
+        def busyness(start, stop):
+            low, high = np.searchsorted(frame_seconds, [start, stop])
+            return float(onset_strength[low:high].mean()) if high > low else 0.0
+        section_breathers = section_breathers(busyness)
+    if section_windows or section_ramps:
+        density_ramps = _layered_pacing(section_windows, section_ramps, section_breathers or (),
+                                        density_windows, density_ramps)
+        density_windows = ()
     slide_support = lru_cache(maxsize=8192)(slide_accents.score)
     hold_support = lru_cache(maxsize=8192)(slide_accents.hold_score)
     when, model_data, density_multiplier, timing_fallback = _choose_timing(
@@ -406,7 +425,8 @@ def compose(audio: Path, *, title: str, level: float, slot: int, tempo, first: f
                                          slow_chords=level >= 14,
                                          spaced_chord_strength=accents.attack_strength if level >= 13 else None,
                                          spaced_chord_rate=SPACED_CHORD_RATE,
-                                         spaced_slide_share=SPACED_SLIDE_SHARE if level >= 13 else 0.0,
+                                         spaced_slide_share=(PACED_SLIDE_SHARE if section_shares else SPACED_SLIDE_SHARE) if level >= 13 else 0.0,
+                                         paced=bool(section_shares),
                                          hold_support=hold_support if level >= 13 else None,
                                          chord_hold_share=CHORD_HOLD_SHARE,
                                          touch_holds=touch_hold_count(level),

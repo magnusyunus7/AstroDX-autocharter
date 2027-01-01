@@ -56,10 +56,57 @@ class SectionPacingTests(unittest.TestCase):
                   "sections": [{"start_bar": 0, "name": "intro"}, {"start_bar": 2, "name": "build"},
                                {"start_bar": 4, "name": "peak"}, {"start_bar": 7, "name": "outro"}]}
         windows, ramps = sections.section_pacing(stored)
-        self.assertEqual(windows[0], (0.25, 4.25, sections.SECTION_DENSITY["intro"]))
-        self.assertEqual(windows[1], (8.25, 14.25, sections.SECTION_DENSITY["peak"]))
-        self.assertEqual(windows[2][:2], (14.25, 616.25))          # the outro runs to the end of the song
-        self.assertEqual(ramps, [(4.25, 8.25, *sections.BUILD_DENSITY)])
+        # Edges sit 2 ms early, so a bar time rounded up cannot leave a downbeat in the section before.
+        self.assertEqual(windows[0], (0.248, 4.248, sections.SECTION_DENSITY["intro"]))
+        self.assertEqual(windows[1], (8.248, 14.248, sections.SECTION_DENSITY["peak"]))
+        self.assertEqual(windows[2][:2], (14.248, 616.248))        # the outro runs to the end of the song
+        self.assertEqual(ramps, [(4.248, 8.248, *sections.BUILD_DENSITY)])
+
+    @staticmethod
+    def labels(*parts):
+        """Two-second bars with the named sections, [(name, bars)]."""
+        marks, bar = [], 0
+        for name, bars in parts:
+            marks.append({"start_bar": bar, "name": name})
+            bar += bars
+        return {"bar_starts": [2.0 * n for n in range(bar)], "sections": marks}
+
+    def test_long_busy_passages_get_light_beats_where_the_music_is_calm(self):
+        stored = self.labels(("intro", 4), ("high", 32), ("outro", 4))
+        calm = lambda start, end: 0.0 if 30 < end < 33 or 54 < end < 57 else 1.0
+        found = sections.section_breathers(stored, 14, calm)
+        self.assertEqual([round(end) for _, end, _ in found], [32, 56])
+        for start, end, scale in found:
+            self.assertGreaterEqual(end - start, 1.9)
+            self.assertEqual(scale, sections.BREATHER_DENSITY)
+        lit = [8.0, *(end for _, end, _ in found), 72.0]
+        self.assertLessEqual(max(b - a for a, b in zip(lit, lit[1:])), 34)
+        self.assertGreater(len(sections.section_breathers(stored, 13.5, lambda start, end: 1.0)), len(found))
+
+    def test_light_beats_keep_out_of_calm_parts_and_off_the_way_up(self):
+        none = lambda start, end: 1.0
+        self.assertEqual(sections.section_breathers(
+            self.labels(("intro", 30), ("high", 8), ("break", 30), ("outro", 20)), 14, none), [])
+        # The line between mid and peak would be the calmest, but the bars before a peak stay heavy.
+        found = sections.section_breathers(self.labels(("mid", 12), ("peak", 12)), 14,
+                                           lambda start, end: 0.0 if 23 < end < 25 else 1.0)
+        self.assertTrue(found)
+        self.assertNotIn(24, [round(end) for _, end, _ in found])
+
+    def test_only_a_build_too_long_to_play_through_gets_light_beats(self):
+        stored = self.labels(("build", 20), ("peak", 12))
+        first = sections.section_breathers(stored, 14, lambda start, end: 1.0)[0]
+        self.assertLess(first[1], 40)
+        short = sections.section_breathers(self.labels(("high", 12), ("build", 6), ("peak", 12)), 14,
+                                           lambda start, end: 1.0)
+        self.assertFalse([end for _, end, _ in short if 24 < end < 37])
+
+    def test_mid_sections_are_charted_like_busy_ones(self):
+        from astrodx.when.density import density_phrase, section_phrase
+        self.assertEqual(density_phrase(sections.SECTION_DENSITY["mid"]), "pre-drop")
+        phrases = {name: section_phrase(scale) for name, scale in sections.SECTION_DENSITY.items()}
+        self.assertEqual(phrases, {"intro": "pre-drop", "break": "break", "low": "pre-drop", "mid": "active",
+                                   "high": "active", "peak": "active", "outro": "pre-drop"})
 
 
 class CorrectionTests(unittest.TestCase):

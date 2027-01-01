@@ -13,7 +13,7 @@ from astrodx.dataset.audit import assign_splits
 
 from .data import (GRID, TimingExample, candidate_grid, count_reference_bars, difficulty_grid,
                    label_candidates, parse_level, read_reference)
-from .density import density_phrase, difficulty_settings, override_density
+from .density import density_phrase, difficulty_settings, override_density, section_phrase
 from .model import (choose_scored_timing, evaluate, fit, keep_reference_quiet, keep_unedited_timing, select,
                     probabilities, rank_slow_attacks)
 from .rules import audio_rule_timing, guided_ranking
@@ -116,7 +116,7 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
             total = round(float(shares) * seconds / NOTES_PER_HIT)
         budgets = _shared_budgets(total, np.add.reduceat(weights, offsets) / sizes, playable)
         selected = _even_beats(paced, priorities, select(paced, priorities, offsets, budgets))
-        return _plan(paced, model, level, source=source, selected=selected, guide=guide)
+        return _plan(paced, model, level, source=source, selected=selected, guide=guide, phrase=section_phrase)
 
     in_range = np.isfinite(manual)
     paced = replace(grid, density_scale=np.where(in_range, manual, grid.density_scale))
@@ -131,7 +131,7 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
 
 
 def _plan(grid, model, level, *, source, ranking="learned", selected=None,
-          active_multiplier=1.0, feature_level=None, guide=None) -> dict:
+          active_multiplier=1.0, feature_level=None, guide=None, phrase=density_phrase) -> dict:
     scores, priorities = _timing_scores(grid, model, level, guide)
     bars, offsets = np.unique(grid.bars, return_index=True)
     if selected is None:
@@ -146,7 +146,7 @@ def _plan(grid, model, level, *, source, ranking="learned", selected=None,
             {"beat_tick": round(float(grid.beats[index]) * GRID),
              "beat": round(float(grid.beats[index]), 8), "seconds": round(float(grid.seconds[index]), 6),
              "bar": int(grid.bars[index]), "event_probability": round(float(scores[index]), 6),
-             **({"phrase": density_phrase(grid.density_scale[index])} if grid.density_scale is not None else {})}
+             **({"phrase": phrase(grid.density_scale[index])} if grid.density_scale is not None else {})}
             for index in selected
         ],
     }
