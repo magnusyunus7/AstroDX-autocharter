@@ -518,16 +518,93 @@ def level_notes_per_second(level):
     return float(np.interp(level, levels, values))
 
 
-def section_pacing(stored):
-    """Density windows and ramps (seconds, scale) for the composer from one saved labelling (a labels JSON)."""
+# Bar times are stored to the millisecond, so an edge can land just after its downbeat and leave that
+# hit in the section before. Every edge sits this much early instead.
+EDGE_SECONDS = 0.002
+# Hands recover in two seconds with few hits. A passage of sections busier than LIGHT_SECTION gets such a
+# breather at least this often (level, seconds); popular charts go 15 to 33 s without one at 13+, 33 to 49 s at 14.
+LIGHT_SECTION = 0.55
+BREATHER_DENSITY = 0.4
+BREATHER_SECONDS = 2.0
+BREATHER_EVERY = ((13.5, 22.0), (14.0, 32.0))
+
+
+def _bar_edges(stored):
+    """Seconds where bar n starts, also past the last stored bar."""
     starts = [float(value) for value in stored["bar_starts"]]
     bar = (starts[-1] - starts[0]) / max(1, len(starts) - 1)
+
+    def edge(number):
+        seconds = starts[number] if number < len(starts) else starts[-1] + bar * (number - len(starts) + 1)
+        return max(0.0, seconds - EDGE_SECONDS)
+    return edge, bar
+
+
+def _section_spans(stored):
+    """[(first bar, bar after the last, name)] of one saved labelling."""
+    marks = sorted((int(item["start_bar"]), item["name"]) for item in stored["sections"])
+    ends = [first for first, _ in marks[1:]] + [len(stored["bar_starts"])]
+    return [(first, end, name) for (first, name), end in zip(marks, ends) if end > first]
+
+
+def section_breathers(stored, level, busyness):
+    """Windows (seconds, scale) of a few light beats inside long busy passages.
+
+    Each ends on a four-bar line, so the next phrase starts fresh, and of the lines in reach it takes the one
+    where the music is calmest. busyness(start, end) measures the music. The bars before a heavier section
+    stay heavy, and a build keeps growing unless it is too long to play without a rest."""
+    edge, bar = _bar_edges(stored)
+    spans = _section_spans(stored)
+    if bar <= 0:
+        return []                                       # a single bar has no length to measure
+    beat = bar / 4
+    length = beat * min(8, int(np.ceil(BREATHER_SECONDS / beat - 0.25)))
+    longest = float(np.interp(level, *zip(*BREATHER_EVERY)))
+    weight = lambda name: BUILD_DENSITY[0] if name == "build" else SECTION_DENSITY.get(name, 1.0)
+    windows = []
+    passage = []
+    for span in [*spans, None]:
+        if span is not None and weight(span[2]) > LIGHT_SECTION:
+            passage.append(span)
+            continue
+        if passage:
+            finish = edge(passage[-1][1])
+            lines, growing = [], []
+            for (first, last, name), after in zip(passage, [*passage[1:], None]):
+                inside = range(first + 4, last, 4)
+                if name == "build":
+                    growing.extend(inside)
+                    continue
+                heavier = after is not None and (after[2] == "build" or weight(after[2]) > weight(name))
+                lines.extend(inside if after is None or heavier else [*inside, last])
+            ends, growing = ([edge(line) for line in group if finish - edge(line) >= 4 * BREATHER_SECONDS]
+                             for group in (lines, growing))
+            since = edge(passage[0][0])
+            while finish - since > longest:
+                for group, soonest in ((ends, longest / 2), (ends, longest / 4), (growing, longest / 2)):
+                    near = [end for end in group if soonest <= end - length - since <= longest]
+                    if near:
+                        chosen = min(near, key=lambda end: busyness(end - length, end))
+                        break
+                else:
+                    chosen = min((end for end in [*ends, *growing] if end - length - since > longest), default=None)
+                if chosen is None:
+                    break
+                windows.append((chosen - length, chosen, BREATHER_DENSITY))
+                since = chosen
+        passage = []
+    return windows
+
+
+def section_pacing(stored):
+    """Density windows and ramps (seconds, scale) for the composer from one saved labelling (a labels JSON)."""
+    edge, _ = _bar_edges(stored)
     marks = sorted((int(item["start_bar"]), item["name"]) for item in stored["sections"])
     windows, ramps = [], []
     for number, (first, name) in enumerate(marks):
-        last = marks[number + 1][0] if number + 1 < len(marks) else len(starts)
-        start = max(0.0, starts[first]) if first < len(starts) else starts[-1] + bar * (first - len(starts) + 1)
-        end = starts[last] if last < len(starts) else starts[-1] + bar * (last - len(starts) + 1) + 600.0
+        final = number + 1 == len(marks)
+        start = edge(first)
+        end = edge(len(stored["bar_starts"])) + 600.0 if final else edge(marks[number + 1][0])
         if end <= start:
             continue
         if name == "build":

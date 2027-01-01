@@ -10,7 +10,7 @@ import numpy as np
 from astrodx.chart.ir import Hold, Slide, Tap, Touch
 from astrodx.chart.maidata import read_maidata
 from astrodx.where.__main__ import export_text, pack
-from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _LayoutTiming, _accented_slide_releases, _finish_chord_holds, _fit_repeats, _finish_spaced_slides, _moment_actions, _paths_cross,
+from astrodx.where.layout import (Action, EMPTY_HANDS, Hand, Layout, _actions, _LayoutTiming, _accented_slide_releases, _finish_chord_holds, _fit_repeats, _brushes, _finish_spaced_slides, _moment_actions, _paths_cross,
                                  _place_extra_taps,
                                  _schedule, _single_taps, arrange)
 from astrodx.where.techniques import Technique
@@ -1030,6 +1030,26 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(sorted(note.beat for note in slides), [Fraction(0), Fraction(4)])
         self.assertEqual(sorted({note.beat for note in result.notes}), [Fraction(i) for i in range(8)])
         self.assertTrue(all(reason == "spaced_slide" for _, reason in result.adjustments))
+
+    def test_paced_charts_get_slides_that_travel_a_beat_or_more(self):
+        timed = read_maidata("&inote_5=(120){4}1,3,5,7,1,,,,1,3,5,7,1,,,,\nE\n")
+        chart = timed.parse(timed.difficulties[0])
+        timing = _LayoutTiming(chart.chart, 0, {})
+        layout = Layout(notes=tuple(chart.chart.notes))
+        result = _finish_spaced_slides(layout, timing, set(), lambda *_: 0.5, 0.5, 30.0, long_share=0.5, failed=set())
+        long = [note for note in result.notes if isinstance(note, Slide) and note.paths[0].travel_beats >= 1]
+        self.assertTrue(long)
+        self.assertTrue({note.beat for note in long} <= {Fraction(n) for n in (3, 4, 11, 12)})   # into the pauses
+
+    def test_a_short_straight_slide_brushes_the_button_it_passes(self):
+        def brushes(text):
+            timed = read_maidata(f"&inote_5=(120){{16}}{text}\nE\n")
+            chart = timed.parse(timed.difficulties[0]).chart
+            return _brushes(chart.notes, _LayoutTiming(chart, 0, {}))
+        self.assertEqual(brushes("1-3[8:1],,,,,2,"), 1)       # the star passes 2 a quarter beat after it leaves
+        self.assertEqual(brushes("1-3[8:1],,,,,6,"), 0)
+        self.assertEqual(brushes("1-4[8:1],,,,,2,"), 0)       # a longer one runs further in
+        self.assertEqual(brushes("1>4[8:1],,,,,2,"), 1)
 
     def test_sustained_chords_become_hold_chords_up_to_the_authored_share(self):
         timed = read_maidata("&inote_5=(120){4}1/5,3,1/5,3,1/5,3,1/5,3," + chr(10) + "E" + chr(10))
