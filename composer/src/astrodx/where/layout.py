@@ -467,9 +467,11 @@ def _ordinary_slide_span(start, segment):
 
 
 def _crosses(note):
-    """Whether a slide runs straight to the button across the ring."""
-    return isinstance(note, Slide) and len(note.paths[0].segments) == 1 and (
-        note.paths[0].segments[0].shape == "-" and (note.paths[0].segments[0].end - note.start) % 8 == 4)
+    """Whether a slide runs straight to the button across the ring, in half a beat or more."""
+    if not isinstance(note, Slide) or len(note.paths[0].segments) != 1:
+        return False
+    path, segment = note.paths[0], note.paths[0].segments[0]
+    return path.travel_beats >= QUICK_SLIDE and segment.shape == "-" and (segment.end - note.start) % 8 == 4
 
 
 def _authored_key(note):
@@ -1475,7 +1477,7 @@ def _nearby(notes, timing, seconds, reach=3.5):
 
 
 def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff, *, gap=SPACED_SLIDE_GAP, long_share=0.0,
-                          skip=frozenset(), failed=None):
+                          skip=frozenset(), failed=None, repeat_accents=frozenset()):
     """Launch slides from spaced taps until the song carries its share of slides.
 
     Authored Master charts give sparser songs more slides: the share of hit
@@ -1578,6 +1580,9 @@ def _finish_spaced_slides(layout, timing, quiet, support, density_share, cutoff,
             actions = _actions(ordered, timing, layout.techniques)
             if (has_pad_conflict(actions, _authored_actions(actions, timing, layout.locked))
                     or not (schedules := _schedule(actions, EMPTY_HANDS))):
+                continue
+            # A chord that loses a note to a slide can leave its other tap in a run on one button.
+            if failed is not None and _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
                 continue
             _, hands, schedule = schedules[0]
             launched = sum(isinstance(note, Slide) for note in slides)
@@ -1985,7 +1990,7 @@ def _finish_chord_holds(layout, timing, quiet, support, share, repeat_accents):
         options += [[Hold(taps[index].beat, taps[index].button, length), taps[1 - index]]
                     for length in lengths for index in (0, 1)]
         for notes in options:
-            if not _notes_fit_two_hands([*context, *notes], timing):
+            if not _notes_fit_two_hands([*context, *notes], timing, layout.authored):
                 continue
             ordered = ChartData(timing.chart.tempo, [*others, *notes]).canonical().notes
             if _fit_repeats(tap_history(()), ordered, repeat_accents) is None:
@@ -2326,12 +2331,12 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     if spaced_chord_strength is not None and spaced_chord_rate > 0:
         best = _finish_spaced_chords(best, timing, reserved, spaced_chord_strength, spaced_chord_rate,
                                      repeat_accents)
-    failed = set()
     if slide_support is not None and spaced_slide_share > 0:
         if paced:       # by sections: the light beats and calm sections get slides too, often long ones
             rests = breaks | {beat for item in best.techniques for beat in item.beats}
             best = _finish_spaced_slides(best, timing, rests, slide_support, spaced_slide_share, cutoff,
-                                         gap=PACED_SLIDE_GAP, long_share=LONG_SLIDE_SHARE, failed=failed)
+                                         gap=PACED_SLIDE_GAP, long_share=LONG_SLIDE_SHARE, failed=set(),
+                                         repeat_accents=repeat_accents)
         else:
             best = _finish_spaced_slides(best, timing, reserved, slide_support, spaced_slide_share, cutoff)
     if hold_support is not None and chord_hold_share > 0:
@@ -2344,12 +2349,12 @@ def arrange(plan, tempo, first, duration, *, song_end=None, slide_patterns=False
     if paced and slide_support is not None and spaced_slide_share > 0:
         # Some slides went back to taps because they ended on a hit; give others their place, now also in
         # dense parts where the other hand can play on.
-        skip = set()
+        skip, failed = set(), set()
         for _ in range(SLIDE_ROUNDS):
             before = best
             best = _finish_spaced_slides(best, timing, rests, slide_support, spaced_slide_share, cutoff,
                                          gap=DENSE_SLIDE_GAP, long_share=LONG_SLIDE_SHARE, skip=skip,
-                                         failed=failed)
+                                         failed=failed, repeat_accents=repeat_accents)
             stars = {note.beat for note in best.notes if isinstance(note, Slide)}
             best = _finish_trigger_taps(best, timing, repeat_accents, drop_landings=landing_support is not None,
                                         clear=True)

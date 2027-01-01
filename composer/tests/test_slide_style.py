@@ -2,9 +2,10 @@ import unittest
 from collections import Counter
 from fractions import Fraction
 
-from astrodx.chart.ir import Path, Segment, Slide, Tap
+from astrodx.chart.ir import Hold, Path, Segment, Slide, Tap
 from astrodx.chart.maidata import read_maidata
-from astrodx.where.layout import Layout, _finish_spaced_slides, _LayoutTiming
+from astrodx.where.layout import Layout, _authored_key, _finish_chord_holds, _finish_spaced_slides, _fit_repeats, _LayoutTiming
+from astrodx.where.repeats import tap_history
 from astrodx.where.slide_style import group_preference, ranked_routes, route_of, star_preference
 
 HALF = Fraction(1, 2)
@@ -71,6 +72,37 @@ class SlideStyleTests(unittest.TestCase):
         routes = [Counter(route_of(note) for note in result.notes if isinstance(note, Slide)) for result in (plain, styled)]
         self.assertFalse(routes[0][4, "-"])
         self.assertTrue(routes[1][4, "-"])
+
+    @staticmethod
+    def layout(text, bpm=120):
+        timed = read_maidata(f"&inote_5=({bpm}){text}\nE\n")
+        chart = timed.parse(timed.difficulties[0]).chart
+        return Layout(notes=tuple(chart.notes)), _LayoutTiming(chart, 0, {})
+
+    def test_a_slide_out_of_a_chord_does_not_extend_a_tap_run(self):
+        layout, timing = self.layout("{8}5,5,2/7,5,5,,,,,,,,")
+        support = lambda beat, *_: 1.0 if beat == 1 else 0.0
+        for share in (2.0, 20.0):
+            result = _finish_spaced_slides(layout, timing, set(), support, share, 60.0, failed=set())
+            self.assertIsNotNone(_fit_repeats(tap_history(()), result.notes, frozenset()))
+
+    def test_chord_holds_still_fit_near_a_slide_across_the_ring(self):
+        found = []
+        for end in (4, 5):
+            layout, timing = self.layout("{4}1/5,,3,,,,1-%d[8:1],,,,,,2/6,,,,1,,,," % end)
+            keys = frozenset(_authored_key(note) for note in layout.notes if isinstance(note, Slide))
+            layout = Layout(notes=layout.notes, authored=keys)
+            result = _finish_chord_holds(layout, timing, set(), lambda *_: 1.0, 0.5, frozenset())
+            found.append(sum(isinstance(note, Hold) for note in result.notes))
+        self.assertTrue(found[0])
+        self.assertEqual(found[0], found[1])
+
+    def test_slow_songs_do_not_cross_the_ring_in_a_quarter_beat(self):
+        layout, timing = self.layout("{4}" + ",".join("15263748"[n % 8] + ",," for n in range(40)) + ",", 118)
+        result = _finish_spaced_slides(layout, timing, set(), lambda *_: 0.5, 0.5, 400.0, failed=set())
+        slides = [note for note in result.notes if isinstance(note, Slide)]
+        self.assertTrue(slides)
+        self.assertFalse([note for note in slides if route_of(note) == (4, "-") and note.paths[0].travel_beats < HALF])
 
 
 if __name__ == "__main__":

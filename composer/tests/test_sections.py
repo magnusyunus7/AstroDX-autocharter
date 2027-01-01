@@ -101,6 +101,16 @@ class SectionPacingTests(unittest.TestCase):
                                            lambda start, end: 1.0)
         self.assertFalse([end for _, end, _ in short if 24 < end < 37])
 
+    def test_slow_songs_keep_getting_light_beats_through_long_builds(self):
+        stored = self.labels(("high", 15), ("peak", 15), ("build", 30), ("peak", 15))
+        stored["bar_starts"] = [4.0 * n for n in range(75)]                     # 60 BPM
+        found = sections.section_breathers(stored, 13.5, lambda start, end: 1.0)
+        edges = [0.0, *(end for _, end, _ in found), 300.0]
+        self.assertLessEqual(max(b - a for a, b in zip(edges, edges[1:])), 40)
+
+    def test_one_bar_gets_no_light_beats(self):
+        self.assertEqual(sections.section_breathers(self.labels(("peak", 1)), 14, lambda start, end: 1.0), [])
+
     def test_mid_sections_are_charted_like_busy_ones(self):
         from astrodx.when.density import density_phrase, section_phrase
         self.assertEqual(density_phrase(sections.SECTION_DENSITY["mid"]), "pre-drop")

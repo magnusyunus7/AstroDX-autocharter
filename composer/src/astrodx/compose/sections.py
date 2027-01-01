@@ -555,6 +555,8 @@ def section_breathers(stored, level, busyness):
     stay heavy, and a build keeps growing unless it is too long to play without a rest."""
     edge, bar = _bar_edges(stored)
     spans = _section_spans(stored)
+    if bar <= 0:
+        return []                                       # a single bar has no length to measure
     beat = bar / 4
     length = beat * min(8, int(np.ceil(BREATHER_SECONDS / beat - 0.25)))
     longest = float(np.interp(level, *zip(*BREATHER_EVERY)))
@@ -585,7 +587,7 @@ def section_breathers(stored, level, busyness):
                         chosen = min(near, key=lambda end: busyness(end - length, end))
                         break
                 else:
-                    chosen = min((end for end in ends if end - length - since > longest), default=None)
+                    chosen = min((end for end in [*ends, *growing] if end - length - since > longest), default=None)
                 if chosen is None:
                     break
                 windows.append((chosen - length, chosen, BREATHER_DENSITY))
