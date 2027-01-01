@@ -177,7 +177,7 @@ def labelling(pid: str, project) -> dict | None:
 
 def compose_arguments(pid: str, project, level: float) -> dict:
     """Extra arguments for compose() that pace a chart by the project's sections."""
-    from astrodx.compose.sections import level_notes_per_second, section_breathers, section_pacing, section_phrase_grid
+    from astrodx.compose.sections import level_notes_per_second, section_pacing, section_phrase_grid, section_shape
 
     stored = labelling(pid, project)
     if stored is None:
@@ -188,7 +188,7 @@ def compose_arguments(pid: str, project, level: float) -> dict:
     for key, value in _environment().items():
         if key in ("HF_HOME", "TORCH_HOME"):
             os.environ.setdefault(key, value)
-    extra = {"section_windows": windows, "section_breathers": partial(section_breathers, stored, level),
+    extra = {"section_windows": windows, "section_shape": partial(section_shape, stored, level),
              "section_ramps": ramps, "phrase_grid": section_phrase_grid(stored),
              "section_shares": level_notes_per_second(level), "source": stored["source"]}
     if (snapshot / "config.json").is_file():

@@ -3098,5 +3098,50 @@ common, not what is fun.
 
 Built: route weights, answers, groups, the free hand's side and single slides out of chords
 (`composer/src/astrodx/where/slide_style.py`). Not built: whole loops and one-hand chains as patterns of their own.
-Landings on a hit barely moved, because at these densities most half-beat landings have one. Nobody has played these
-charts yet.
+Landings on a hit barely moved, because at these densities most half-beat landings have one. Two of these
+charts have been played since: the amount of slides is fine, the rest is in the next section.
+
+## Follow the music and the hands
+
+2027-01-01. Two section-paced charts, Aoi - βlαnoir (14) and FORTALiCE (13+), were played. Verdict: the amount of slides
+is fine, but "too hectic, quiet parts become dense and peak parts are sometimes empty, notes feel too random and
+unplayable". Every average had been inside the official range. What was behind it:
+
+- **The notes were late.** The section analyzer's start time sat 46 ms behind the music in FORTALiCE and 20 ms in Aoi
+  (47 and 40 ms in Aragami and Versus; Verflucht, Manic and OiL were within 7). librosa centred frames that were
+  centred already, and the structure models' downbeats, tens of milliseconds off, replaced the beat found from the
+  attacks. On a shifted grid plain eighths also look like triplets, so 29% of FORTALiCE's bars mixed triplets and
+  sixteenths.
+- **A label set the density of every bar under it.** A build that drops to near silence stayed full.
+- **Nothing preferred a run a hand can follow.** Rolls chosen from the library were later broken by moving a tap onto
+  a star's button.
+
+What authored charts do (motif library, levels 13+ to 14+, three quick single hits in even time, and 1,163 charts for
+the bars):
+
+| | authored | the charts that were played | now |
+|---|---|---|---|
+| bars mixing triplets and sixteenths | about 0% | 15% | 0% |
+| rolls on to the next button | 21-30% | 8% | 19% |
+| turns to a third button and uneven leaps | 31-38% | 54% | 36% |
+| bar hits against the attacks heard in the bar (rank correlation) | | 0.59 | 0.66 |
+| bar hits against loudness | | 0.58 | 0.67 |
+| hits in the fullest quiet bar | | 6 | 4 |
+
+The last two columns are means of the seven labelled songs at 13+ and 14, seed 0. A quiet bar here has under half the
+loudness and half the attacks of the song.
+
+Built:
+
+- Start times are measured at the attacks. The models say which beat starts a bar, the attacks say when. A start time
+  15 ms or more off the music is reported. The four label files were moved by the measured error.
+- A bar's sound shapes its section's share, within limits; the hits a quiet bar gives up are dropped. A bar takes at
+  most 1.2 times its share when the climax is full, so quiet parts of slow songs stay quiet.
+- One feel per phrase, straight or triplet, and much the same rhythm in its bars.
+- Patterns are weighed by how their quick hits move; long rolls, worn-out patterns and slides that would be lost cost.
+- Light beats get half of their own section's share, not a flat 0.4, so they are never a hole in a peak.
+- A star whose button is hit again within 0.125 s becomes a tap.
+
+Still open: fewer full rests than most authored charts of 13+ (FORTALiCE goes 51 s without one, authored 16 to 30),
+which follows from keeping peaks full. The peak to quiet ratio is above the authored 1.7 to 2.5 in most songs (up to
+3.4). Nobody has played these charts yet.

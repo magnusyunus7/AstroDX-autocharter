@@ -42,53 +42,105 @@ def _choose_timing(grid, scores, priorities, active_multiplier, *, model=None, f
     return keep_reference_quiet(grid, selected, model, feature_level)
 
 
-def _shared_budgets(total, weights, playable):
-    """Split `total` hits over bars in proportion to their weights, no bar above its playable positions."""
-    budgets = np.zeros(len(weights), dtype=np.int64)
+OVERFLOW = 1.2          # a bar takes at most this much of its share when busier bars are full
+
+
+def _shared_budgets(total, weights, playable, phrases=None):
+    """Split `total` hits over bars in proportion to their weights, no bar above its playable positions.
+
+    What full bars cannot hold goes to the others only up to OVERFLOW of their own share: in a slow song a quiet
+    part must not fill up with the climax's hits. Equal neighbours in one of the `phrases` get equal hits, and
+    each phrase makes up for the rounding of the one before."""
     open_bars = (weights > 0) & (playable > 0)
-    remaining = total
-    for _ in range(8):                      # bars that fill up pass their share on to the others
-        if remaining <= 0 or not open_bars.any():
+    if total <= 0 or not open_bars.any():
+        return np.zeros(len(weights), dtype=np.int64)
+    weights = np.where(open_bars, weights, 0.0)
+    shares = own = total * weights / weights.sum()
+    limits = np.minimum(playable, OVERFLOW * own)
+    for _ in range(8):
+        shares = np.minimum(shares, limits)
+        room = np.where(shares < limits - 1e-9, weights, 0.0)
+        if total - shares.sum() < 0.5 or not room.any():
             break
-        share = np.where(open_bars, weights, 0.0)
-        extra = np.diff(np.floor(np.cumsum(remaining * share / share.sum()) + 0.5).astype(np.int64), prepend=0)
-        budgets = np.minimum(budgets + extra, playable)
-        remaining = total - int(budgets.sum())
-        open_bars &= budgets < playable
-    return budgets
+        shares = shares + (total - shares.sum()) * room / room.sum()
+    shares = np.minimum(shares, limits)
+    phrases = np.arange(len(weights)) if phrases is None else phrases
+    budgets = np.zeros(len(weights), dtype=np.int64)
+    owed = 0.0
+    for number in np.unique(phrases):
+        here = phrases == number
+        budgets[here] = np.minimum(playable[here], np.floor(shares[here] + owed / here.sum() + 0.5 + 1e-9))
+        budgets[here & ~open_bars] = 0
+        owed += shares[here].sum() - budgets[here].sum()
+    return np.maximum(0, budgets)
 
 
 NOTES_PER_HIT = 1.2     # generated charts place about 1.2 notes per planned hit (pairs, slides)
 
 
-def _even_beats(grid, ranking, selected):
-    """One rhythm per beat: straight sixteenths (at most four hits) or triplets (at most three). Picking the
-    best-ranked positions of a busy bar can mix both in a beat, which nobody charts (4,,4,5,,,5,,5,4 in 24ths)."""
-    ticks = np.rint(grid.beats * GRID).astype(int)
-    beat_of, inside = ticks // GRID, ticks % GRID
+# A phrase keeps one feel: authored charts mix triplets and sixteenths in almost no bar. A song is in triplets
+# when its attacks on the thirds of a beat beat those on its half and its quarters by TRIPLET_SONG in the middle
+# phrase; a phrase leaves the song's feel only on clear evidence.
+TRIPLET_SONG = 1.25
+TRIPLET_PHRASE = 1.6
+STRAIGHT_PHRASE = 0.8
+AUDIBLE_THIRDS = 0.25   # of the attacks on the beat: thirds weaker than this are noise
+# How much a bar's choice of positions leans on what the whole phrase plays there, so rhythms come back.
+SHARED_RHYTHM = 0.5
+
+
+def _phrase_ids(bars, lines):
+    """The phrase each bar number belongs to: those between `lines`, or every four bars without them."""
+    if not lines:
+        return bars // 4
+    return np.searchsorted(np.array(sorted(lines)), bars, side="right")
+
+
+def _one_feel(grid, phrases):
+    """Mask of the positions in each phrase's own feel, straight sixteenths or triplets, as the audio plays it."""
+    inside = np.rint(grid.beats * GRID).astype(int) % GRID
     straight, triplet = inside % (GRID // 4) == 0, inside % (GRID // 3) == 0
-    playable = grid.density_scale > 0 if grid.density_scale is not None else np.ones(len(ticks), bool)
-    chosen = np.zeros(len(ticks), bool)
-    chosen[selected] = True
-    kept = []
-    for beat in np.unique(beat_of[selected]):
-        here = np.flatnonzero(beat_of == beat)
-        mine = here[chosen[here]]
-        family = straight if (straight[mine] & ~triplet[mine]).sum() >= (triplet[mine] & ~straight[mine]).sum() else triplet
-        options = here[family[here] & playable[here]]
-        count = min(len(mine), 4 if family is straight else 3, len(options))
-        kept.extend(options[np.argsort(-ranking[options], kind="stable")][:count])
-    return np.array(sorted(kept), dtype=np.int64)
+    halves, quarters = inside == GRID // 2, straight & (inside % (GRID // 2) > 0)
+    numbers = np.unique(phrases)
+    loudest = max(1e-9, float(grid.onset.max(initial=0.0)))
+
+    def attack(here, places):
+        return float(grid.onset[here & places].mean()) if (here & places).any() else 0.0
+    evidence = []           # one ratio per phrase, or None where it is silent
+    for number in numbers:
+        here = phrases == number
+        beat, third = attack(here, inside == 0), attack(here, triplet & (inside > 0))
+        other = max(attack(here, halves), attack(here, quarters))
+        if max(beat, third, other) < 0.02 * loudest:
+            evidence.append(None)
+        else:
+            evidence.append(third / max(other, 1e-9) if third >= AUDIBLE_THIRDS * beat else 0.0)
+    heard = [ratio for ratio in evidence if ratio is not None]
+    swung = bool(heard) and np.median(heard) >= TRIPLET_SONG
+    allowed = np.zeros(len(inside), bool)
+    for number, ratio in zip(numbers, evidence):
+        in_triplets = swung if ratio is None else ratio >= (STRAIGHT_PHRASE if swung else TRIPLET_PHRASE)
+        allowed |= (phrases == number) & (triplet if in_triplets else straight)
+    return allowed
+
+
+def _shared_rhythm(grid, ranking, phrases):
+    """Blend each position's rank with its mean over the bars of the phrase."""
+    places = np.rint(grid.beats * GRID).astype(int) % (4 * GRID)
+    _, groups = np.unique(phrases.astype(np.int64) * 4 * GRID + places, return_inverse=True)
+    mean = np.bincount(groups, weights=ranking) / np.bincount(groups)
+    return (1 - SHARED_RHYTHM) * ranking + SHARED_RHYTHM * mean[groups]
 
 
 def plan_audio_timing(grid, model, level, feature_level, *, source, active_multiplier,
-                      density_windows=(), density_ramps=(), guide=None, shares=False):
+                      density_windows=(), density_ramps=(), guide=None, shares=False, phrase_lines=()):
     """Plan hit times; with audio rules, an optional trained guide helps rank straight positions.
 
     Density windows and ramps scale the audio's hit likelihood in their ranges. With `shares`
     (pacing by sections) they set each bar's share of the chart's hits instead: a climax gets its
     notes even where the audio has few sharp attacks, and the audio only picks which positions in
-    the bar are hit. `shares` as a number is the chart's average notes per second over the song
+    the bar are hit, in one feel and much the same rhythm through a phrase (the bars between
+    `phrase_lines`). `shares` as a number is the chart's average notes per second over the song
     (authored charts of the level); True keeps the automatic plan's hit count."""
     calibrated = model is not None and "difficulty_step" in model
     original = difficulty_grid(grid, feature_level) if calibrated else grid
@@ -108,14 +160,17 @@ def plan_audio_timing(grid, model, level, feature_level, *, source, active_multi
         _, priorities = _timing_scores(paced, model, level, guide)
         _, offsets = np.unique(paced.bars, return_index=True)
         sizes = np.diff(offsets, append=len(weights))
-        playable = np.add.reduceat(paced.density_scale > 0, offsets)
+        phrases = _phrase_ids(paced.bars, phrase_lines)
+        allowed = _one_feel(paced, phrases) & (paced.density_scale > 0)
+        priorities = np.where(allowed, _shared_rhythm(paced, priorities, phrases), -np.inf)
+        playable = np.add.reduceat(allowed, offsets)
         total = len(baseline)
         if shares is not True:
             audible = np.flatnonzero(~silent)
             seconds = float(grid.seconds[audible[-1]] - grid.seconds[audible[0]]) if len(audible) > 1 else 0.0
             total = round(float(shares) * seconds / NOTES_PER_HIT)
-        budgets = _shared_budgets(total, np.add.reduceat(weights, offsets) / sizes, playable)
-        selected = _even_beats(paced, priorities, select(paced, priorities, offsets, budgets))
+        budgets = _shared_budgets(total, np.add.reduceat(weights, offsets) / sizes, playable, phrases[offsets])
+        selected = select(paced, priorities, offsets, budgets)
         return _plan(paced, model, level, source=source, selected=selected, guide=guide, phrase=section_phrase)
 
     in_range = np.isfinite(manual)

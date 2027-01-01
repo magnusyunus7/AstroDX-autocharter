@@ -88,12 +88,12 @@ def main():
         if not args.no_phrase_index and mert_model is not None:
             defaults = (Path("data/phrase-index.npz"), Path("composer/data/phrase-index.npz"))
             phrase_index = args.phrase_index or next((path for path in defaults if path.is_file()), None)
-        section_shares, phrase_grid, section_windows, section_ramps, breathers = False, None, (), (), None
+        section_shares, phrase_grid, section_windows, section_ramps, shape = False, None, (), (), None
         if args.sections:
-            from .sections import level_notes_per_second, section_breathers, section_pacing, section_phrase_grid
+            from .sections import level_notes_per_second, section_pacing, section_phrase_grid, section_shape
             stored = json.loads(args.sections.read_text(encoding="utf-8"))
             section_windows, section_ramps = section_pacing(stored)
-            breathers = partial(section_breathers, stored, parse_level(args.level))
+            shape = partial(section_shape, stored, parse_level(args.level))
             phrase_grid = section_phrase_grid(stored)
             section_shares = level_notes_per_second(parse_level(args.level))
         automatic = args.timing_method == "auto"
@@ -112,7 +112,7 @@ def main():
                                                    Path("composer/data/intensity-model.npz")) if path.is_file()), None),
                             section_shares=section_shares, phrase_grid=phrase_grid,
                             section_windows=section_windows, section_ramps=section_ramps,
-                            section_breathers=breathers,
+                            section_shape=shape,
                             log=lambda message: print(message, file=sys.stderr))
         pack(args.out, title, args.audio, draft.text)
         if args.trace:
