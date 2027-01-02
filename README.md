@@ -399,6 +399,6 @@ python -m astrodx.compose.benchmark path/to/paired-songs --library composer/data
 ## Verify a local build
 
 With the app dependencies installed and FFmpeg available, run
-`python -m pytest tests` from the repo root for the app and the checks (58 tests) and
+`python -m pytest tests` from the repo root for the app and the checks (60 tests) and
 `python -m unittest discover -s tests` from the composer folder for the
 composer (288 tests).
