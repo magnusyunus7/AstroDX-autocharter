@@ -70,9 +70,9 @@ def film_step(folder, step, data):
         f.write(data)
 
 
-def finish_film(folder, audio, out, exe=None):
-    """Pictures + song + hit sounds -> one mp4."""
-    ffmpeg("-r", "60", "-i", os.path.join(folder, "film.h264"), "-i", audio, "-i", os.path.join(folder, "hits.wav"),
+def finish_film(folder, audio, out, exe=None, start=0.0):
+    """Pictures + song + hit sounds -> one mp4. `start` is the second of the song the pictures and hit sounds begin at."""
+    ffmpeg("-r", "60", "-i", os.path.join(folder, "film.h264"), "-ss", "%.6f" % start, "-i", audio, "-i", os.path.join(folder, "hits.wav"),
            "-filter_complex", "[1:a]aresample=44100,volume=0.72[a];[2:a]aresample=44100,volume=2.2[b];"
            "[a][b]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.97[m]",
            "-map", "0:v", "-map", "[m]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p", "-threads", "6",

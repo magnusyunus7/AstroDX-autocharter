@@ -47,6 +47,6 @@ async function makeFilm(s, say, from = 0, to = null) {
   str(0, "RIFF"); w.setUint32(4, 36 + d.length * 2, true); str(8, "WAVEfmt "); w.setUint32(16, 16, true); w.setUint16(20, 1, true); w.setUint16(22, 1, true); w.setUint32(24, 44100, true); w.setUint32(28, 88200, true); w.setUint16(32, 2, true); w.setUint16(34, 16, true); str(36, "data"); w.setUint32(40, d.length * 2, true);
   for (let i = 0; i < d.length; i++) w.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
   await post("sound", w.buffer); back.still = null;
-  say("Writing the file…"); return await post("finish");
+  say("Writing the file…"); return await post("finish?from=" + from);
 }
 window.makeFilm = makeFilm;

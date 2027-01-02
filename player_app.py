@@ -243,7 +243,8 @@ class H(BaseHTTPRequestHandler):
                 if step != "finish":
                     playback.film_step(d, step, data)
                 else:
-                    job["film"] = playback.finish_film(d, job["audio"], os.path.join(job["dir"], os.path.basename(job["folder"]) + " (played).mp4"))
+                    job["film"] = playback.finish_film(d, job["audio"], os.path.join(job["dir"], os.path.basename(job["folder"]) + " (played).mp4"),
+                                                          start=max(0.0, float(parse_qs(u.query).get("from", ["0"])[0])))
                     return self.send(200, {"ok": True, "name": os.path.basename(job["film"]), "size": os.path.getsize(job["film"])})
             except Exception as e:
                 traceback.print_exc()
